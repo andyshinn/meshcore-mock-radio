@@ -8,6 +8,7 @@
 import { ERR_CODE } from '../../constants/companion.js';
 import { MAX_TEXT_LEN, OUT_PATH_UNKNOWN, PAYLOAD_TYPE, TXT_TYPE } from '../../constants/packet.js';
 import { composeTextMessage, createGroupDatagram } from '../../mesh/index.js';
+import { companionFeatures } from '../../profiles/index.js';
 import { ByteWriter } from '../../util/bytes.js';
 import { builderRawLength, calcDirectTimeoutMillis, calcFloodTimeoutMillis, lookupContact } from '../receive/shared.js';
 import type { HandlerMap } from '../types.js';
@@ -41,7 +42,12 @@ export const handlers: HandlerMap = {
   SEND_TXT_MSG: (cmd, ctx) => {
     const recipient = lookupContact(ctx.state, cmd.pubKeyPrefix, 6); // fw: :1141
     const txtType = cmd.txtType;
-    const supported = txtType === TXT_TYPE.PLAIN || txtType === TXT_TYPE.CLI_DATA || txtType === TXT_TYPE.CLI_COMMAND;
+    // fw-1.17 knows only PLAIN | CLI_DATA (profile switch `cliCommandTxtType`): upstream companion-v1.17.1
+    // examples/companion_radio/MyMesh.cpp:1095 vs fw: :1142.
+    const supported =
+      txtType === TXT_TYPE.PLAIN ||
+      txtType === TXT_TYPE.CLI_DATA ||
+      (txtType === TXT_TYPE.CLI_COMMAND && companionFeatures(ctx.profile).cliCommandTxtType);
     if (!recipient || !supported) {
       ctx.err(recipient ? ERR_CODE.UNSUPPORTED_CMD : ERR_CODE.NOT_FOUND); // fw: :1174-1176
       return;

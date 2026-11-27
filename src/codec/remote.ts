@@ -16,7 +16,7 @@
 import { CMD, COMPANION_LIMITS, PUSH, RESP } from '../constants/companion.js';
 import { MAX_PACKET_PAYLOAD, MAX_PATH_SIZE, OUT_PATH_UNKNOWN, PAYLOAD_VER, PH, ROUTE_TYPE } from '../constants/packet.js';
 import { decodePathLen, isValidPathLen } from '../packet/path.js';
-import type { ByteReader, ByteWriter } from '../util/bytes.js';
+import { type ByteReader, type ByteWriter, bytesEqual } from '../util/bytes.js';
 import {
   cmdFrameLen,
   maxFrameSize,
@@ -46,6 +46,12 @@ export interface SendLoginCommand {
   publicKey: Uint8Array;
   /** Rest of frame up to the first NUL (firmware NUL-terminates at `cmd_frame[len]`, L1581). */
   password: string;
+  /**
+   * The raw C-string bytes of the password (up to the first NUL). Firmware memcpy's them unchanged into the login
+   * (fw: helpers-BaseChatMesh.cpp:611-617), valid UTF-8 or not. Decode sets it only when the bytes do not survive a
+   * UTF-8 round trip through `password` (invalid sequences, a leading BOM); encode writes it instead of `password`.
+   */
+  passwordBytes?: Uint8Array;
 }
 
 /** CMD 27. fw: companion_radio-MyMesh.cpp:1630-1650 */
@@ -308,12 +314,17 @@ export const sendLoginCodec: CommandCodec<SendLoginCommand> = {
     // fw: companion_radio-MyMesh.cpp:1577 — guard len >= 1 + PUB_KEY_SIZE
     if (cmdFrameLen(r) < 1 + PUB_KEY_SIZE) throw CodecError.unsupported('SEND_LOGIN: frame shorter than 33 bytes');
     const publicKey = r.bytes(PUB_KEY_SIZE); // fw: companion_radio-MyMesh.cpp:1578
-    const password = r.utf8Rest(); // fw: companion_radio-MyMesh.cpp:1580-1581 (C string up to NUL)
-    return { type: 'SEND_LOGIN', publicKey, password };
+    const rest = r.rest();
+    const nul = rest.indexOf(0);
+    const raw = nul >= 0 ? rest.subarray(0, nul) : rest; // fw: companion_radio-MyMesh.cpp:1580-1581 (C string up to NUL)
+    const password = new TextDecoder().decode(raw);
+    if (bytesEqual(new TextEncoder().encode(password), raw)) return { type: 'SEND_LOGIN', publicKey, password };
+    return { type: 'SEND_LOGIN', publicKey, password, passwordBytes: raw.slice() };
   },
   encode(cmd, w) {
     w.bytes(requireBytes('publicKey', cmd.publicKey, PUB_KEY_SIZE));
-    w.utf8(cmd.password);
+    if (cmd.passwordBytes) w.bytes(cmd.passwordBytes);
+    else w.utf8(cmd.password);
   },
 };
 

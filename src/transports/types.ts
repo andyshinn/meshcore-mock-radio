@@ -6,7 +6,7 @@
  * to a meshcore-ts `MeshCoreSession`.
  *
  * Radio side: every transport turns a client into a `ClientConnection` and talks to the radio only
- * through `RadioLink` (implemented by `MockRadio`). In-process, TCP and (M3) WebSocket share that path.
+ * through `RadioLink` (implemented by `MockRadio`). In-process, TCP and WebSocket share that path.
  *
  * Type-only module: no runtime code.
  */
@@ -157,15 +157,64 @@ export interface TcpConnectionInfo {
   readonly remotePort?: number;
 }
 
-/** `radio.listen(...)` options. `ws` throws until M3. */
+// ---------------------------------------------------------------------------------------------
+// WebSocket (M3, DESIGN §11, docs/M3-CONTRACTS.md §7.1)
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * WebSocket payload framing: `'frame'` (default) = one binary message per companion frame, both directions;
+ * `'serial'` = the TCP serial framing ('<'/'>' + len16 LE + frame) carried in binary messages, for bridges that
+ * forward the serial stream (the deframer handles frames split across / joined within messages).
+ */
+export type WsFraming = 'frame' | 'serial';
+
+export interface WsListenOptions {
+  /** 0 = ephemeral; the bound port is in the handle. */
+  port: number;
+  /** Default '127.0.0.1'. */
+  host?: string;
+  /** Accept upgrades on this path only. Default: any path. */
+  path?: string;
+  framing?: WsFraming;
+  /** Listener faults: `refuse` (upgrade rejected with HTTP 503), plus defaults for each new connection. `splitWrites` applies to `'serial'` framing only. */
+  faults?: FaultSettings;
+}
+
+/** A running WebSocket listener. */
+export interface WsServerHandle {
+  readonly kind: 'ws';
+  readonly host: string;
+  readonly port: number;
+  /** `ws://host:port/` (+ path). */
+  readonly url: string;
+  readonly framing: WsFraming;
+  readonly faults: Faults;
+  readonly connections: readonly WsConnectionInfo[];
+  /** Errors from rejected `handleFrame` calls (each closed its connection). */
+  readonly errors: readonly unknown[];
+  /** Stop listening and close every connection (close code 1001). Idempotent. */
+  close(): Promise<void>;
+}
+
+export interface WsConnectionInfo {
+  readonly connection: ClientConnection;
+  readonly faults: Faults;
+  readonly remoteAddress?: string;
+  readonly remotePort?: number;
+}
+
+/** `radio.listen(...)` options. */
 export interface ListenOptions {
   tcp?: number | TcpListenOptions;
-  ws?: number | { port: number; host?: string; serialFraming?: boolean };
+  /** M3: WebSocket listener (a bare number = port with defaults). */
+  ws?: number | WsListenOptions;
 }
 
 /** `radio.listen(...)` result. */
 export interface ListenHandle {
   tcp?: TcpServerHandle;
+  /** M3. */
+  ws?: WsServerHandle;
   /** Close every listener started by this call. */
   close(): Promise<void>;
 }

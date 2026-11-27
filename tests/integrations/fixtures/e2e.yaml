@@ -1,0 +1,10 @@
+# Integration-adapter tests: radio (Base) — Alice (companion), Alice adverts once.
+name: integrations-e2e
+seed: 7
+radio: { name: Base, channels: [Public], knows: [alice] }
+nodes:
+  - { id: alice, type: companion, name: Alice }
+links:
+  - [radio, alice, { snr: 8, rssi: -80 }]
+steps:
+  - advert: { from: alice, flood: false }

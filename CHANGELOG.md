@@ -4,10 +4,52 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.1.0] (unreleased)
+
+First release. MeshCore firmware v1.18.0 is the reference (vendored under docs/firmware, cited `// fw: file:line`).
 
 ### Added
 
+- **Companion radio (`MockRadio`)**: every companion command of firmware v1.18.0 — device, contacts, channels,
+  messaging (offline queue, ACKs, retries, path learning) and the remote ones: `SEND_LOGIN`, `SEND_ANON_REQ`,
+  `SEND_STATUS_REQ`, `SEND_TELEMETRY_REQ` (remote and self), `SEND_BINARY_REQ`, `SEND_PATH_DISCOVERY_REQ`,
+  `SEND_TRACE_PATH`, `LOGOUT`, `SEND_RAW_DATA`, `SEND_CONTROL_DATA`, `SEND_CHANNEL_DATA`, `SEND_RAW_PACKET`,
+  `RUN_CLI_COMMAND` (the companion CLI), with LOGIN_SUCCESS / LOGIN_FAIL, STATUS / TELEMETRY / BINARY responses,
+  TRACE_DATA, CONTROL_DATA and RAW_DATA pushes; inbound remote CLI for REMOTE_CLI contacts.
+- **Firmware profiles**: `fw-1.18` (default) and `fw-1.17` (`createWorld({ profile })`), with the confirmed
+  behaviour differences as named switches (`companionFeatures`, `repeaterProfile`, `sensorProfile`).
+- **World**: a simulated mesh medium (links with SNR / RSSI / jitter / loss / latency, virtual / real / Vitest
+  clocks, seeded determinism, `world.onAir` log, strict mode), companions, and repeaters that relay with
+  flood / direct routing, hop limits, regions and loop detection.
+- **Repeater remote admin** (simple_repeater): ACL, admin / guest / ACL logins (a wrong password gets silence),
+  anonymous REGIONS / OWNER / BASIC requests (direct only), GET_STATUS, telemetry (CayenneLPP), ACL list,
+  neighbours (paged), owner info, KEEP_ALIVE (no reply, like firmware), the CommonCLI / CommonRadioPrefs command set
+  with firmware reply strings, regions, node discovery, reboot (offline, then a zero-hop advert), CLI overrides
+  (`rpt.onCli`, `rpt.on('cli', key, fn)`), `requestHandlers` and `loginHook`.
+- **Sensor node** (simple_sensor): login, CayenneLPP telemetry, min/max/avg series, ACL list, subscriptions stored.
+- **CayenneLPP** encoder / decoder (`LppBuilder`, `decodeLpp`) and LPPData series helpers.
+- **Scenarios**: a TypeScript builder (`world.play(s => …)`), YAML / JSON files (`loadScenario`, `parseScenario`)
+  validated with line / column issues against a shipped draft-07 JSON Schema (`./scenario.schema.json`),
+  `createWorldFromScenario`, `runScenario` (loop, stop, settle).
+- **Transports**: in-process, TCP (serial framing) and WebSocket (`radio.listen({ ws })`, frame or serial framing),
+  with fault injection.
+- **`meshcore-mock-radio serve <scenario>`** (and `serve()`): the radio over TCP / WebSocket for a real app, with a
+  frame log and stdin commands (`dm`, `post`, `advert`, `reboot`, `cli`, `wait`, …).
+- **`/vitest`**: `createMockRadioTest` fixtures (`world`, `radio`, `transport`, Vitest fake-timer clock),
+  `toHaveReceivedCommand` / `toHavePushed` / `toHaveSentOnAir` matchers, failure transcripts, `createGlobalSetup` /
+  `injectMockRadio`.
+- **`/playwright`**: a worker-scoped `mockRadio` server fixture.
+- Interop tests with real clients: @andyshinn/meshcore-ts (in-process, TCP, WebSocket) and @liamcottle/meshcore.js
+  (TCP); on-air bytes checked by @michaelhart/meshcore-decoder.
 - Project scaffolding: Vite library build (ESM-only, Node 22+) with tsc-emitted types, with `.`, `./vitest` and `./playwright` entry points.
-- `meshcore-mock-radio` CLI with `--help` / `--version`; `serve` is a placeholder.
+- `meshcore-mock-radio` CLI with `--help` / `--version`.
+
+### Not yet
+
+- Room servers; sensor alerts and telemetry pushes; repeater advert timers; `$private` regions; GPS / OTA / power
+  hardware CLI commands (they answer `mock: not implemented: …` with a warning); repeater CLI differences of
+  repeater-v1.17.1 (a `fw-1.17` repeater answers with the 1.18 CLI text).
+
+### Infrastructure
+
 - CI on Node 22 and 24: lint, typecheck, test, build, pack smoke test and publish dry run; npm publishing from GitHub Releases with provenance.

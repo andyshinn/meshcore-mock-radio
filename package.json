@@ -47,7 +47,7 @@
     "access": "public"
   },
   "scripts": {
-    "build": "vite build && tsc -p tsconfig.build.json",
+    "build": "tsx scripts/gen-schema.ts && vite build && tsc -p tsconfig.build.json",
     "prepublishOnly": "pnpm build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
@@ -55,7 +55,7 @@
     "test:coverage": "vitest run --coverage",
     "lint": "biome check",
     "format": "biome format --write .",
-    "schema": "tsx scripts/generate-schema.ts",
+    "schema": "tsx scripts/gen-schema.ts",
     "pack:smoke": "bash scripts/pack-smoke.sh"
   },
   "packageManager": "pnpm@12.18.0",
@@ -89,6 +89,7 @@
     "@types/node": "25.9.3",
     "@types/ws": "^8.18.2",
     "@vitest/coverage-v8": "5.0.0",
+    "ajv": "^8.20.0",
     "tsx": "^4.23.13",
     "typescript": "7.0.2",
     "vite": "^8.4.0",

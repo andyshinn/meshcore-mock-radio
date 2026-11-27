@@ -1,0 +1,51 @@
+# yaml-language-server: $schema=../../schema/scenario.schema.json
+#
+# A remote-admin repeater (DESIGN §5) for client admin panels: log in as admin (hunter2) or guest (guest), read
+# status / telemetry / neighbours / owner info, run CLI commands. The radio is a pre-seeded ACL admin and already
+# knows both repeaters.
+#
+#   radio (Base) ── hill (Hilltop) ── ridge (Ridge)
+name: repeater-admin
+description: Hilltop repeater with an ACL, regions, a neighbour, CLI overrides and a reboot.
+seed: 7
+radio:
+  name: Base
+  channels: [Public]
+  knows: [hill, ridge]
+nodes:
+  - id: hill
+    type: repeater
+    name: Hilltop
+    location: { lat: 47.6062, lon: -122.3321 }
+    password: hunter2
+    guestPassword: guest
+    owner: Ops|ops@example.com
+    acl:
+      - { node: radio, role: admin }
+    regions: [us-west, { name: sea, parent: us-west }]
+    defaultRegion: us-west
+    neighbours:
+      - { node: ridge, snr: 7.5, heardAgo: 2m }
+    prefs: { floodMax: 32, advertInterval: 60 }
+    battMv: 4020
+    mcuTemperature: 31.5
+    telemetry:
+      - { channel: 2, type: TEMPERATURE, value: 21.5 }
+    rebootDelay: 5s
+    cli:
+      get bootloader.ver: '> 0.9.1'
+  - { id: ridge, type: repeater, name: Ridge }
+links:
+  - [radio, hill, { snr: 9.5, rssi: -72 }]
+  - [hill, ridge, { snr: 7.5, rssi: -88, latency: 400ms }]
+steps:
+  - log: repeaters announce themselves
+  - advert: { from: hill, flood: false }
+  - advert: { from: ridge }
+  - wait: 2s
+  - cli: { node: hill, command: neighbors, reply: '-none-' }
+  - log: hill reboots (offline 3s, zero-hop advert 16s after it is back)
+  - reboot: { node: hill, delay: 3s }
+  - wait: 20s
+  - cli: { node: hill, command: clock, reply: null }
+  - wait: 1s

@@ -242,6 +242,34 @@ export class RadioState {
     return this.connections.some((c) => c.keepAliveMs > 0 && bytesEqual(c.publicKey, key));
   }
 
+  // ---- pending requests (M3, architect-implemented) --------------------------------------------
+
+  /** `clearPendingReqs()` (fw: companion_radio-MyMesh.h:192-194): every remote send forgets the previous request. */
+  clearPendingReqs(): void {
+    this.pending = { login: 0, status: 0, telemetry: 0, discovery: 0, req: 0 };
+  }
+
+  /**
+   * `addContact(anon)` for a transient ANON_REQ recipient (fw: companion_radio-MyMesh.cpp:1603-1611,
+   * helpers-BaseChatMesh.cpp:72-85 `allocateContactSlot(true)`, :882-890): the record gets `type` ADV_TYPE.NONE,
+   * `outPathLen` 0 (zero-hop direct) and `lastmod` = `rtcSecs`. While fewer than MAX_ANON_CONTACTS (8) slots are in
+   * use a new one is appended; otherwise the slot with the oldest `lastmod` is overwritten (no CONTACT_DELETED).
+   * Returns the stored record (searched by `searchPeersByHash` before real contacts).
+   */
+  allocateAnonContact(publicKey: Uint8Array, rtcSecs: number): ContactEntry {
+    const entry = RadioState.newContact(publicKey.slice(0, PUB_KEY_SIZE), { type: 0, outPathLen: 0, lastmod: rtcSecs });
+    if (this.anonContacts.length < COMPANION_LIMITS.MAX_ANON_CONTACTS) {
+      this.anonContacts.push(entry);
+      return entry;
+    }
+    let oldest = 0;
+    for (let i = 1; i < this.anonContacts.length; i++) {
+      if ((this.anonContacts[i] as ContactEntry).lastmod < (this.anonContacts[oldest] as ContactEntry).lastmod) oldest = i;
+    }
+    this.anonContacts[oldest] = entry;
+    return entry;
+  }
+
   // ---- contacts --------------------------------------------------------------------------------
 
   /** `lookupContactByPubKey(key, prefixLen)` (fw: helpers-BaseChatMesh.cpp:874-880). Searches real contacts only. */

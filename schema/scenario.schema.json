@@ -1,0 +1,1374 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://unpkg.com/@andyshinn/meshcore-mock-radio/schema/scenario.schema.json",
+  "title": "meshcore-mock-radio scenario",
+  "description": "A simulated MeshCore world (radio under test, remote nodes, links) and a script of steps (DESIGN §9).",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Editor hint: path or URL of this schema."
+    },
+    "name": {
+      "type": "string"
+    },
+    "description": {
+      "type": "string"
+    },
+    "seed": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295,
+      "description": "World PRNG seed (identities, ack bytes, jitter, loss). Default 1."
+    },
+    "profile": {
+      "type": "string",
+      "enum": [
+        "fw-1.18",
+        "fw-1.17"
+      ],
+      "description": "Firmware profile. Default 'fw-1.18'."
+    },
+    "clock": {
+      "type": "string",
+      "enum": [
+        "virtual",
+        "real"
+      ],
+      "description": "Default clock when the runner does not choose (`serve` uses 'real' regardless). Default 'virtual'."
+    },
+    "hopLatency": {
+      "$ref": "#/definitions/nonNegativeDuration",
+      "description": "Per-hop on-air latency. Default 300ms."
+    },
+    "strict": {
+      "type": "boolean",
+      "description": "Warnings throw. Default false."
+    },
+    "radio": {
+      "$ref": "#/definitions/radio"
+    },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/node"
+      }
+    },
+    "links": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/link"
+      }
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/step"
+      }
+    }
+  },
+  "definitions": {
+    "duration": {
+      "description": "Milliseconds, or a duration string ('5s', '300ms', '2m', '1h30m', '-90s').",
+      "oneOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "string",
+          "pattern": "^[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ms|s|m|h|d))+$|^[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)$"
+        }
+      ]
+    },
+    "nonNegativeDuration": {
+      "description": "Milliseconds (>= 0), or a duration string ('5s', '300ms', '2m', '1h30m').",
+      "oneOf": [
+        {
+          "type": "number",
+          "minimum": 0
+        },
+        {
+          "type": "string",
+          "pattern": "^\\+?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ms|s|m|h|d))+$|^\\+?(?:\\d+(?:\\.\\d*)?|\\.\\d+)$"
+        }
+      ]
+    },
+    "timeSpec": {
+      "description": "Absolute unix seconds (>= 1000000000), or a duration relative to the node's RTC ('-90s').",
+      "oneOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "string",
+          "pattern": "^[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ms|s|m|h|d))+$|^[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)$"
+        }
+      ]
+    },
+    "nodeId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "A node id ('radio' = the radio unless renamed)."
+    },
+    "publicKey": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{64}$",
+      "description": "32-byte public key, 64 hex chars."
+    },
+    "location": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "lat",
+        "lon"
+      ],
+      "properties": {
+        "lat": {
+          "type": "number",
+          "minimum": -90,
+          "maximum": 90
+        },
+        "lon": {
+          "type": "number",
+          "minimum": -180,
+          "maximum": 180
+        }
+      }
+    },
+    "rtc": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "offset": {
+          "$ref": "#/definitions/duration",
+          "description": "Initial RTC = clock + offset ('-90s')."
+        },
+        "skew": {
+          "type": "number",
+          "description": "Fractional drift (0.001 = +1 ms/s)."
+        },
+        "epoch": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Absolute initial RTC (unix seconds); overrides offset."
+        }
+      }
+    },
+    "channel": {
+      "description": "A channel name ('Public', '#test') or { name, secret } with a hex / base64 secret.",
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "secret": {
+              "type": "string",
+              "pattern": "^\\s*(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{64}|[A-Za-z0-9+/]{22}={0,2}|[A-Za-z0-9+/]{43}={0,2})\\s*$",
+              "description": "16 / 32-byte PSK: 32 / 64 hex chars or base64."
+            }
+          }
+        }
+      ]
+    },
+    "linkJitter": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "snr": {
+          "type": "number",
+          "minimum": 0
+        },
+        "rssi": {
+          "type": "number",
+          "minimum": 0
+        },
+        "ms": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "linkSettings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "snr": {
+          "type": "number"
+        },
+        "rssi": {
+          "type": "number"
+        },
+        "jitter": {
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "$ref": "#/definitions/linkJitter"
+            }
+          ]
+        },
+        "drop": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "latency": {
+          "$ref": "#/definitions/nonNegativeDuration"
+        }
+      }
+    },
+    "linkSpec": {
+      "description": "Link settings; snr / rssi default to 10 dB / -70 dBm. `reverse` overrides the b → a direction.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "snr": {
+          "type": "number"
+        },
+        "rssi": {
+          "type": "number"
+        },
+        "jitter": {
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "$ref": "#/definitions/linkJitter"
+            }
+          ]
+        },
+        "drop": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "latency": {
+          "$ref": "#/definitions/nonNegativeDuration"
+        },
+        "reverse": {
+          "$ref": "#/definitions/linkSettings"
+        }
+      }
+    },
+    "link": {
+      "description": "[a, b] or [a, b, { snr, rssi, ... }].",
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 3,
+      "items": [
+        {
+          "$ref": "#/definitions/nodeId"
+        },
+        {
+          "$ref": "#/definitions/nodeId"
+        },
+        {
+          "$ref": "#/definitions/linkSpec"
+        }
+      ],
+      "additionalItems": false
+    },
+    "nodePair": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": [
+        {
+          "$ref": "#/definitions/nodeId"
+        },
+        {
+          "$ref": "#/definitions/nodeId"
+        }
+      ],
+      "additionalItems": false
+    },
+    "radioPrefs": {
+      "description": "NodePrefs of the radio (companion_radio NodePrefs.h).",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "nodeName": {
+          "type": "string"
+        },
+        "nodeLat": {
+          "type": "number"
+        },
+        "nodeLon": {
+          "type": "number"
+        },
+        "freqMhz": {
+          "type": "number"
+        },
+        "bwKhz": {
+          "type": "number"
+        },
+        "sf": {
+          "type": "integer"
+        },
+        "cr": {
+          "type": "integer"
+        },
+        "txPowerDbm": {
+          "type": "number"
+        },
+        "airtimeFactor": {
+          "type": "number"
+        },
+        "rxDelayBase": {
+          "type": "number"
+        },
+        "txDelayFactor": {
+          "type": "number"
+        },
+        "directTxDelayFactor": {
+          "type": "number"
+        },
+        "multiAcks": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "manualAddContacts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "telemetryModes": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "base",
+            "loc",
+            "env"
+          ],
+          "properties": {
+            "base": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 3
+            },
+            "loc": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 3
+            },
+            "env": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 3
+            }
+          }
+        },
+        "advertLocPolicy": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "blePin": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "autoaddConfig": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "autoaddMaxHops": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "clientRepeat": {
+          "type": "boolean"
+        },
+        "pathHashMode": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2
+        }
+      }
+    },
+    "radio": {
+      "description": "The device under test.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/nodeId",
+          "description": "Default 'radio'."
+        },
+        "name": {
+          "type": "string"
+        },
+        "channels": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/channel"
+          }
+        },
+        "prefs": {
+          "$ref": "#/definitions/radioPrefs"
+        },
+        "location": {
+          "$ref": "#/definitions/location"
+        },
+        "rtc": {
+          "$ref": "#/definitions/rtc"
+        },
+        "knows": {
+          "description": "Pre-seeded contacts: node ids, or 'all' (every scenario node).",
+          "oneOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/nodeId"
+              }
+            },
+            {
+              "type": "string",
+              "enum": [
+                "all"
+              ]
+            }
+          ]
+        },
+        "customVars": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "aclEntry": {
+      "description": "Give `node` or `publicKey`. Role default admin; `permissions` (raw byte) wins over `role`.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "node": {
+          "$ref": "#/definitions/nodeId"
+        },
+        "publicKey": {
+          "$ref": "#/definitions/publicKey"
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "guest",
+            "read-only",
+            "read-write",
+            "admin"
+          ]
+        },
+        "permissions": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        }
+      }
+    },
+    "neighbour": {
+      "description": "Give `node` or `publicKey`.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "node": {
+          "$ref": "#/definitions/nodeId"
+        },
+        "publicKey": {
+          "$ref": "#/definitions/publicKey"
+        },
+        "snr": {
+          "type": "number"
+        },
+        "heardAgo": {
+          "$ref": "#/definitions/nonNegativeDuration"
+        },
+        "advertTimestamp": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "region": {
+      "description": "A region name (under the wildcard, flood allowed) or { name, parent?, allowFlood? }.",
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "parent": {
+              "type": "string",
+              "minLength": 1
+            },
+            "allowFlood": {
+              "type": "boolean"
+            }
+          }
+        }
+      ]
+    },
+    "lppReading": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "channel",
+        "type",
+        "value"
+      ],
+      "properties": {
+        "channel": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "type": {
+          "description": "CayenneLPP type name or numeric id.",
+          "oneOf": [
+            {
+              "type": "string",
+              "enum": [
+                "DIGITAL_INPUT",
+                "DIGITAL_OUTPUT",
+                "ANALOG_INPUT",
+                "ANALOG_OUTPUT",
+                "GENERIC_SENSOR",
+                "LUMINOSITY",
+                "PRESENCE",
+                "TEMPERATURE",
+                "RELATIVE_HUMIDITY",
+                "ACCELEROMETER",
+                "BAROMETRIC_PRESSURE",
+                "VOLTAGE",
+                "CURRENT",
+                "FREQUENCY",
+                "PERCENTAGE",
+                "ALTITUDE",
+                "CONCENTRATION",
+                "POWER",
+                "DISTANCE",
+                "ENERGY",
+                "DIRECTION",
+                "UNIXTIME",
+                "GYROMETER",
+                "COLOUR",
+                "GPS",
+                "SWITCH",
+                "POLYLINE"
+              ]
+            },
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            }
+          ]
+        },
+        "value": {
+          "description": "A number, [x, y, z] / [r, g, b], or { lat, lon, alt } (GPS).",
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "lat",
+                "lon",
+                "alt"
+              ],
+              "properties": {
+                "lat": {
+                  "type": "number"
+                },
+                "lon": {
+                  "type": "number"
+                },
+                "alt": {
+                  "type": "number"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "repeaterPrefs": {
+      "description": "Repeater NodePrefs (helpers/CommonCLI.h); field comments in RepeaterPrefs name the CLI keys.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "nodeName": {
+          "type": "string"
+        },
+        "nodeLat": {
+          "type": "number"
+        },
+        "nodeLon": {
+          "type": "number"
+        },
+        "password": {
+          "type": "string"
+        },
+        "guestPassword": {
+          "type": "string"
+        },
+        "ownerInfo": {
+          "type": "string"
+        },
+        "freq": {
+          "type": "number"
+        },
+        "bw": {
+          "type": "number"
+        },
+        "sf": {
+          "type": "integer"
+        },
+        "cr": {
+          "type": "integer"
+        },
+        "txPowerDbm": {
+          "type": "number"
+        },
+        "airtimeFactor": {
+          "type": "number"
+        },
+        "rxDelayBase": {
+          "type": "number"
+        },
+        "txDelayFactor": {
+          "type": "number"
+        },
+        "directTxDelayFactor": {
+          "type": "number"
+        },
+        "disableFwd": {
+          "type": "boolean"
+        },
+        "advertInterval": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "floodAdvertInterval": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "floodMax": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "floodMaxUnscoped": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "floodMaxAdvert": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "interferenceThreshold": {
+          "type": "number"
+        },
+        "agcResetInterval": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "multiAcks": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "allowReadOnly": {
+          "type": "boolean"
+        },
+        "pathHashMode": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2
+        },
+        "loopDetect": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        },
+        "cadEnabled": {
+          "type": "boolean"
+        },
+        "rxBoostedGain": {
+          "type": "boolean"
+        },
+        "radioFemRxgain": {
+          "type": "number"
+        },
+        "radioFemTxgain": {
+          "type": "number"
+        },
+        "advertLocPolicy": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2
+        },
+        "gpsEnabled": {
+          "type": "boolean"
+        },
+        "gpsInterval": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "powersavingEnabled": {
+          "type": "boolean"
+        },
+        "adcMultiplier": {
+          "type": "number"
+        },
+        "discoveryModTimestamp": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "companion": {
+      "description": "A scripted chat node (CompanionNode).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "companion"
+        },
+        "id": {
+          "$ref": "#/definitions/nodeId"
+        },
+        "name": {
+          "type": "string",
+          "description": "Advert name. Default: the id."
+        },
+        "location": {
+          "$ref": "#/definitions/location"
+        },
+        "rtc": {
+          "$ref": "#/definitions/rtc"
+        },
+        "pathHashSize": {
+          "type": "integer",
+          "enum": [
+            1,
+            2,
+            3
+          ],
+          "description": "Bytes per hop for its own floods."
+        },
+        "offline": {
+          "type": "boolean",
+          "description": "Start offline."
+        },
+        "channels": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/channel"
+          }
+        },
+        "ack": {
+          "type": "boolean",
+          "description": "ACK received DMs. Default true."
+        },
+        "autoReply": {
+          "description": "'echo', or { text } for a fixed reply to every received DM.",
+          "oneOf": [
+            {
+              "type": "string",
+              "enum": [
+                "echo"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "text"
+              ],
+              "properties": {
+                "text": {
+                  "type": "string"
+                }
+              }
+            }
+          ]
+        },
+        "autoReplyDelay": {
+          "$ref": "#/definitions/nonNegativeDuration"
+        },
+        "knowsAll": {
+          "type": "boolean",
+          "description": "Every node is a known peer. Default true."
+        }
+      }
+    },
+    "repeater": {
+      "description": "A simple_repeater (relay + remote admin).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "repeater"
+        },
+        "id": {
+          "$ref": "#/definitions/nodeId"
+        },
+        "name": {
+          "type": "string",
+          "description": "Advert name. Default: the id."
+        },
+        "location": {
+          "$ref": "#/definitions/location"
+        },
+        "rtc": {
+          "$ref": "#/definitions/rtc"
+        },
+        "pathHashSize": {
+          "type": "integer",
+          "enum": [
+            1,
+            2,
+            3
+          ],
+          "description": "Bytes per hop for its own floods."
+        },
+        "offline": {
+          "type": "boolean",
+          "description": "Start offline."
+        },
+        "password": {
+          "type": "string",
+          "description": "Admin password. Default 'password'."
+        },
+        "guestPassword": {
+          "type": "string",
+          "description": "Guest password. Default \"\" (blank logins are guests)."
+        },
+        "acl": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/aclEntry"
+          }
+        },
+        "owner": {
+          "type": "string",
+          "description": "Owner info; '|' separates lines."
+        },
+        "regions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/region"
+          }
+        },
+        "defaultRegion": {
+          "type": "string"
+        },
+        "homeRegion": {
+          "type": "string"
+        },
+        "prefs": {
+          "$ref": "#/definitions/repeaterPrefs"
+        },
+        "neighbours": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/neighbour"
+          }
+        },
+        "fwVersion": {
+          "type": "string"
+        },
+        "buildDate": {
+          "type": "string"
+        },
+        "fwLevel": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "loginResponse": {
+          "type": "string",
+          "enum": [
+            "server-login-ok",
+            "legacy-ok"
+          ]
+        },
+        "rebootDelay": {
+          "$ref": "#/definitions/nonNegativeDuration"
+        },
+        "battMv": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "mcuTemperature": {
+          "type": "number"
+        },
+        "telemetry": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/lppReading"
+          }
+        },
+        "disableForward": {
+          "type": "boolean"
+        },
+        "cli": {
+          "description": "CLI overrides: command key → fixed reply (null = no reply).",
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "sensor": {
+      "description": "A simple_sensor (telemetry, login).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "sensor"
+        },
+        "id": {
+          "$ref": "#/definitions/nodeId"
+        },
+        "name": {
+          "type": "string",
+          "description": "Advert name. Default: the id."
+        },
+        "location": {
+          "$ref": "#/definitions/location"
+        },
+        "rtc": {
+          "$ref": "#/definitions/rtc"
+        },
+        "pathHashSize": {
+          "type": "integer",
+          "enum": [
+            1,
+            2,
+            3
+          ],
+          "description": "Bytes per hop for its own floods."
+        },
+        "offline": {
+          "type": "boolean",
+          "description": "Start offline."
+        },
+        "password": {
+          "type": "string",
+          "description": "Admin password. Default 'password'."
+        },
+        "acl": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/aclEntry"
+          }
+        },
+        "battMv": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "mcuTemperature": {
+          "type": "number"
+        },
+        "telemetry": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/lppReading"
+          }
+        },
+        "fwVersion": {
+          "type": "string"
+        },
+        "buildDate": {
+          "type": "string"
+        },
+        "fwLevel": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        }
+      }
+    },
+    "node": {
+      "type": "object",
+      "required": [
+        "id",
+        "type"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/nodeId"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "companion",
+            "repeater",
+            "sensor"
+          ]
+        }
+      },
+      "oneOf": [
+        {
+          "$ref": "#/definitions/companion"
+        },
+        {
+          "$ref": "#/definitions/repeater"
+        },
+        {
+          "$ref": "#/definitions/sensor"
+        }
+      ]
+    },
+    "channelPostStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "channel",
+        "text"
+      ],
+      "properties": {
+        "from": {
+          "$ref": "#/definitions/nodeId",
+          "description": "A companion."
+        },
+        "channel": {
+          "type": "string",
+          "minLength": 1,
+          "description": "One of the sender's channels."
+        },
+        "text": {
+          "type": "string"
+        },
+        "sentAt": {
+          "$ref": "#/definitions/timeSpec"
+        },
+        "senderName": {
+          "type": "string"
+        }
+      }
+    },
+    "dmStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "text"
+      ],
+      "properties": {
+        "from": {
+          "$ref": "#/definitions/nodeId",
+          "description": "A companion."
+        },
+        "to": {
+          "$ref": "#/definitions/nodeId",
+          "description": "Default: the radio."
+        },
+        "text": {
+          "type": "string"
+        },
+        "sentAt": {
+          "$ref": "#/definitions/timeSpec"
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "route": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "flood",
+            "direct"
+          ]
+        }
+      }
+    },
+    "advertStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from"
+      ],
+      "properties": {
+        "from": {
+          "$ref": "#/definitions/nodeId"
+        },
+        "flood": {
+          "type": "boolean",
+          "description": "Default true; false = zero-hop."
+        },
+        "timestamp": {
+          "$ref": "#/definitions/timeSpec"
+        }
+      }
+    },
+    "offlineStep": {
+      "oneOf": [
+        {
+          "$ref": "#/definitions/nodeId"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "node"
+          ],
+          "properties": {
+            "node": {
+              "$ref": "#/definitions/nodeId"
+            },
+            "for": {
+              "$ref": "#/definitions/nonNegativeDuration",
+              "description": "Come back online after this long."
+            }
+          }
+        }
+      ]
+    },
+    "rebootStep": {
+      "oneOf": [
+        {
+          "$ref": "#/definitions/nodeId"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "node"
+          ],
+          "properties": {
+            "node": {
+              "$ref": "#/definitions/nodeId"
+            },
+            "delay": {
+              "$ref": "#/definitions/nonNegativeDuration",
+              "description": "Offline time; default the node's rebootDelay."
+            }
+          }
+        }
+      ]
+    },
+    "cliStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "node",
+        "command",
+        "reply"
+      ],
+      "properties": {
+        "node": {
+          "$ref": "#/definitions/nodeId",
+          "description": "A repeater."
+        },
+        "command": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reply": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Fixed reply; null = no reply."
+        }
+      }
+    },
+    "step": {
+      "description": "One step: an object with exactly one key.",
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 1,
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "channelPost"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "channelPost": {
+              "$ref": "#/definitions/channelPostStep"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "dm"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "dm": {
+              "$ref": "#/definitions/dmStep"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "advert"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "advert": {
+              "$ref": "#/definitions/advertStep"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "wait"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "wait": {
+              "$ref": "#/definitions/nonNegativeDuration"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "offline"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "offline": {
+              "$ref": "#/definitions/offlineStep"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "online"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "online": {
+              "$ref": "#/definitions/nodeId"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "link"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "link": {
+              "$ref": "#/definitions/link"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "unlink"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "unlink": {
+              "$ref": "#/definitions/nodePair"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "reboot"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "reboot": {
+              "$ref": "#/definitions/rebootStep"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "cli"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "cli": {
+              "$ref": "#/definitions/cliStep"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "log"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "log": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

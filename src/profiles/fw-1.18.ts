@@ -1,0 +1,75 @@
+/**
+ * Firmware v1.18.0 (companion FIRMWARE_VER_CODE 14) — the default profile (docs/IMPLEMENTATION.md).
+ *
+ * Authority: the vendored v1.18.0 sources (docs/firmware/, tag companion-v1.18.0 = repeater-v1.18.0). Every value
+ * that differs in fw-1.17 is listed in src/profiles/fw-1.17.ts with both cites.
+ */
+import { COMPANION_DEFAULTS, COMPANION_LIMITS } from '../constants/companion.js';
+import { FIRMWARE_VER_LEVEL } from '../constants/packet.js';
+import type { CompanionFeatures, RadioProfile, RepeaterProfile, SensorProfile } from './types.js';
+
+/** fw-1.18 companion behaviour switches (see `CompanionFeatures` for the cites). */
+export const FW_1_18_FEATURES: CompanionFeatures = Object.freeze({
+  cliCommandTxtType: true, // fw: companion_radio-MyMesh.cpp:1142, helpers-BaseChatMesh.cpp:262-289
+  cliDataPathReturn: false, // fw: helpers-BaseChatMesh.cpp:258-261 (CLI_DATA: no PATH return)
+  unhandledResponsePush: true, // fw: companion_radio-MyMesh.cpp:761-775
+  maxSearchResults: 24, // fw: helpers-BaseChatMesh.h:12
+  channelSearchSkipsEmpty: true, // fw: helpers-BaseChatMesh.cpp:396-401
+  maxChannelDataLength: COMPANION_LIMITS.MAX_GROUP_DATA_LENGTH, // fw: companion_radio-MyMesh.cpp:1230-1232 (165)
+});
+
+/** simple_repeater @ repeater-v1.18.0. */
+export const FW_1_18_REPEATER: RepeaterProfile = Object.freeze({
+  fwVersion: 'v1.18.0', // fw: simple_repeater-MyMesh.h:73-75
+  buildDate: '15 Oct 2026', // fw: simple_repeater-MyMesh.h:69-71
+  fwLevel: FIRMWARE_VER_LEVEL.REPEATER, // fw: simple_repeater-MyMesh.cpp:44 (= 2), login reply byte 12 at :142
+  role: 'repeater', // fw: simple_repeater-MyMesh.h:77
+  maxClients: 32, // fw: helpers-ClientACL.h:44-46
+  maxNeighbours: 50, // upstream variants/*/platformio.ini -D MAX_NEIGHBOURS=50 @ repeater-v1.18.0
+  loopDetectDefault: 1, // fw: simple_repeater-MyMesh.cpp:911 LOOP_DETECT_MINIMAL
+  cliCommandTxtType: true, // fw: simple_repeater-MyMesh.cpp:707
+  loginResponse: 'server-login-ok', // fw: simple_repeater-MyMesh.cpp:134-144
+  manufacturer: 'Mock Repeater',
+  discoverWhenHidden: false, // fw: simple_repeater-MyMesh.cpp:793 `!isHiddenNode()`, MyMesh.h:190-192
+  transportCodeZeroWildcard: true, // fw: helpers-RegionMap.cpp:191
+});
+
+/** simple_sensor @ repeater-v1.18.0 (same tag family). */
+export const FW_1_18_SENSOR: SensorProfile = Object.freeze({
+  fwVersion: 'v1.18.0', // fw: simple_sensor-SensorMesh.h:40-42
+  buildDate: '15 Oct 2026', // fw: simple_sensor-SensorMesh.h:36-38
+  fwLevel: FIRMWARE_VER_LEVEL.SENSOR, // fw: simple_sensor-SensorMesh.cpp:51 (= 1), login reply byte 12 at :411
+  role: 'sensor', // fw: simple_sensor-SensorMesh.h:44
+  maxClients: 32, // fw: helpers-ClientACL.h:44-46
+  manufacturer: 'Mock Sensor',
+  maxSearchResults: 24, // fw: simple_sensor-SensorMesh.h:46
+  cliCommandTxtType: true, // fw: simple_sensor-SensorMesh.cpp:663
+  subscribeRequests: true, // fw: simple_sensor-SensorMesh.cpp:213-252
+  mcuTemperatureTelemetry: true, // fw: simple_sensor-SensorMesh.cpp:155-158
+  scopedFloodReplies: true, // fw: simple_sensor-SensorMesh.cpp:920-939 sendFloodReply
+});
+
+/**
+ * Companion firmware v1.18.0 (FIRMWARE_VER_CODE 14). Build-flag limits use the typical companion build
+ * values (MAX_CONTACTS 350, MAX_GROUP_CHANNELS 40) since the source has no default for the latter; the offline
+ * queue uses the source default 16 (fw: companion_radio-MyMesh.h:61-63).
+ */
+export const FW_1_18_PROFILE: RadioProfile = Object.freeze({
+  id: 'fw-1.18',
+  fwVerCode: COMPANION_DEFAULTS.FIRMWARE_VER_CODE, // fw: companion_radio-MyMesh.h:7 (14)
+  fwVersion: COMPANION_DEFAULTS.FIRMWARE_VERSION, // fw: companion_radio-MyMesh.h:14
+  buildDate: COMPANION_DEFAULTS.FIRMWARE_BUILD_DATE, // fw: companion_radio-MyMesh.h:10
+  manufacturer: 'Mock Radio',
+  maxContacts: COMPANION_LIMITS.MAX_CONTACTS_TYPICAL_BUILD,
+  maxGroupChannels: COMPANION_LIMITS.MAX_GROUP_CHANNELS,
+  offlineQueueSize: COMPANION_LIMITS.OFFLINE_QUEUE_SIZE,
+  maxTxPowerDbm: COMPANION_LIMITS.TX_POWER_MAX_DBM,
+  // commands: undefined = every command the codec knows (incl. RUN_CLI_COMMAND, fw: companion_radio-MyMesh.cpp:68)
+  // -D ENABLE_PRIVATE_KEY_IMPORT=1 / EXPORT=1 in the shared build env (upstream platformio.ini:33-34 @ companion-v1.18.0)
+  privateKeyExport: true,
+  privateKeyImport: true,
+  pathHashModes: Object.freeze([0, 1, 2]), // fw: companion_radio-MyMesh.cpp:1504-1510 (mode >= 3 → ILLEGAL_ARG)
+  features: FW_1_18_FEATURES,
+  repeater: FW_1_18_REPEATER,
+  sensor: FW_1_18_SENSOR,
+});

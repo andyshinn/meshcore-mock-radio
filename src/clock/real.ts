@@ -1,6 +1,9 @@
 import { parseDuration } from './duration.js';
 import type { Clock, Duration, TimerHandle } from './types.js';
 
+/** Largest delay Node's setTimeout honours (a signed 32-bit ms count). */
+const MAX_TIMEOUT_MS = 0x7fffffff;
+
 /**
  * Wall-clock time for e2e runs and manual demos.
  *
@@ -17,15 +20,24 @@ export class RealClock implements Clock {
   }
 
   setTimeout(fn: () => void, delay: Duration): TimerHandle {
-    const ms = Math.max(0, parseDuration(delay));
-    const h = setTimeout(() => {
-      this.handles.delete(h);
-      fn();
-    }, ms);
-    this.handles.add(h);
+    let remaining = Math.max(0, parseDuration(delay));
+    let h: ReturnType<typeof setTimeout> | undefined;
+    // Node clamps a delay above 2^31-1 ms (~24.8 days) to 1 ms: chain shorter timers behind one handle instead.
+    const arm = (): void => {
+      const step = Math.min(remaining, MAX_TIMEOUT_MS);
+      remaining -= step;
+      const t = setTimeout(() => {
+        this.handles.delete(t);
+        if (remaining > 0) arm();
+        else fn();
+      }, step);
+      h = t;
+      this.handles.add(t);
+    };
+    arm();
     return {
       cancel: () => {
-        if (this.handles.delete(h)) clearTimeout(h);
+        if (h !== undefined && this.handles.delete(h)) clearTimeout(h);
       },
     };
   }

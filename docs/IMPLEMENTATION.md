@@ -52,13 +52,19 @@ Companion to [DESIGN.md](DESIGN.md). Every contributor (human or agent) follows 
 | `src/packet/` | on-air packet codec (structural; no crypto) |
 | `src/crypto/` | identities, ECDH, AES/HMAC, channels, advert signing |
 | `src/mesh/` | composition of packet + crypto: build/open encrypted payloads, adverts |
-| `src/radio/` | MockRadio (device under test) |
-| `src/world/` | World, links, routing, node models, repeater admin |
-| `src/scenario/` | builder, step model, loader, schema, runner |
-| `src/transports/` | in-process, TCP, WebSocket |
-| `src/profiles/` | firmware profiles |
+| `src/radio/` | MockRadio (device under test): dispatcher, `handlers/{device,contacts,channels,messaging,remote}.ts`, on-air receivers `receive/**`, the companion's own CLI (`cli.ts`), state, air time |
+| `src/profiles/` | firmware profiles: `fw-1.18` (default) and `fw-1.17` data + `companionFeatures` / `repeaterProfile` / `sensorProfile` / `pathHashModes` switches (`src/radio/profile.ts` re-exports) |
+| `src/world/` | World medium, links, timers, `BaseNode`, `createWorld` |
+| `src/world/nodes/` | `CompanionNode`, `RepeaterNode` (relay + remote-admin glue), `SensorNode` (simple_sensor) |
+| `src/world/repeater/` | repeater remote admin by concern: `state`, `acl` (ClientACL), `login`, `anon`, `requests` (GET_STATUS, telemetry, ACL, neighbours, owner), `text` (CLI transport), `neighbours`, `regions` (RegionMap), `control` (discovery), `routing` (reply route / scope) |
+| `src/world/repeater/cli/` | CommonCLI + CommonRadioPrefs command table (`commands.ts`, `radioPrefs.ts`, `region.ts`), C formatting helpers, `runCli` and the override lookup |
+| `src/world/lpp.ts` | CayenneLPP encoder / decoder (`LppBuilder`, `decodeLpp`) and the LPPData min/max/avg helpers |
+| `src/scenario/` | scenario builder, step model, YAML/JSON loader, schema (`schema.ts`, the single source) + validator, runner (`runScenario`, `world.play`), `createWorldFromScenario` |
+| `src/serve/` | `serve()` (scenario + TCP / WebSocket listeners + logging) and the stdin command grammar; `src/cli.ts` is the `meshcore-mock-radio` bin |
+| `src/transports/` | in-process, TCP, WebSocket (`ws.ts`), fault injection |
 | `src/testing/` | expectation helpers |
-| `src/integrations/` | vitest, playwright adapters |
+| `src/integrations/` | `/vitest` (fixtures, matchers, global setup), `/playwright` (worker fixture); the only files that import a test runner |
+| `schema/scenario.schema.json` | generated from `src/scenario/schema.ts` by `scripts/gen-schema.ts` (`pnpm schema`; `--check` fails when stale) |
 
 ## Build (supersedes DESIGN §13 "tsdown, ESM + CJS")
 
@@ -66,3 +72,9 @@ Companion to [DESIGN.md](DESIGN.md). Every contributor (human or agent) follows 
 - **Vite 8 library mode** (`vite.config.ts`, `build.ssr`, target node22) bundles `index`, `vitest`,
   `playwright` and `cli` entries; runtime deps, peers and `node:` built-ins stay external.
 - Declarations come from `tsc -p tsconfig.build.json` (emit-only) into `dist/types/`.
+- `pnpm build` regenerates `schema/scenario.schema.json` first; it ships as the `./scenario.schema.json` subpath.
+- Package exports: `.` (src/index.ts), `./vitest`, `./playwright`, `./scenario.schema.json`, `./package.json`.
+  `vitest` and `@playwright/test` are optional peers imported only by their adapter. `scripts/pack-smoke.sh` packs
+  the tarball, installs it without the peers, imports every subpath, checks the schema ships and matches
+  `SCENARIO_SCHEMA`, plays a scenario from the installed root entry, type-checks the root without the peers and the
+  adapters with them, and runs the bin.

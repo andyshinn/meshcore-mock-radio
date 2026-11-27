@@ -31,7 +31,11 @@ export function parseDuration(d: Duration): number {
   if (typeof d !== 'string') throw new TypeError(`parseDuration: expected number or string, got ${typeof d}`);
 
   const s = d.trim();
-  if (BARE_NUMBER.test(s)) return Number(s);
+  if (BARE_NUMBER.test(s)) {
+    const n = Number(s);
+    if (!Number.isFinite(n)) throw new TypeError(`parseDuration: invalid duration "${d}"`);
+    return n;
+  }
 
   let i = 0;
   let sign = 1;

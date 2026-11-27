@@ -17,7 +17,7 @@ export type FrameLogEvents = {
 export type FrameLogInput = Omit<FrameLogEntry, 'seq' | 'at'>;
 
 export class FrameLog extends EventEmitter<FrameLogEvents> {
-  /** Every entry, oldest first. Never mutated except by `append`. */
+  /** Every entry, oldest first. Never mutated except by `append` and `trim` (which drops the oldest). */
   readonly entries: FrameLogEntry[] = [];
 
   constructor(private readonly clock: Pick<Clock, 'now'>) {
@@ -35,6 +35,17 @@ export class FrameLog extends EventEmitter<FrameLogEvents> {
     this.entries.push(entry);
     this.emit('frame', entry);
     return entry;
+  }
+
+  /**
+   * Drop the oldest entries so at most `keep` remain (in place: aliases such as `radio.frames` see it). `seq` keeps
+   * counting from the newest entry. Used by long-running `serve` to bound memory. Returns how many were dropped.
+   */
+  trim(keep: number): number {
+    const n = this.entries.length - Math.max(0, Math.floor(keep));
+    if (n <= 0) return 0;
+    this.entries.splice(0, n);
+    return n;
   }
 
   /** Entries with this `type`, optionally restricted to one direction. */

@@ -4,17 +4,20 @@
  * (fw: companion_radio-MyMesh.cpp:440-479, 527-556).
  *
  * Messages are only ever queued: the client is tickled with MSG_WAITING and pulls them with SYNC_NEXT_MESSAGE
- * (fw: companion_radio-MyMesh.cpp:467-473). REQ / RESPONSE payloads (M3) are not handled here.
+ * (fw: companion_radio-MyMesh.cpp:467-473). REQ / RESPONSE payloads are handled in ./remote.ts. The CLI_DATA /
+ * CLI_COMMAND branches (remote CLI, fw-1.17 switches) are owned by radio-remote (docs/M3-CONTRACTS.md §5.3).
  */
 import { APP_TARGET_VER_V3, CONTACT_FLAG } from '../../constants/companion.js';
-import { PAYLOAD_TYPE, TXT_TYPE } from '../../constants/packet.js';
-import { createPathReturn, plainTextAck, signedTextAck } from '../../mesh/index.js';
+import { OUT_PATH_UNKNOWN, PAYLOAD_TYPE, TXT_TYPE } from '../../constants/packet.js';
+import { createDatagram, createPathReturn, plainTextAck, signedTextAck } from '../../mesh/index.js';
 import type { InboundPacket } from '../../mesh/types.js';
 import { isRouteFlood, packetPathLen } from '../../packet/packet.js';
 import { cString, cStringBytes } from '../../packet/text.js';
+import { companionFeatures } from '../../profiles/index.js';
+import { runCompanionCli } from '../cli.js';
 import type { RadioCoreContext } from '../context.js';
 import type { ContactEntry, RadioReceivers } from '../types.js';
-import { markConnectionActive, readU32, sendAckTo, TXT_ACK_DELAY } from './shared.js';
+import { CLI_REPLY_DELAY_MILLIS, markConnectionActive, readU32, sendAckTo, TXT_ACK_DELAY } from './shared.js';
 
 /**
  * `MyMesh::queueMessage` (fw: companion_radio-MyMesh.cpp:440-479): CONTACT_MSG_RECV_V3 when the client announced
@@ -45,6 +48,59 @@ export function queueMessage(
     ctx.queueOffline({ type: 'CONTACT_MSG_RECV_V3', snr: inbound.rx.snr, ...fields }); // fw: :443-447
   } else {
     ctx.queueOffline({ type: 'CONTACT_MSG_RECV', ...fields }); // fw: :448-449
+  }
+}
+
+/** `char temp[166]` with the reply at `temp[5]` (fw: helpers-BaseChatMesh.cpp:263-265): at most 160 reply bytes. */
+const CLI_REPLY_MAX = 166 - 5 - 1;
+
+/**
+ * CLI_COMMAND branch (fw: helpers-BaseChatMesh.cpp:262-289) with the companion's `onCLICommandRecv`
+ * (fw: companion_radio-MyMesh.cpp:538-548): `markConnectionActive`; REMOTE_CLI contact → `handleCommand` (+ "Unknown
+ * command" when not handled), else the command is queued for the app (reply stays empty). A non-empty reply goes back
+ * as a CLI_DATA TXT_MSG stamped `getCurrentTimeUnique()` (+1 when equal to the sender's timestamp), flooded
+ * (`sendFloodScoped`) when the out-path is unknown else direct, after CLI_REPLY_DELAY_MILLIS (600 ms). `reboot`
+ * reboots before anything is sent (`board.reboot()` does not return).
+ */
+function onCliCommand(
+  ctx: RadioCoreContext,
+  from: ContactEntry,
+  secret: Uint8Array,
+  inbound: InboundPacket,
+  senderTimestamp: number,
+  data: Uint8Array,
+): void {
+  const textBytes = cStringBytes(data.subarray(5)); // fw: :264 (data[len] = 0 → C string)
+  markConnectionActive(ctx, from); // fw: companion_radio-MyMesh.cpp:540
+  let reply = '';
+  if ((from.flags & CONTACT_FLAG.REMOTE_CLI) !== 0) {
+    // fw: companion_radio-MyMesh.cpp:541-544
+    const r = runCompanionCli(ctx, cString(textBytes), senderTimestamp);
+    if (r.rebooted) return;
+    reply = r.handled ? r.reply : `${r.reply}Unknown command`;
+  } else {
+    queueMessage(ctx, from, TXT_TYPE.CLI_COMMAND, inbound, senderTimestamp, textBytes); // fw: :545-547
+  }
+  let replyBytes = new TextEncoder().encode(reply);
+  if (replyBytes.length > CLI_REPLY_MAX) replyBytes = replyBytes.subarray(0, CLI_REPLY_MAX);
+  if (replyBytes.length === 0) return; // fw: helpers-BaseChatMesh.cpp:271-272
+  let timestamp = ctx.rtc.nowUnique(); // fw: :273
+  if (timestamp === senderTimestamp >>> 0) timestamp = (timestamp + 1) >>> 0; // fw: :274-277 workaround
+  const plain = new Uint8Array(5 + replyBytes.length);
+  new DataView(plain.buffer).setUint32(0, timestamp, true); // fw: :278
+  plain[4] = TXT_TYPE.CLI_DATA << 2; // fw: :279
+  plain.set(replyBytes, 5);
+  const pkt = createDatagram(PAYLOAD_TYPE.TXT_MSG, ctx.identity, from.publicKey, secret, plain); // fw: :281
+  if (!pkt) return;
+  if (from.outPathLen === OUT_PATH_UNKNOWN) {
+    ctx.transmit(pkt, { route: 'flood', delayMs: CLI_REPLY_DELAY_MILLIS }); // fw: :283-284
+  } else {
+    ctx.transmit(pkt, {
+      route: 'direct',
+      outPath: from.outPath,
+      outPathLen: from.outPathLen,
+      delayMs: CLI_REPLY_DELAY_MILLIS,
+    }); // fw: :285-286
   }
 }
 
@@ -85,17 +141,26 @@ function onTxtMsg(
   } else if (flags === TXT_TYPE.CLI_DATA) {
     // fw: :258-261 + companion :533-536 — queued as CLI_DATA; no ACK.
     queueMessage(ctx, from, TXT_TYPE.CLI_DATA, inbound, senderTimestamp, cStringBytes(data.subarray(5)));
-  } else if (flags === TXT_TYPE.CLI_COMMAND) {
-    // fw: :262-289 + companion :538-548 — no ACK. Without the contact's REMOTE_CLI flag the command is queued for
-    // the app; with it the companion runs its own CLI and DMs the reply back.
-    if ((from.flags & CONTACT_FLAG.REMOTE_CLI) !== 0) {
-      markConnectionActive(ctx, from); // fw: companion_radio-MyMesh.cpp:540
-      ctx.warn('mock: not implemented: remote CLI command on the companion radio (contact has REMOTE_CLI flag)', {
-        from: from.name,
-      });
-    } else {
-      queueMessage(ctx, from, TXT_TYPE.CLI_COMMAND, inbound, senderTimestamp, cStringBytes(data.subarray(5)));
+    if (flood && companionFeatures(ctx.profile).cliDataPathReturn) {
+      // fw-1.17 only (upstream companion-v1.17.1 src/helpers/BaseChatMesh.cpp:258-263): a flooded CLI_DATA is answered
+      // with a reciprocal PATH return (no extra → 0xFF + 4 random bytes), `sendFloodScoped(from, path)` at once.
+      const p = createPathReturn(
+        ctx.identity,
+        from.publicKey,
+        secret,
+        packet.path,
+        packetPathLen(packet),
+        0,
+        new Uint8Array(0),
+        ctx.prng,
+      );
+      if (p) ctx.transmit(p, { route: 'flood' });
     }
+  } else if (flags === TXT_TYPE.CLI_COMMAND && companionFeatures(ctx.profile).cliCommandTxtType) {
+    // fw: :262-289 + companion :538-548 — no ACK. Without the contact's REMOTE_CLI flag the command is queued for
+    // the app; with it the companion runs its own CLI and DMs the reply back. fw-1.17 has no CLI_COMMAND branch
+    // (type 3 falls through to "unsupported message type", fw: :308-310).
+    onCliCommand(ctx, from, secret, inbound, senderTimestamp, data);
   } else if (flags === TXT_TYPE.SIGNED_PLAIN) {
     if (senderTimestamp > from.syncSince) from.syncSince = senderTimestamp; // fw: :291-293
     from.lastmod = ctx.rtc.now(); // fw: :294

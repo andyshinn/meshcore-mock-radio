@@ -14,43 +14,10 @@ import type { BaseNodeEvents, NodeOptions } from '../world/types.js';
 import type { RadioContext, RadioCoreContext } from './context.js';
 
 // ---------------------------------------------------------------------------------------------
-// Profile (DESIGN §10; full profile system is M4)
+// Profile (DESIGN §10) — moved to src/profiles/types.ts in M3; re-exported here for compatibility.
 // ---------------------------------------------------------------------------------------------
 
-export interface RadioProfile {
-  /** e.g. `'fw-1.18'`. */
-  readonly id: string;
-  /** FIRMWARE_VER_CODE (fw: companion_radio-MyMesh.h:7). Drives `CodecContext.fwVerCode`. */
-  readonly fwVerCode: number;
-  /** DEVICE_INFO version string, e.g. `'v1.18.0'` (fw: companion_radio-MyMesh.h:14). */
-  readonly fwVersion: string;
-  /** DEVICE_INFO build date (fw: companion_radio-MyMesh.h:10). */
-  readonly buildDate: string;
-  /** DEVICE_INFO manufacturer (`board.getManufacturerName()`); a neutral mock string by default. */
-  readonly manufacturer: string;
-  /** MAX_CONTACTS build flag (DEVICE_INFO reports /2). */
-  readonly maxContacts: number;
-  /** MAX_GROUP_CHANNELS build flag. */
-  readonly maxGroupChannels: number;
-  /** OFFLINE_QUEUE_SIZE (fw: companion_radio-MyMesh.h:61-63, default 16). */
-  readonly offlineQueueSize: number;
-  /** MAX_LORA_TX_POWER (SELF_INFO byte 3, SET_RADIO_TX_POWER upper bound). */
-  readonly maxTxPowerDbm: number;
-  /** Commands this firmware has; others → ERR UNSUPPORTED_CMD. Undefined = every command the codec knows. */
-  readonly commands?: ReadonlySet<CommandType>;
-  /**
-   * `ENABLE_PRIVATE_KEY_EXPORT` build flag (fw: companion_radio-MyMesh.cpp:1529-1535): false → EXPORT_PRIVATE_KEY
-   * replies DISABLED. Undefined = enabled (the shared companion build env sets it, upstream platformio.ini:34).
-   */
-  readonly privateKeyExport?: boolean;
-  /** `ENABLE_PRIVATE_KEY_IMPORT` build flag (fw: companion_radio-MyMesh.cpp:1538-1554). Undefined = enabled. */
-  readonly privateKeyImport?: boolean;
-  /**
-   * `ALLOWED_REPEAT_FREQ_RANGE` build flag as `[lower, upper]` kHz pairs (fw: companion_radio-MyMesh.cpp:1032-1048).
-   * Undefined = the source defaults (`COMPANION_DEFAULTS.ALLOWED_REPEAT_FREQ_RANGES_KHZ`).
-   */
-  readonly repeatFreqRangesKhz?: readonly (readonly [number, number])[];
-}
+export type { RadioProfile } from '../profiles/types.js';
 
 // ---------------------------------------------------------------------------------------------
 // Options

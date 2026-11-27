@@ -60,10 +60,15 @@ describe('src/ source rules', () => {
 
   it('imports only allowed runtime dependencies', () => {
     const allowed = /^(\.|node:|@noble\/curves|@noble\/hashes|ws$|yaml$)/;
+    // The test-runner adapters import their own optional peer (DESIGN §12a); nothing else may.
+    const peerAllowed: Record<string, RegExp> = {
+      'src/integrations/vitest.ts': /^vitest$/,
+      'src/integrations/playwright.ts': /^@playwright\/test$/,
+    };
     const hits = files.flatMap((f) =>
       [...f.text.matchAll(/^\s*(?:import|export)\b[^'"]*?from\s+['"]([^'"]+)['"]/gm)]
         .map((m) => m[1] as string)
-        .filter((spec) => !allowed.test(spec))
+        .filter((spec) => !allowed.test(spec) && !peerAllowed[f.rel]?.test(spec))
         .map((spec) => `${f.rel}: ${spec}`),
     );
     expect(hits).toEqual([]);

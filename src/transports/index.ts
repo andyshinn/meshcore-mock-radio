@@ -23,4 +23,9 @@ export type {
   TcpServerHandle,
   Transport,
   TransportState,
+  WsConnectionInfo,
+  WsFraming,
+  WsListenOptions,
+  WsServerHandle,
 } from './types.js';
+export { connectWsClient, listenWs, WS_CLOSE, type WsClientOptions, type WsClientTransport } from './ws.js';

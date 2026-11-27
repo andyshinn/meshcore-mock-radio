@@ -1,7 +1,9 @@
 /**
- * World module barrel: the medium, node base class and remote node models (DESIGN §4.4, §4.6).
+ * World module barrel: the medium, node base class and remote node models (DESIGN §4.4, §4.6), the repeater
+ * remote-admin modules and CayenneLPP (M3).
  */
 export { createWorld } from './createWorld.js';
+export * from './lpp.js';
 export { BaseNode, type NodeDefaults, NodeRtc } from './node.js';
 export {
   CompanionNode,
@@ -18,6 +20,15 @@ export {
   RepeaterNode,
   type RepeaterRequestHandler,
 } from './nodes/repeater.js';
+export {
+  type ResolvedSensorProfile,
+  SENSOR_DEFAULT_PASSWORD,
+  SENSOR_DEFAULTS,
+  SENSOR_PERM,
+  type SensorCliHandler,
+  SensorNode,
+} from './nodes/sensor.js';
+export * from './repeater/index.js';
 export { ClockTimerScope } from './timers.js';
 export type * from './types.js';
 export { StrictModeError, World, type WorldInit } from './world.js';

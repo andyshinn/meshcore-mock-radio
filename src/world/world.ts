@@ -17,12 +17,14 @@ import { calculatePacketHash, decodeHeader, encodePacket, type Packet, tryDecode
 import { splitPath } from '../packet/path.js';
 import { MockRadio } from '../radio/radio.js';
 import type { RadioOptions, RadioProfile } from '../radio/types.js';
+import { playScenario } from '../scenario/runner.js';
 import { toHex } from '../util/bytes.js';
 import { EventEmitter } from '../util/events.js';
 import { createPrng, type Prng } from '../util/prng.js';
 import type { BaseNode } from './node.js';
 import { CompanionNode } from './nodes/companion.js';
 import { RepeaterNode } from './nodes/repeater.js';
+import { SensorNode } from './nodes/sensor.js';
 import { ClockTimerScope } from './timers.js';
 import type {
   CompanionOptions,
@@ -33,8 +35,11 @@ import type {
   NodeId,
   NodeRef,
   OnAirEntry,
+  PlayOptions,
   RepeaterOptions,
-  ScenarioScript,
+  ScenarioInput,
+  ScenarioResult,
+  SensorOptions,
   TimerScope,
   WarningEvent,
   WorldEvents,
@@ -207,6 +212,11 @@ export class World extends EventEmitter<WorldEvents> implements WorldPort {
     return new RepeaterNode(this, opts);
   }
 
+  /** M3: a sensor node (DESIGN §4.6, docs/M3-CONTRACTS.md §3). */
+  sensor(opts: SensorOptions = {}): SensorNode {
+    return new SensorNode(this, opts);
+  }
+
   // ---- links ---------------------------------------------------------------------------------
 
   /** Create or replace the undirected link a–b. Throws for unknown nodes or a self-link. */
@@ -293,7 +303,8 @@ export class World extends EventEmitter<WorldEvents> implements WorldPort {
     const isTrace = p.payloadType === PAYLOAD_TYPE.TRACE;
     const path = pathStrings(p);
     const entry: OnAirEntry = {
-      seq: this.onAir.length + 1,
+      // From the newest entry, not the length: a long-running `serve` trims old entries from the front.
+      seq: (this.onAir[this.onAir.length - 1]?.seq ?? 0) + 1,
       at: this.clock.now(),
       from: from.id,
       raw,
@@ -360,10 +371,13 @@ export class World extends EventEmitter<WorldEvents> implements WorldPort {
 
   // ---- lifecycle -----------------------------------------------------------------------------
 
-  /** M3: run a scenario (DESIGN §8). Rejects with `Error('world.play: scenarios land in M3')` until then. */
-  play(script: ScenarioScript): Promise<void> {
-    void script;
-    return Promise.reject(new Error('world.play: scenarios land in M3'));
+  /**
+   * Run scenario steps against this world (DESIGN §8, docs/M3-CONTRACTS.md §4.4): a builder script, a builder, a
+   * scenario file (its `steps`), or a step list. Resolves when the last step (plus `opts.settle`) ran; `wait`
+   * advances this world's clock (virtual / vitest) or sleeps on it (real). See src/scenario/runner.ts.
+   */
+  play(script: ScenarioInput, opts?: PlayOptions): Promise<ScenarioResult> {
+    return playScenario(this, script, opts);
   }
 
   /** Convenience: `clock.advance(by)`. */

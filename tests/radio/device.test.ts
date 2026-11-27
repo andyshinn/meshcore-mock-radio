@@ -15,7 +15,7 @@ import { dispatchCommand, HANDLERS } from '../../src/radio/dispatcher.js';
 import { handlers as deviceHandlers } from '../../src/radio/handlers/device.js';
 import { FW_1_18_PROFILE } from '../../src/radio/profile.js';
 import { RadioState } from '../../src/radio/state.js';
-import type { RadioProfile } from '../../src/radio/types.js';
+import type { HandlerMap, RadioProfile } from '../../src/radio/types.js';
 import { concatBytes, fromHex, toHex } from '../../src/util/bytes.js';
 import { createPrng } from '../../src/util/prng.js';
 import { makeTestContext, type TestContextOptions, type TestHarness } from './helpers/context.js';
@@ -38,12 +38,12 @@ const cstr = (s: string, n: number) => {
 };
 
 /** Run one command frame through the dispatcher, like MockRadio does, against the stub context. */
-async function send(h: TestHarness, bytes: Uint8Array | string): Promise<void> {
+async function send(h: TestHarness, bytes: Uint8Array | string, handlers: HandlerMap = HANDLERS): Promise<void> {
   const frame = typeof bytes === 'string' ? fromHex(bytes) : bytes;
   await dispatchCommand(frame, {
     codec: h.ctx.codec,
     profile: h.ctx.profile,
-    handlers: HANDLERS,
+    handlers,
     logIn: () => undefined,
     replyErr: (code) => h.ctx.err(code),
     warn: (m) => h.ctx.warn(m),
@@ -571,8 +571,10 @@ describe('dispatcher fall-through', () => {
   });
 
   it('a real command with no handler → ERR UNSUPPORTED_CMD and a "not implemented" warning', async () => {
+    // Every firmware command has a handler since M3, so the fall-back is exercised with a handler map that lacks one.
     const h = harness();
-    await send(h, concatBytes(Uint8Array.of(0x42), enc.encode('ver'))); // RUN_CLI_COMMAND (M3)
+    const { RUN_CLI_COMMAND: _omit, ...withoutCli } = HANDLERS;
+    await send(h, concatBytes(Uint8Array.of(0x42), enc.encode('ver')), withoutCli); // RUN_CLI_COMMAND
     expect(h.replies).toEqual([err(ERR_CODE.UNSUPPORTED_CMD)]);
     expect(h.warnings).toEqual(['mock: not implemented: RUN_CLI_COMMAND']);
   });

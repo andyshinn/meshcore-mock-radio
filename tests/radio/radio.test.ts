@@ -124,8 +124,15 @@ describe('command path', () => {
     expect(world.warnings).toEqual([]);
   });
 
+  // Every firmware command has a handler since M3, so these remove one from the radio's handler map.
+  const withoutCli = (radio: MockRadio) => {
+    const { RUN_CLI_COMMAND: _omit, ...rest } = radio.handlers;
+    radio.handlers = rest;
+  };
+
   it('a real command without a handler → ERR + "mock: not implemented" warning (radio + world events)', async () => {
     const { radio, conn, send, world } = setup();
+    withoutCli(radio);
     const seen: string[] = [];
     radio.on('warning', (m) => seen.push(m));
     await send({ type: 'RUN_CLI_COMMAND', command: 'ver' });
@@ -135,7 +142,8 @@ describe('command path', () => {
   });
 
   it('strict mode: the warning rejects handleFrame after the ERR went out', async () => {
-    const { conn, send } = setup({}, { strict: true });
+    const { radio, conn, send } = setup({}, { strict: true });
+    withoutCli(radio);
     await expect(send({ type: 'RUN_CLI_COMMAND', command: 'ver' })).rejects.toBeInstanceOf(StrictModeError);
     expect(conn.frames).toEqual([{ type: 'ERR', errCode: ERR_CODE.UNSUPPORTED_CMD }]);
     await send({ type: 'GET_DEVICE_TIME' }); // the queue keeps going
@@ -424,9 +432,14 @@ describe('expectations on the radio', () => {
     await expect(radio.listen({ tcp: 0 })).rejects.toThrow(/stopped/);
   });
 
-  it('listen({ ws }) rejects until M3', async () => {
+  it('listen({ ws }) starts a WebSocket listener; stop() closes it', async () => {
     const { radio } = setup();
-    await expect(radio.listen({ ws: 0 })).rejects.toThrow('WebSocket transport lands in M3');
+    const h = await radio.listen({ ws: 0 });
+    expect(h.ws?.kind).toBe('ws');
+    expect(h.ws?.port).toBeGreaterThan(0);
+    expect(h.ws?.url).toBe(`ws://127.0.0.1:${h.ws?.port}/`);
+    await radio.stop();
+    expect(h.ws?.connections).toEqual([]);
   });
 });
 

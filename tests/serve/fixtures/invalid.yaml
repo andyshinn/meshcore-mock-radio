@@ -1,0 +1,6 @@
+name: broken
+nodes:
+  - { id: alice, type: companion }
+steps:
+  - dm: { from: nobody, text: hi }
+  - wait: [1]

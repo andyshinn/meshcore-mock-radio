@@ -10,6 +10,7 @@ import { receivers as ackReceivers } from './ack.js';
 import { receivers as advertReceivers } from './advert.js';
 import { receivers as groupReceivers } from './group.js';
 import { receivers as pathReceivers, setContactResponseReceiver } from './path.js';
+import { receivers as remoteReceivers } from './remote.js';
 import { receivers as txtMsgReceivers } from './txtMsg.js';
 
 const NESTED = new Set(['peerData', 'groupData']);
@@ -43,6 +44,7 @@ export const receivers: RadioReceivers = mergeReceivers(
   pathReceivers,
   groupReceivers,
   ackReceivers,
+  remoteReceivers,
 );
 
 setContactResponseReceiver(receivers.peerData?.RESPONSE);

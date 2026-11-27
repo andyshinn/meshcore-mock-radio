@@ -1,0 +1,209 @@
+/**
+ * Firmware profile contracts (DESIGN §10, docs/M3-CONTRACTS.md §6).
+ *
+ * A profile is plain data: what one firmware release looks like to a client (companion section) and what the
+ * remote node models of that release report (repeater / sensor sections). The world has one profile
+ * (`createWorld({ profile })`); node options may override the per-node fields.
+ *
+ * Type-only module: no runtime code. Architect-owned; additive changes only.
+ */
+import type { CommandType } from '../codec/index.js';
+
+// ---------------------------------------------------------------------------------------------
+// Companion behaviour switches that differ between releases (docs/M3-CONTRACTS.md §6.3)
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Companion-firmware behaviour that changed between releases. Every field defaults to the fw-1.18 behaviour
+ * (see `companionFeatures`), so a hand-written profile only lists what differs.
+ */
+export interface CompanionFeatures {
+  /**
+   * TXT_TYPE_CLI_COMMAND (3) is a known text type: SEND_TXT_MSG accepts it and an inbound CLI_COMMAND DM goes to
+   * `onCLICommandRecv` (fw: companion_radio-MyMesh.cpp:1132-1177, :538-548; helpers-BaseChatMesh.cpp:262-289).
+   * fw-1.17: false (SEND_TXT_MSG → ERR UNSUPPORTED_CMD; inbound type 3 is ignored as unsupported).
+   */
+  readonly cliCommandTxtType: boolean;
+  /**
+   * fw-1.17 only: an inbound CLI_DATA DM that arrived by flood is answered with a reciprocal PATH return (no extra)
+   * (upstream companion-v1.17.1 src/helpers/BaseChatMesh.cpp:256-264). fw-1.18: false.
+   */
+  readonly cliDataPathReturn: boolean;
+  /**
+   * An unmatched RESPONSE is pushed as BINARY_RESPONSE with the whole data incl. tag
+   * (fw: companion_radio-MyMesh.cpp:761-775). fw-1.17: false (silently dropped; upstream companion-v1.17.1
+   * examples/companion_radio/MyMesh.cpp:737-748 has no final else).
+   */
+  readonly unhandledResponsePush: boolean;
+  /**
+   * MAX_SEARCH_RESULTS for `searchPeersByHash` (fw: helpers-BaseChatMesh.h:12 = 24; upstream companion-v1.17.1
+   * src/helpers/BaseChatMesh.h:12 = 8).
+   */
+  readonly maxSearchResults: number;
+  /**
+   * `searchChannelsByHash` skips unnamed (empty) slots (fw: helpers-BaseChatMesh.cpp:396-401). fw-1.17: false —
+   * an empty slot's zero secret matches null-key group traffic.
+   */
+  readonly channelSearchSkipsEmpty: boolean;
+  /**
+   * CMD_SEND_CHANNEL_DATA payload pre-check: a payload longer than this → ERR ILLEGAL_ARG. fw-1.18 checks
+   * MAX_GROUP_DATA_LENGTH (165; fw: companion_radio-MyMesh.cpp:1230-1232, MeshCore.h:21). fw-1.17 checked
+   * MAX_CHANNEL_DATA_LENGTH (MAX_FRAME_SIZE − 9 = 167; upstream companion-v1.17.1
+   * examples/companion_radio/MyMesh.cpp:101, :1183-1185), so a 166–167-byte payload passed the check, was refused by
+   * `sendGroupData` (> MAX_GROUP_DATA_LENGTH; upstream companion-v1.17.1 src/helpers/BaseChatMesh.cpp:513-516) and
+   * answered ERR TABLE_FULL (upstream companion-v1.17.1 MyMesh.cpp:1188-1189). Read by the SEND_CHANNEL_DATA handler
+   * (radio-remote); payloads ≤ this value that the group builder still refuses answer TABLE_FULL.
+   */
+  readonly maxChannelDataLength: number;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Remote node sections
+// ---------------------------------------------------------------------------------------------
+
+/** How a repeater answers a successful login (DESIGN §10 "login-response shape"). */
+export type LoginResponseShape =
+  /** `RESP_SERVER_LOGIN_OK` 13-byte reply (fw: simple_repeater-MyMesh.cpp:134-144; upstream
+   * repeater-v1.17.1 examples/simple_repeater/MyMesh.cpp:134-144 identical) — every 1.17/1.18 build. */
+  | 'server-login-ok'
+  /** Pre-v1.7 repeaters: the ASCII "OK" at byte 4 (fw: companion_radio-MyMesh.cpp:699-703 legacy branch). */
+  | 'legacy-ok';
+
+/** What a simple_repeater build of this release reports (fw: simple_repeater-MyMesh.h:69-77, MyMesh.cpp:44). */
+export interface RepeaterProfile {
+  /** FIRMWARE_VERSION — CLI `ver`, GET_OWNER_INFO. */
+  readonly fwVersion: string;
+  /** FIRMWARE_BUILD_DATE — CLI `ver`. */
+  readonly buildDate: string;
+  /** FIRMWARE_VER_LEVEL — login reply byte 12 (fw: simple_repeater-MyMesh.cpp:44, :142). */
+  readonly fwLevel: number;
+  /** FIRMWARE_ROLE — CLI `get role` (fw: simple_repeater-MyMesh.h:77). */
+  readonly role: string;
+  /** MAX_CLIENTS (fw: helpers-ClientACL.h:44-45 = 32; repeater-v1.17.1 src/helpers/ClientACL.h:36-37 = 20). */
+  readonly maxClients: number;
+  /** MAX_NEIGHBOURS build flag (50 in almost every upstream variant). */
+  readonly maxNeighbours: number;
+  /** NodePrefs.loop_detect default (fw: simple_repeater-MyMesh.cpp:911 MINIMAL = 1; repeater-v1.17.1: 0 = off). */
+  readonly loopDetectDefault: number;
+  /**
+   * Accepts TXT_TYPE_CLI_COMMAND as a CLI text type (fw: simple_repeater-MyMesh.cpp:707; upstream
+   * repeater-v1.17.1 examples/simple_repeater/MyMesh.cpp:707: PLAIN | CLI_DATA only → false).
+   */
+  readonly cliCommandTxtType: boolean;
+  readonly loginResponse: LoginResponseShape;
+  /** `board.getManufacturerName()` — CLI `board`. A neutral mock string. */
+  readonly manufacturer: string;
+  /**
+   * A hidden node (`advert.interval` 0 and `flood.advert.interval` 0) still answers NODE_DISCOVER_REQ.
+   * fw-1.18: false — `!isHiddenNode()` gates discovery (fw: simple_repeater-MyMesh.cpp:793, MyMesh.h:190-192).
+   * fw-1.17: true (no such check; upstream repeater-v1.17.1 examples/simple_repeater/MyMesh.cpp:791-793).
+   * Undefined = false (fw-1.18). Read by repeater-core (`control.ts`).
+   */
+  readonly discoverWhenHidden?: boolean;
+  /**
+   * `RegionMap::findMatch` returns the wildcard for a TRANSPORT_FLOOD whose `transport_codes[0] == 0`
+   * (fw: helpers-RegionMap.cpp:191, added in 1.18). fw-1.17: false — no region key ever yields code 0
+   * (`calcTransportCode` reserves it, upstream companion-v1.17.1 src/helpers/TransportKeyStore.cpp:12-16), so
+   * `findMatch` returns NULL, `recv_pkt_region` is NULL and the flood is not forwarded
+   * (fw: simple_repeater-MyMesh.cpp:440-443, :557-558; same lines at repeater-v1.17.1). Undefined = true (fw-1.18).
+   * Read by `RepeaterNode.regionOf` → `RegionMap.findMatch`.
+   */
+  readonly transportCodeZeroWildcard?: boolean;
+}
+
+/** What a simple_sensor build of this release reports (fw: simple_sensor-SensorMesh.cpp:51). */
+export interface SensorProfile {
+  readonly fwVersion: string;
+  readonly buildDate: string;
+  /** FIRMWARE_VER_LEVEL (fw: simple_sensor-SensorMesh.cpp:51 = 1). */
+  readonly fwLevel: number;
+  readonly role: string;
+  readonly maxClients: number;
+  readonly manufacturer: string;
+
+  // ---- release differences (optional; undefined = the fw-1.18 behaviour). Read by the sensor implementer. ----
+
+  /**
+   * MAX_SEARCH_RESULTS for the sensor's `searchPeersByHash` (fw: simple_sensor-SensorMesh.h:46 = 24;
+   * upstream repeater-v1.17.1 examples/simple_sensor/SensorMesh.h:46 = 8). Undefined = 24.
+   */
+  readonly maxSearchResults?: number;
+  /**
+   * TXT_TYPE_CLI_COMMAND is a CLI text type like CLI_DATA (fw: simple_sensor-SensorMesh.cpp:663). fw-1.17: false —
+   * only CLI_DATA (upstream repeater-v1.17.1 examples/simple_sensor/SensorMesh.cpp:579). Undefined = true.
+   */
+  readonly cliCommandTxtType?: boolean;
+  /**
+   * REQ_TYPE_SUBSCRIBE (8) / REQ_TYPE_UNSUBSCRIBE (9) are handled (fw: simple_sensor-SensorMesh.cpp:61-62, :213-252).
+   * fw-1.17: false — unknown request types, `handleRequest` returns 0 and nothing is sent (upstream
+   * repeater-v1.17.1 examples/simple_sensor/SensorMesh.cpp:174-237 has no such branch). Undefined = true.
+   */
+  readonly subscribeRequests?: boolean;
+  /**
+   * GET_TELEMETRY_DATA adds the MCU temperature on TELEM_CHANNEL_SELF when the board reports one
+   * (fw: simple_sensor-SensorMesh.cpp:155-158). fw-1.17: false — voltage + sensors only (upstream repeater-v1.17.1
+   * examples/simple_sensor/SensorMesh.cpp:176-187). Undefined = true.
+   */
+  readonly mcuTemperatureTelemetry?: boolean;
+  /**
+   * Flood replies (login / request / CLI replies and their PATH returns) go through `sendFloodReply` →
+   * `chooseReplyScope`, so they carry the request's or the default region's transport codes
+   * (fw: simple_sensor-SensorMesh.cpp:555-563, :625-636, :658, :688, defined at :920-939), and the flood self advert
+   * is `sendFloodScoped(default_scope, …)` (fw: simple_sensor-SensorMesh.cpp:945). fw-1.17: false — every reply and
+   * the flood advert are plain unscoped `sendFlood`s and `default_scope` is computed but never read (upstream
+   * repeater-v1.17.1 examples/simple_sensor/SensorMesh.cpp:475, :478, :544, :551, :574, :604, :827; default_scope at
+   * :740-766).
+   * Undefined = true (fw-1.18).
+   */
+  readonly scopedFloodReplies?: boolean;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The profile
+// ---------------------------------------------------------------------------------------------
+
+export interface RadioProfile {
+  /** e.g. `'fw-1.18'`. */
+  readonly id: string;
+  /** FIRMWARE_VER_CODE (fw: companion_radio-MyMesh.h:7). Drives `CodecContext.fwVerCode`. */
+  readonly fwVerCode: number;
+  /** DEVICE_INFO version string, e.g. `'v1.18.0'` (fw: companion_radio-MyMesh.h:14). */
+  readonly fwVersion: string;
+  /** DEVICE_INFO build date (fw: companion_radio-MyMesh.h:10). */
+  readonly buildDate: string;
+  /** DEVICE_INFO manufacturer (`board.getManufacturerName()`); a neutral mock string by default. */
+  readonly manufacturer: string;
+  /** MAX_CONTACTS build flag (DEVICE_INFO reports /2). */
+  readonly maxContacts: number;
+  /** MAX_GROUP_CHANNELS build flag. */
+  readonly maxGroupChannels: number;
+  /** OFFLINE_QUEUE_SIZE (fw: companion_radio-MyMesh.h:61-63, default 16). */
+  readonly offlineQueueSize: number;
+  /** MAX_LORA_TX_POWER (SELF_INFO byte 3, SET_RADIO_TX_POWER upper bound). */
+  readonly maxTxPowerDbm: number;
+  /** Commands this firmware has; others → ERR UNSUPPORTED_CMD. Undefined = every command the codec knows. */
+  readonly commands?: ReadonlySet<CommandType>;
+  /**
+   * `ENABLE_PRIVATE_KEY_EXPORT` build flag (fw: companion_radio-MyMesh.cpp:1529-1535): false → EXPORT_PRIVATE_KEY
+   * replies DISABLED. Undefined = enabled (the shared companion build env sets it, upstream platformio.ini:34).
+   */
+  readonly privateKeyExport?: boolean;
+  /** `ENABLE_PRIVATE_KEY_IMPORT` build flag (fw: companion_radio-MyMesh.cpp:1538-1554). Undefined = enabled. */
+  readonly privateKeyImport?: boolean;
+  /**
+   * `ALLOWED_REPEAT_FREQ_RANGE` build flag as `[lower, upper]` kHz pairs (fw: companion_radio-MyMesh.cpp:1032-1048).
+   * Undefined = the source defaults (`COMPANION_DEFAULTS.ALLOWED_REPEAT_FREQ_RANGES_KHZ`).
+   */
+  readonly repeatFreqRangesKhz?: readonly (readonly [number, number])[];
+
+  // ---- M3 additions (docs/M3-CONTRACTS.md §6) --------------------------------------------------
+
+  /** SET_PATH_HASH_MODE values accepted (fw: companion_radio-MyMesh.cpp:1504-1510: 0..2). Undefined = [0, 1, 2]. */
+  readonly pathHashModes?: readonly number[];
+  /** Behaviour switches; missing fields = fw-1.18 behaviour (resolve with `companionFeatures`). */
+  readonly features?: Partial<CompanionFeatures>;
+  /** Repeater section; undefined = the fw-1.18 repeater (resolve with `repeaterProfile`). */
+  readonly repeater?: RepeaterProfile;
+  /** Sensor section; undefined = the fw-1.18 sensor (resolve with `sensorProfile`). */
+  readonly sensor?: SensorProfile;
+}

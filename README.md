@@ -2,7 +2,7 @@
 
 A scriptable fake [MeshCore](https://github.com/meshcore-dev/MeshCore) **companion radio** with a simulated mesh, for TypeScript tests.
 
-A client connects to it the way it connects to a real radio, sends companion-protocol commands, and gets back the frames and pushes the firmware would send. Behind the radio sits a small simulated **world** of other nodes (companions, repeaters, room servers, sensors) that send adverts, channel posts and DMs, and answer requests, including the full remote-admin surface of a repeater. Scenarios script that world on a clock you control.
+A client connects to it the way it connects to a real radio, sends companion-protocol commands, and gets back the frames and pushes the firmware would send. Behind the radio sits a small simulated **world** of other nodes (companions, repeaters, sensors) that send adverts, channel posts and DMs, and answer requests, including the full remote-admin surface of a repeater. Scenarios script that world on a clock you control.
 
 - **Real bytes.** RX-log pushes carry genuine, encrypted, signed on-air packets, so packet inspectors and decryption are testable too.
 - **Firmware is the authority.** Byte layouts, constants and reply strings are checked against MeshCore firmware source (v1.18.0 by default) and cited line by line.
@@ -18,46 +18,169 @@ pnpm add -D @andyshinn/meshcore-mock-radio
 
 ## Status
 
-**Pre-release.** The package is being built milestone by milestone; nothing below is stable yet, and nothing is published to npm. See [docs/DESIGN.md](docs/DESIGN.md) for the full design and milestone plan, and [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md) for contributor conventions.
+**0.1.0, unreleased.** Not on npm yet. The API may still change before 0.1.0 is published. See [CHANGELOG.md](CHANGELOG.md).
+
+What works today:
+
+- **The companion radio.** It implements every companion command of firmware v1.18.0, including the remote ones: login, status, telemetry, binary and anonymous requests, trace, path discovery, raw / control / channel data and `RUN_CLI_COMMAND`. It also sends every push and the offline message queue.
+- **Two firmware profiles.** `fw-1.18` is the default. `fw-1.17` has the behaviour changes confirmed from the firmware diff.
+- **Mesh nodes.** Companions and repeaters relay with flood/direct routing, regions and loop detection. Repeaters also have the full remote-admin surface: ACL, login, status, telemetry, neighbours, owner info, anonymous requests, the CommonCLI command set and reboot. Sensors offer CayenneLPP telemetry and min/max/avg series.
+- **Scenarios.** Write them with a TypeScript builder or as YAML/JSON files, checked against a shipped JSON Schema.
+- **Ways to run it.** In-process, TCP and WebSocket transports; the `serve` CLI; Vitest fixtures and matchers; a Playwright fixture.
+
+Not yet: room servers, sensor alerts and telemetry pushes, repeater advert timers, `$private` regions, and GPS / OTA hardware commands. These reply `mock: not implemented: …` and record a warning. Design and plan: [docs/DESIGN.md](docs/DESIGN.md). Contributor conventions and the module map: [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md).
 
 ## Quick start
 
-> [!WARNING]
-> API in progress. This is the target shape from the design (§8), not working code yet.
+```
+pnpm add -D @andyshinn/meshcore-mock-radio vitest @andyshinn/meshcore-ts
+```
+
+A Vitest test that drives a real client ([meshcore-ts](https://github.com/andyshinn/meshcore-ts) here; any client that takes a `send` / `onData` transport works):
+
+```ts
+// my-client.test.ts
+import { MeshCoreSession } from '@andyshinn/meshcore-ts';
+import { vi } from 'vitest';
+import { createMockRadioTest, expect } from '@andyshinn/meshcore-mock-radio/vitest';
+
+// Fixtures `world`, `radio`, `transport`, fresh for every test. `clock: 'vitest'` puts the mock on Vitest's fake
+// timers, so advancing fake time moves your client and the simulated mesh together.
+const test = createMockRadioTest({ clock: 'vitest' });
+
+test('my client receives a DM', async ({ world, radio, transport }) => {
+  // The mesh behind the radio: Alice, one hop away, already in the radio's contacts.
+  const alice = world.companion({ name: 'Alice' });
+  world.link(radio, alice, { snr: 8, rssi: -80 });
+  radio.knows(alice);
+
+  // Your client talks to the radio over an in-process transport (TCP and WebSocket work too).
+  const session = new MeshCoreSession({ transport });
+  session.start();
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(session.getSyncProgress().phase).toBe('done');
+
+  // Script the world: Alice sends a DM, two seconds pass.
+  await world.play((s) => s.dm({ from: alice, text: 'psst' }).wait('2s'));
+
+  expect(alice).toHaveSentOnAir('TXT_MSG');
+  expect(radio).toHavePushed('MSG_WAITING');
+  expect(radio).toHaveReceivedCommand('SYNC_NEXT_MESSAGE');
+  session.stop();
+});
+```
+
+If it fails, the error carries a transcript: every companion frame decoded, every packet on air, every warning. More matchers, fixtures and options: [`/vitest`](src/integrations/vitest.ts).
+
+Without a test runner, the same world by hand:
 
 ```ts
 import { createWorld } from '@andyshinn/meshcore-mock-radio';
 
-const world = createWorld({ seed: 42, clock: 'virtual' });
-
+const world = createWorld({ seed: 42 }); // virtual clock: time moves only when you move it
 const radio = world.radio({ name: 'Base', channels: [{ name: 'Public' }] });
 const alice = world.companion({ name: 'Alice' });
-const rpt = world.repeater({ name: 'Hilltop', password: 'hunter2' });
+const hill = world.repeater({ name: 'Hilltop', password: 'hunter2' });
+world.link(radio, hill, { snr: 9.5, rssi: -72 });
+world.link(hill, alice, { snr: 4, rssi: -101 });
+radio.knows(alice, hill); // as if their adverts had been heard
 
-world.link(radio, rpt, { snr: 9.5, rssi: -72 });
-world.link(rpt, alice, { snr: 4.0, rssi: -101 });
-radio.knows(alice, rpt); // pre-seed contacts, as if their adverts were heard
-
-// Hand this to your client: { send, onData, onStateChange, getState }
-const transport = radio.connectInProcess();
+const transport = radio.connectInProcess(); // { send, onData, onStateChange, getState }: hand it to your client
 
 await world.play((s) =>
-  s
-    .channelPost({ from: alice, channel: 'Public', text: 'hi' })
-    .wait('5s')
-    .dm({ from: alice, text: 'psst' })
-    .advert({ from: rpt }),
+  s.channelPost({ from: alice, channel: 'Public', text: 'hi' }).wait('5s').dm({ from: alice, text: 'psst' }).wait('2s'),
 );
-
-await radio.expectCommand('SEND_TXT_MSG', { text: 'hello' });
-const status = await radio.waitForPush('STATUS_RESPONSE');
+console.log(radio.frameLog.format()); // every companion frame, decoded
+console.log(world.onAir.map((p) => `${p.from} ${p.payloadType} hops=${p.hops}`)); // every packet on air
+await world.stop();
 ```
 
-Planned extras: Vitest fixtures and matchers (`@andyshinn/meshcore-mock-radio/vitest`), a Playwright fixture (`/playwright`), YAML scenario files with a JSON Schema, and a CLI:
+Against a real app instead (TCP like a WiFi radio, or WebSocket), from a YAML scenario:
 
 ```
-npx meshcore-mock-radio serve scenarios/busy-channel.yaml --tcp 5000 --ws 8765
+npx meshcore-mock-radio serve examples/scenarios/busy-channel.yaml --tcp 5000 --ws 8765
 ```
+
+More in [examples/](examples): meshcore-ts on fake timers, meshcore.js over TCP, `serve` with stdin commands, the Vitest global setup and the Playwright fixture.
+
+## Repeater and sensor admin
+
+`world.repeater()` answers a client's admin panel the way simple_repeater firmware does. That covers login (admin, guest, ACL, and silence for a wrong password), GET_STATUS, telemetry, neighbours, the ACL list, owner info, anonymous REGIONS / OWNER / CLOCK requests, and the remote CLI with firmware reply strings. Each CLI command can be overridden.
+
+```ts
+import { MeshCoreSession } from '@andyshinn/meshcore-ts';
+import { vi } from 'vitest';
+import { toHex } from '@andyshinn/meshcore-mock-radio';
+import { createMockRadioTest, expect } from '@andyshinn/meshcore-mock-radio/vitest';
+
+const test = createMockRadioTest({ clock: 'vitest' });
+
+test('my admin panel logs in to a repeater and runs CLI commands', async ({ world, radio, transport }) => {
+  const hill = world.repeater({
+    name: 'Hilltop',
+    password: 'hunter2', // admin; guestPassword defaults to "" like firmware
+    owner: 'Ops|ops@example.com',
+    battMv: 4020,
+    telemetry: [{ channel: 2, type: 'TEMPERATURE', value: 21.5 }],
+    cli: { 'get bootloader.ver': '> 0.9.1' }, // canned reply for a command the mock cannot know
+  });
+  world.link(radio, hill, { snr: 9.5, rssi: -72 });
+  radio.knows(hill);
+  hill.onCli('neighbors', null); // null = never answer: test your client's timeout
+
+  const session = new MeshCoreSession({ transport });
+  session.start();
+  await vi.advanceTimersByTimeAsync(5_000);
+  const key = `c:${toHex(hill.publicKey)}`;
+
+  const login = session.repeaterLogin(key, 'hunter2');
+  await vi.advanceTimersByTimeAsync(2_000);
+  await expect(login).resolves.toMatchObject({ isAdmin: true, firmwareVerLevel: 2 });
+
+  const reply = session.repeaterSendCli(key, 'get bootloader.ver');
+  await vi.advanceTimersByTimeAsync(3_000);
+  await expect(reply).resolves.toBe('> 0.9.1');
+  expect(hill.cli('get owner.info')).toBe('> Ops|ops@example.com'); // the repeater's own console
+
+  // A wrong password gets no answer at all, as on real firmware: the client times out.
+  const wrong = expect(session.repeaterLogin(key, 'nope')).rejects.toThrow(/timed out/);
+  await vi.advanceTimersByTimeAsync(20_000);
+  await wrong;
+
+  expect(radio).toHavePushed('LOGIN_SUCCESS', { aclPermissions: 3 });
+  expect(hill.clients.map((c) => toHex(c.publicKey))).toEqual([toHex(radio.publicKey)]);
+  session.stop();
+});
+```
+
+- **State.** `hill.state.prefs` is the live prefs table. CLI `get`/`set`, logins, requests and the relay all read and write it.
+- **Hooks.** `hill.requestHandlers` and `hill.loginHook` override binary requests and login decisions.
+- **Reboot.** `hill.reboot()` takes the repeater offline. It comes back after `rebootDelay` and sends a zero-hop advert 16 s later.
+- **Events.** The repeater emits `login`, `request`, `anonRequest`, `cli` and `reboot`.
+- **Sensors.** `world.sensor({ telemetry, series })` is a simple_sensor. It has an admin login (default password `password`), CayenneLPP telemetry, a min/max/avg series and an ACL.
+
+## Scenarios, profiles and `serve`
+
+```ts
+import { createWorld, createWorldFromScenario, loadScenario, serve } from '@andyshinn/meshcore-mock-radio';
+
+const old = createWorld({ profile: 'fw-1.17' }); // DEVICE_INFO v1.17.1, 1.17 command set and send rules
+const sw = createWorldFromScenario(await loadScenario('examples/scenarios/repeater-admin.yaml')); // build only
+await sw.play({ settle: '2s' });
+const handle = await serve({ scenario: 'examples/scenarios/busy-channel.yaml', tcp: 0, ws: 0 }); // what the CLI runs
+```
+
+Scenario files are validated against `@andyshinn/meshcore-mock-radio/scenario.schema.json`. Add `# yaml-language-server: $schema=…` to a file for editor completion. Every validation issue names its line and column.
+
+### Entry points
+
+| Import | What |
+|---|---|
+| `@andyshinn/meshcore-mock-radio` | World, nodes, MockRadio, codecs, transports, scenarios, `serve`, profiles |
+| `@andyshinn/meshcore-mock-radio/vitest` | `createMockRadioTest`, matchers, `createGlobalSetup` / `injectMockRadio` (peer: `vitest`) |
+| `@andyshinn/meshcore-mock-radio/playwright` | `test` with a worker-scoped `mockRadio` server (peer: `@playwright/test`) |
+| `@andyshinn/meshcore-mock-radio/scenario.schema.json` | The scenario JSON Schema (draft-07) |
+| `npx meshcore-mock-radio serve <file>` | The mock radio over TCP / WebSocket for a real app |
 
 ## Development
 

@@ -51,12 +51,15 @@ import type {
   ListenOptions,
   RadioLink,
   TcpServerHandle,
+  WsServerHandle,
 } from '../transports/types.js';
+import { listenWs } from '../transports/ws.js';
 import { BaseNode } from '../world/node.js';
 import type { NodeKind, NodeRef, WorldPort } from '../world/types.js';
 import { estAirtimeMs } from './airtime.js';
 import type { RadioContext, RadioCoreContext, TransmitRoute } from './context.js';
 import { dispatchCommand, HANDLERS, isStrictModeError } from './dispatcher.js';
+import { companionFeatures } from './profile.js';
 import { receivers } from './receive/index.js';
 import { defaultRadioPrefs, RadioState } from './state.js';
 import type {
@@ -75,9 +78,6 @@ import type {
   RadioOptions,
   RadioReceivers,
 } from './types.js';
-
-/** fw: helpers-BaseChatMesh.h:12 MAX_SEARCH_RESULTS. */
-const MAX_SEARCH_RESULTS = 24;
 
 /** ADV_TYPE a node kind advertises as (fw: helpers-AdvertDataHelpers.h:7-11). */
 function advTypeOfKind(kind: NodeKind): number {
@@ -217,20 +217,37 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
     return connectInProcess(this, opts);
   }
 
-  /** Start network listeners. `ws` rejects with `Error('WebSocket transport lands in M3')`. */
+  /**
+   * Start network listeners: `tcp` (companion serial framing) and / or `ws` (WebSocket, docs/M3-CONTRACTS.md §7.1).
+   * A bare number is a port with defaults (0 = ephemeral). If a listener fails to bind, the ones already started by
+   * this call are closed and the call rejects.
+   */
   async listen(opts: ListenOptions): Promise<ListenHandle> {
     if (this.stoppedFlag) throw new Error('MockRadio.listen: radio is stopped');
-    if (opts.ws !== undefined) throw new Error('WebSocket transport lands in M3');
     let tcp: TcpServerHandle | undefined;
-    if (opts.tcp !== undefined) {
-      tcp = await listenTcp(this, typeof opts.tcp === 'number' ? { port: opts.tcp } : opts.tcp);
+    let ws: WsServerHandle | undefined;
+    const closeAll = async () => {
+      await Promise.all([tcp?.close(), ws?.close()]);
+    };
+    try {
+      if (opts.tcp !== undefined) {
+        tcp = await listenTcp(this, typeof opts.tcp === 'number' ? { port: opts.tcp } : opts.tcp);
+      }
+      if (opts.ws !== undefined) {
+        ws = await listenWs(this, typeof opts.ws === 'number' ? { port: opts.ws } : opts.ws);
+      }
+      if (this.stoppedFlag) throw new Error('MockRadio.listen: radio stopped while listening');
+    } catch (err) {
+      await closeAll();
+      throw err;
     }
     const handle: ListenHandle = {
       tcp,
+      ws,
       close: async () => {
         const i = this.listenHandles.indexOf(handle);
         if (i >= 0) this.listenHandles.splice(i, 1);
-        await tcp?.close();
+        await closeAll();
       },
     };
     this.listenHandles.push(handle);
@@ -363,22 +380,32 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
     return this.state.prefs.clientRepeat;
   }
 
-  /** Anon slots then contacts, pubkey[0] == hash, ≤ 24 (fw: helpers-BaseChatMesh.cpp:203-220). */
+  /**
+   * Anon slots then contacts, pubkey[0] == hash, ≤ MAX_SEARCH_RESULTS (fw: helpers-BaseChatMesh.cpp:203-211). The cap
+   * is the profile's `maxSearchResults`: fw: helpers-BaseChatMesh.h:12 = 24 vs upstream companion-v1.17.1
+   * src/helpers/BaseChatMesh.h:12 = 8.
+   */
   protected override searchPeersByHash(hash: number): readonly PeerMatch<ContactEntry>[] {
+    const max = companionFeatures(this.world.profile).maxSearchResults;
     const out: PeerMatch<ContactEntry>[] = [];
     for (const c of [...this.state.anonContacts, ...this.state.contacts]) {
-      if (out.length >= MAX_SEARCH_RESULTS) break;
+      if (out.length >= max) break;
       if (c.publicKey[0] === hash) out.push({ publicKey: c.publicKey, secret: this.core.sharedSecret(c), ref: c });
     }
     return out;
   }
 
-  /** Named slots with matching hash, ≤ max (fw: helpers-BaseChatMesh.cpp:393-406). */
+  /**
+   * Named slots with matching hash, ≤ max (fw: helpers-BaseChatMesh.cpp:393-406). fw-1.17 (`channelSearchSkipsEmpty`
+   * false) also tries empty slots — hash 0, zero secret, like the firmware's memset slot — so null-key group traffic
+   * lands in the first free slot (upstream companion-v1.17.1 src/helpers/BaseChatMesh.cpp:368-376).
+   */
   protected override searchChannelsByHash(hash: number, max: number): readonly ChannelMatch<ChannelEntry>[] {
+    const skipEmpty = companionFeatures(this.world.profile).channelSearchSkipsEmpty;
     const out: ChannelMatch<ChannelEntry>[] = [];
     for (const ch of this.state.channels) {
       if (out.length >= max) break;
-      if (ch.name === '') continue; // fw: :400 skip empty slots
+      if (skipEmpty && ch.name === '') continue; // fw: :396-401 skip empty slots
       if (ch.hash === hash) out.push({ hash: ch.hash, secret: ch.secret, ref: ch });
     }
     return out;

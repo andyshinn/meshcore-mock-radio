@@ -1,0 +1,281 @@
+/**
+ * `/vitest` adapter: fixtures (world / radio / transport, options, teardown, the `'vitest'` clock on fake timers)
+ * and the matchers (pass, fail messages, `.not`, aliases, misuse). The failure transcript and the global setup are
+ * exercised in child Vitest runs (vitest-child.test.ts).
+ */
+import { beforeEach, describe, expectTypeOf, vi } from 'vitest';
+import { decodeFrame, encodeCommand } from '../../src/codec/index.js';
+import { toHaveReceivedCommand, toHaveSentOnAir } from '../../src/integrations/matchers.js';
+import { formatTranscript } from '../../src/integrations/transcript.js';
+import {
+  createMockRadioTest,
+  expect,
+  installMatchers,
+  type MeshcoreMatchers,
+  mergeTestOptions,
+  meshcoreMatchers,
+  resolveWorldOptions,
+  test,
+} from '../../src/integrations/vitest.js';
+import type { World } from '../../src/world/world.js';
+
+describe('fixtures', () => {
+  let previous: World | undefined;
+
+  test('world: seed 1, virtual clock, fw-1.18; radio "Base"; transport connected', async ({ world, radio, transport }) => {
+    previous = world;
+    expect(world.seed).toBe(1);
+    expect(world.clock.kind).toBe('virtual');
+    expect(world.profile.id).toBe('fw-1.18');
+    expect(radio.name).toBe('Base');
+    expect(world.nodes).toContain(radio);
+    expect(transport.getState()).toBe('connected');
+
+    const replies: Uint8Array[] = [];
+    transport.onData((b) => replies.push(b));
+    await transport.send(encodeCommand({ type: 'DEVICE_QUERY', appTargetVer: 3 }));
+    expect(replies.map((b) => decodeFrame(b).type)).toEqual(['DEVICE_INFO']);
+    expect(radio).toHaveReceivedCommand('DEVICE_QUERY', { appTargetVer: 3 });
+  });
+
+  test('the previous world was stopped in teardown', () => {
+    expect(previous?.stopped).toBe(true);
+  });
+
+  test('world alone does not create a radio', ({ world }) => {
+    expect(world.nodes).toEqual([]);
+  });
+
+  describe('test.override({ mockRadioOptions })', () => {
+    test.override({ mockRadioOptions: { seed: 7, profile: 'fw-1.17', radio: { name: 'Other' } } });
+
+    test('seed / profile / radio options apply', ({ world, radio }) => {
+      expect(world.seed).toBe(7);
+      expect(world.profile.id).toBe('fw-1.17');
+      expect(radio.name).toBe('Other');
+    });
+  });
+
+  describe('createMockRadioTest(defaults) merges under per-test options', () => {
+    const custom = createMockRadioTest({ seed: 99, world: { hopLatency: 50 }, radio: { name: 'Dflt' } });
+    custom.override({ mockRadioOptions: { world: { strict: true } } });
+
+    custom('defaults and overrides both apply', ({ world, radio }) => {
+      expect(world.seed).toBe(99);
+      expect(world.hopLatencyMs).toBe(50);
+      expect(world.strict).toBe(true);
+      expect(radio.name).toBe('Dflt');
+    });
+  });
+});
+
+describe("clock: 'vitest'", () => {
+  describe('with the fixture installing fake timers', () => {
+    test.override({
+      mockRadioOptions: {
+        clock: 'vitest',
+        fakeTimers: { now: 1_767_225_600_000, toFake: ['setTimeout', 'clearTimeout', 'Date'] },
+      },
+    });
+
+    test('vi.advanceTimersByTime moves the client and the mock together', async ({ world }) => {
+      expect(vi.isFakeTimers()).toBe(true);
+      expect(world.clock.kind).toBe('vitest');
+      expect(world.clock.now()).toBe(1_767_225_600_000);
+
+      const fired: string[] = [];
+      setTimeout(() => fired.push('client@1000'), 1000);
+      world.timers.setTimeout(() => fired.push('mock@500'), 500);
+      world.timers.setTimeout(() => fired.push('mock@1500'), 1500);
+
+      vi.advanceTimersByTime(1000);
+      expect(fired).toEqual(['mock@500', 'client@1000']);
+      await world.advance(500); // clockOptions.advance → vi.advanceTimersByTimeAsync
+      expect(fired).toEqual(['mock@500', 'client@1000', 'mock@1500']);
+      expect(Date.now()).toBe(1_767_225_601_500);
+    });
+  });
+
+  test('fake timers are restored after a test that installed them', () => {
+    expect(vi.isFakeTimers()).toBe(false);
+  });
+});
+
+// `vi.useFakeTimers` before the fixture: fixtures are set up after beforeEach hooks.
+describe('with fake timers already on (beforeEach)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: 42_000, toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  });
+  test.override({ mockRadioOptions: { clock: 'vitest' } });
+
+  test('uses the caller’s timeline', async ({ world }) => {
+    expect(world.clock.now()).toBe(42_000);
+    await world.advance(1000);
+    expect(Date.now()).toBe(43_000);
+    vi.useRealTimers();
+  });
+});
+
+describe('option helpers', () => {
+  test('resolveWorldOptions: defaults and shorthands', () => {
+    expect(resolveWorldOptions({})).toEqual({ seed: 1, clock: 'virtual' });
+    expect(resolveWorldOptions({ world: { seed: 3, strict: true }, seed: 4, clock: 'real', profile: 'fw-1.17' })).toEqual({
+      seed: 4,
+      clock: 'real',
+      strict: true,
+      profile: 'fw-1.17',
+    });
+  });
+
+  test('mergeTestOptions merges world / radio one level deep', () => {
+    expect(
+      mergeTestOptions(
+        { world: { seed: 1, strict: true }, radio: { name: 'A' } },
+        { world: { seed: 2 }, transcript: false },
+      ),
+    ).toEqual({ world: { seed: 2, strict: true }, radio: { name: 'A' }, transcript: false });
+  });
+});
+
+describe('matchers', () => {
+  test('toHaveReceivedCommand: name, alias, partial, predicate, .not', async ({ radio, transport }) => {
+    await transport.send(encodeCommand({ type: 'APP_START', appName: 'my-app' }));
+    await transport.send(encodeCommand({ type: 'SYNC_NEXT_MESSAGE' }));
+
+    expect(radio).toHaveReceivedCommand('APP_START');
+    expect(radio).toHaveReceivedCommand('APP_START', { appName: 'my-app' });
+    expect(radio).toHaveReceivedCommand('APP_START', (c) => c.appName.startsWith('my'));
+    expect(radio).toHaveReceivedCommand('GET_NEXT_MSG'); // meshcore-ts alias of SYNC_NEXT_MESSAGE
+    expect(radio).not.toHaveReceivedCommand('APP_START', { appName: 'other' });
+    expect(radio).not.toHaveReceivedCommand('DEVICE_QUERY');
+  });
+
+  test('toHaveReceivedCommand failure messages', async ({ radio, transport }) => {
+    await transport.send(encodeCommand({ type: 'APP_START', appName: 'my-app' }));
+
+    expect(() => expect(radio).toHaveReceivedCommand('APP_START', { appName: 'nope' })).toThrowError(
+      /expected radio "Base" to have received command APP_START matching \{"appName":"nope"\}, but none of the 1 APP_START commands matched:\n {2}#1 @\d+ in {2}\[in-process-1\] command APP_START/,
+    );
+    expect(() => expect(radio).toHaveReceivedCommand('DEVICE_QUERY')).toThrowError(
+      'expected radio "Base" to have received command DEVICE_QUERY, but there were no DEVICE_QUERY commands.\nCommands received: APP_START ×1',
+    );
+    expect(() => expect(radio).not.toHaveReceivedCommand('APP_START')).toThrowError(
+      /expected radio "Base" not to have received command APP_START, but 1 did:\n {2}#1 /,
+    );
+  });
+
+  test('toHavePushed: pushes only, partial on the decoded frame', async ({ world, radio, transport }) => {
+    const alice = world.companion({ name: 'Alice' });
+    world.link(radio, alice, { snr: 8, rssi: -80 });
+    radio.knows(alice);
+    alice.knows(radio);
+    await transport.send(encodeCommand({ type: 'APP_START', appName: 't' }));
+    alice.dm(radio, 'hello');
+    await world.advance('2s');
+
+    expect(radio).toHavePushed('MSG_WAITING');
+    expect(radio).toHavePushed('MSG_WAITING', { type: 'MSG_WAITING' });
+    expect(radio).not.toHavePushed('SEND_CONFIRMED');
+    expect(() => expect(radio).toHavePushed('SEND_CONFIRMED')).toThrowError(
+      /there were no SEND_CONFIRMED pushes\.\nPushes sent: (.*)MSG_WAITING ×1/,
+    );
+  });
+
+  test('toHaveSentOnAir: world or node receiver, partial or predicate', ({ world, radio }) => {
+    const alice = world.companion({ name: 'Alice' });
+    const bob = world.companion({ name: 'Bob' });
+    world.link(alice, bob, { snr: 5, rssi: -90 });
+    alice.advert({ flood: false });
+
+    expect(world).toHaveSentOnAir('ADVERT');
+    expect(alice).toHaveSentOnAir('ADVERT', { routeType: 'DIRECT', hops: 0 });
+    expect(alice).toHaveSentOnAir('ADVERT', (e) => e.from === 'alice');
+    expect(bob).not.toHaveSentOnAir('ADVERT');
+    expect(radio).not.toHaveSentOnAir('ADVERT');
+    expect(world).not.toHaveSentOnAir('TXT_MSG');
+    expect(() => expect(bob).toHaveSentOnAir('ADVERT')).toThrowError(
+      'expected companion "Bob" to have sent ADVERT on air, but there were no ADVERT transmissions from bob.\nOn air from bob: none',
+    );
+    expect(() => expect(world).toHaveSentOnAir('ADVERT', { hops: 3 })).toThrowError(
+      /expected world to have sent ADVERT on air matching \{"hops":3\}, but none of the 1 ADVERT transmissions matched:\n {2}#1 @\d+ alice DIRECT ADVERT hops=0 path=\[\] len=\d+ hash=[0-9a-f]+/,
+    );
+  });
+
+  test('a ServeHandle-like { radio, world } works as the receiver', async ({ world, radio, transport }) => {
+    await transport.send(encodeCommand({ type: 'DEVICE_QUERY', appTargetVer: 3 }));
+    const handle = { world, radio };
+    expect(handle).toHaveReceivedCommand('DEVICE_QUERY');
+    expect(handle).not.toHaveSentOnAir('ADVERT');
+  });
+
+  test('misuse throws a TypeError', ({ world, radio }) => {
+    expect(() => expect(42).toHaveReceivedCommand('APP_START')).toThrowError(
+      'toHaveReceivedCommand: expected a MockRadio (or an object with a .radio), received number 42',
+    );
+    expect(() => expect(world).toHavePushed('MSG_WAITING')).toThrowError(/expected a MockRadio .* received a World/);
+    // @ts-expect-error not a command name
+    expect(() => expect(radio).toHaveReceivedCommand('NOPE')).toThrowError(/unknown command name "NOPE"/);
+    // @ts-expect-error a response, not a push
+    expect(() => expect(radio).toHavePushed('SELF_INFO')).toThrowError(/"SELF_INFO" is not a push/);
+    // @ts-expect-error not a payload type
+    expect(() => expect(world).toHaveSentOnAir('NOPE')).toThrowError(/unknown payload type "NOPE"/);
+    expect(() => expect({}).toHaveSentOnAir('ADVERT')).toThrowError(/expected a World or a node/);
+  });
+
+  test('installMatchers is idempotent; implementations are exported', () => {
+    installMatchers();
+    installMatchers();
+    expect(Object.keys(meshcoreMatchers).sort()).toEqual(['toHavePushed', 'toHaveReceivedCommand', 'toHaveSentOnAir']);
+  });
+
+  test('runner-agnostic bodies return { pass, message }', ({ world, radio }) => {
+    const r = toHaveReceivedCommand(radio, 'APP_START', undefined);
+    expect(r.pass).toBe(false);
+    expect(r.message()).toContain('there were no APP_START commands');
+    const o = toHaveSentOnAir(world, 'ADVERT', undefined, true);
+    expect(o.pass).toBe(false);
+    expect(o.message()).toContain('expected world not to have sent ADVERT on air');
+  });
+
+  test('typing: matcher arguments are checked against the command / push / OnAirEntry types', ({ radio, world }) => {
+    expectTypeOf<ReturnType<MeshcoreMatchers['toHaveSentOnAir']>>().toEqualTypeOf<void>();
+    expectTypeOf(expect(radio).toHaveSentOnAir)
+      .parameter(0)
+      .toEqualTypeOf<Parameters<MeshcoreMatchers['toHaveSentOnAir']>[0]>();
+    if (Math.abs(1) === 2) {
+      // never runs: compile-time checks only
+      expect(radio).toHaveReceivedCommand('SEND_TXT_MSG', { text: 'x', attempt: 0 });
+      // @ts-expect-error `text` is a string
+      expect(radio).toHaveReceivedCommand('SEND_TXT_MSG', { text: 1 });
+      expect(radio).toHavePushed('LOGIN_SUCCESS', { permissions: 3 });
+      // @ts-expect-error no such field on LOGIN_SUCCESS
+      expect(radio).toHavePushed('LOGIN_SUCCESS', { nope: 3 });
+      expect(world).toHaveSentOnAir('TXT_MSG', { routeType: 'FLOOD' });
+    }
+  });
+});
+
+describe('transcript', () => {
+  test('formatTranscript lists the frame log, on-air log and warnings', async ({ world, transport }) => {
+    await transport.send(encodeCommand({ type: 'DEVICE_QUERY', appTargetVer: 3 }));
+    const alice = world.companion({ name: 'Alice' });
+    alice.advert();
+    world.warn('alice', 'something odd');
+    const text = formatTranscript(world);
+    expect(text).toMatch(/^meshcore-mock-radio transcript: seed 1, profile fw-1\.18, clock virtual @\d+$/m);
+    expect(text).toContain('--- radio "Base" frames (2) ---');
+    expect(text).toMatch(/#1 @\d+ in {2}\[in-process-1\] command DEVICE_QUERY \{"type":"DEVICE_QUERY","appTargetVer":3\}/);
+    expect(text).toMatch(/#2 @\d+ out \[in-process-1\] response DEVICE_INFO /);
+    expect(text).toContain('--- on air (1) ---');
+    expect(text).toMatch(/#1 @\d+ alice FLOOD ADVERT hops=0 path=\[\] len=\d+ hash=/);
+    expect(text).toContain('--- warnings (1) ---');
+    expect(text).toMatch(/@\d+ \[alice\] something odd/);
+  });
+
+  test('limit keeps the newest entries', async ({ world, transport }) => {
+    for (let i = 0; i < 3; i++) await transport.send(encodeCommand({ type: 'DEVICE_QUERY', appTargetVer: 3 }));
+    const text = formatTranscript(world, { limit: 2 });
+    expect(text).toContain('--- radio "Base" frames (6) ---\n… 4 earlier entries omitted\n#5 ');
+    expect(text).toContain('--- on air (0) ---\n(none)');
+  });
+});

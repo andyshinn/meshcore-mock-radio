@@ -11,11 +11,24 @@ import type { Packet } from '../packet/packet.js';
 import type { PathHashSize } from '../packet/path.js';
 import type { RadioProfile } from '../radio/types.js';
 import type { Prng } from '../util/prng.js';
+import type { LppReading, LppTypeName } from './lpp.js';
 import type { BaseNode } from './node.js';
+import type { CliOverride } from './repeater/cli/types.js';
+import type {
+  AclSeed,
+  NeighbourSeed,
+  RegionSeed,
+  RepeaterAnonRequestEvent,
+  RepeaterCliEvent,
+  RepeaterIdentityOptions,
+  RepeaterLoginEvent,
+  RepeaterPrefs,
+  RepeaterRequestEvent,
+} from './repeater/types.js';
 
 export type { NodeId } from '../mesh/types.js';
 
-/** Node model kinds. `room` / `sensor` arrive in M3/M4. */
+/** Node model kinds. `sensor` arrives in M3, `room` in M4. */
 export type NodeKind = 'radio' | 'companion' | 'repeater' | 'room' | 'sensor';
 
 /** Anything that names a node: the node handle itself or its id. */
@@ -320,11 +333,30 @@ export interface CompanionOptions extends NodeOptions {
 export type RepeaterEvents = BaseNodeEvents & {
   /** A flood or direct packet was relayed. */
   relay: (entry: OnAirEntry) => void;
+  /** M3: a login attempt was decided (success or not). */
+  login: (e: RepeaterLoginEvent) => void;
+  /** M3: a REQ from a known client was handled. */
+  request: (e: RepeaterRequestEvent) => void;
+  /** M3: a typed ANON_REQ (regions / owner / basic) was handled. */
+  anonRequest: (e: RepeaterAnonRequestEvent) => void;
+  /**
+   * M3: a CLI command ran. NOTE `rpt.on('cli', key, fn)` with THREE arguments installs a CLI override instead
+   * (docs/M3-CONTRACTS.md §2.9); two arguments subscribe to this event.
+   */
+  cli: (e: RepeaterCliEvent) => void;
+  /** M3: `reboot()` started (the node is offline now; `'online'` follows after the reboot delay). */
+  reboot: () => void;
 };
 
-export interface RepeaterOptions extends NodeOptions {
-  /** Admin password (M3; fw default "password"). Stored now so M3 needs no option change. */
+/**
+ * Repeater options (DESIGN §5.1, docs/M3-CONTRACTS.md §2.1). Precedence: the dedicated top-level options
+ * (`password`, `guestPassword`, `owner`, `disableForward`, `floodMax*`) override the same fields in `prefs`, which
+ * override firmware defaults.
+ */
+export interface RepeaterOptions extends NodeOptions, RepeaterIdentityOptions {
+  /** Admin password (fw default "password", fw: simple_repeater-MyMesh.cpp:32-34). */
   password?: string;
+  /** Guest password (fw default "" — blank-password logins succeed as guest). */
   guestPassword?: string;
   /** fw: simple_repeater-MyMesh.cpp:435 `disable_fwd`. Default false. */
   disableForward?: boolean;
@@ -332,18 +364,113 @@ export interface RepeaterOptions extends NodeOptions {
   floodMax?: number;
   floodMaxUnscoped?: number;
   floodMaxAdvert?: number;
+  /** M3: pre-seeded ACL entries (persisted, as if added with `setperm`). */
+  acl?: readonly AclSeed[];
+  /** M3: owner info (`set owner.info`); '|' or '\n' separate lines. */
+  owner?: string;
+  /** M3: configured regions (under the wildcard unless `parent` is given). */
+  regions?: readonly RegionSeed[];
+  defaultRegion?: string;
+  homeRegion?: string;
+  /** M3: NodePrefs overrides. */
+  prefs?: Partial<RepeaterPrefs>;
+  /** M3: pre-seeded neighbours table. */
+  neighbours?: readonly NeighbourSeed[];
+  /** M3: how long `reboot()` keeps the node offline. Default '5s'. */
+  rebootDelay?: Duration;
+  /** M3: battery reading (GET_STATUS, telemetry, `power`). Default 4100 mV. */
+  battMv?: number;
+  /** M3: MCU temperature for telemetry (°C); default none (firmware NaN). */
+  mcuTemperature?: number;
+  /** M3: GET_STATUS noise floor. Default -120 dBm. */
+  noiseFloor?: number;
+  /** M3: extra LPP readings appended to telemetry (`sensors.querySensors`). */
+  telemetry?: readonly LppReading[];
+  /** M3: SensorManager settings for `sensor get/set/list`. */
+  sensorSettings?: Readonly<Record<string, string>>;
+  /** M3: CLI overrides installed at creation: key → reply text, null (no reply) or a handler. */
+  cli?: Readonly<Record<string, string | null | CliOverride>>;
+}
+
+export type SensorEvents = BaseNodeEvents & {
+  /** A login attempt was decided. */
+  login: (e: RepeaterLoginEvent) => void;
+  /** A REQ from a known client was handled. */
+  request: (e: RepeaterRequestEvent) => void;
+  /** M3 (sensor): an admin CLI line arrived (TXT_MSG CLI_DATA / CLI_COMMAND). */
+  cli: (e: RepeaterCliEvent) => void;
+};
+
+/** M3 (sensor): what a reading / series callback may look at. */
+export interface SensorReadContext {
+  /** World clock, ms. */
+  now: number;
+  /** The sensor's RTC, unix seconds. */
+  rtc: number;
+}
+
+/**
+ * M3 (sensor): telemetry readings after the voltage — a fixed list (GPS readings need TELEM_PERM_LOCATION, the rest
+ * TELEM_PERM_ENVIRONMENT, like upstream EnvironmentSensorManager::querySensors), or a function of the permission
+ * mask and the clock returning readings (used as-is) or a complete LPP buffer (replaces voltage + readings +
+ * temperature).
+ */
+export type SensorTelemetrySource =
+  | readonly LppReading[]
+  | ((permMask: number, ctx: SensorReadContext) => readonly LppReading[] | Uint8Array);
+
+/** M3 (sensor): `querySeriesData(start_secs_ago, end_secs_ago, dest, 8)` (fw: simple_sensor-SensorMesh.cpp:175). */
+export type SensorSeriesSource = (startSecsAgo: number, endSecsAgo: number, ctx: SensorReadContext) => readonly MinMaxAvg[];
+
+/** One GET_AVG_MIN_MAX series entry (fw: simple_sensor-SensorMesh.cpp:165-197). */
+export interface MinMaxAvg {
+  channel: number;
+  /** LPP type id or name (`decodeMinMaxAvg` returns ids). */
+  type: number | LppTypeName;
+  min: number;
+  max: number;
+  avg: number;
+}
+
+/** SensorNode options (DESIGN §4.6, docs/M3-CONTRACTS.md §3). */
+export interface SensorOptions extends NodeOptions {
+  /** Admin password (fw default "password"); sensors have no guest password (fw: simple_sensor-SensorMesh.cpp:367-413). */
+  password?: string;
+  /** Pre-seeded ACL entries. */
+  acl?: readonly AclSeed[];
+  /** Battery reading (telemetry channel 1 voltage). Default 4100 mV. */
+  battMv?: number;
+  /** MCU temperature (°C) appended to telemetry; default none. */
+  mcuTemperature?: number;
+  /**
+   * Readings after the voltage (`sensors.querySensors(perm_mask, telemetry)`): a fixed list, or a function of the
+   * permission mask (and the clock) returning readings, or a complete LPP buffer (replaces voltage + readings +
+   * temperature). See `SensorTelemetrySource`.
+   */
+  telemetry?: SensorTelemetrySource;
+  /** GET_AVG_MIN_MAX data source (`querySeriesData`); default none (empty series). */
+  series?: SensorSeriesSource;
+  /**
+   * M3 (sensor): default flood-scope region name (`region default <name>`; a leading '#' is part of the name). SUBSCRIBE
+   * needs a region (fw: simple_sensor-SensorMesh.cpp:220-226) and flood replies to requests of unknown scope use its
+   * transport key (fw: :920-939). Default none (firmware default: no regions).
+   */
+  defaultRegion?: string;
+  fwVersion?: string;
+  buildDate?: string;
+  fwLevel?: number;
+  maxClients?: number;
+  manufacturer?: string;
 }
 
 // ---------------------------------------------------------------------------------------------
-// Scenario (M3 stub)
+// Scenario (M3: defined in src/scenario/types.ts; re-exported so `world.play` keeps its M2 import path)
 // ---------------------------------------------------------------------------------------------
 
-/** M3: the typed scenario builder (DESIGN §8–§9). Declared now so `world.play` has its final signature. */
-export interface ScenarioBuilder {
-  channelPost(step: { from: NodeRef; channel: string; text: string; sentAt?: Duration | number }): this;
-  dm(step: { from: NodeRef; to?: NodeRef; text: string; sentAt?: Duration | number }): this;
-  advert(step: { from: NodeRef; flood?: boolean }): this;
-  wait(d: Duration): this;
-}
-
-export type ScenarioScript = (s: ScenarioBuilder) => ScenarioBuilder | undefined;
+export type {
+  PlayOptions,
+  ScenarioBuilder,
+  ScenarioInput,
+  ScenarioResult,
+  ScenarioScript,
+} from '../scenario/types.js';

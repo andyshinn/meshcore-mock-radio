@@ -362,7 +362,7 @@ describe('inbound TXT_MSG (fw: helpers-BaseChatMesh.cpp:222-310)', () => {
     expect(frame.subarray(13)).toEqual(Uint8Array.of(0x63, 0x61, 0x66, 0xc3));
   });
 
-  it('CLI_DATA and CLI_COMMAND are queued without ACK; REMOTE_CLI contacts warn (fw: :258-289, MyMesh.cpp:538-548)', () => {
+  it('CLI_DATA and CLI_COMMAND are queued without ACK; REMOTE_CLI contacts get the CLI run and a reply (fw: :258-289, MyMesh.cpp:538-548)', () => {
     const h = makeTestContext();
     const c = withAlice(h);
     const s = h.ctx.sharedSecret(c);
@@ -375,8 +375,10 @@ describe('inbound TXT_MSG (fw: helpers-BaseChatMesh.cpp:222-310)', () => {
     expect(h.transmits).toEqual([]);
     c.flags = CONTACT_FLAG.REMOTE_CLI;
     receivers.peerData?.TXT_MSG?.(h.ctx, inbound(), c, s, txt({ txtType: TXT_TYPE.CLI_COMMAND, text: 'ver' }));
+    // not queued: the companion CLI runs and answers with one CLI_DATA datagram (tests/radio/cli.test.ts has the details)
     expect(h.state.offlineQueue).toHaveLength(2);
-    expect(h.warnings).toHaveLength(1);
+    expect(h.transmits.map((t) => t.packet.payloadType)).toEqual([PAYLOAD_TYPE.TXT_MSG]);
+    expect(h.warnings).toEqual([]);
   });
 
   it('SIGNED_PLAIN: sender prefix, sync_since, ACK over our own key (fw: :290-307)', () => {

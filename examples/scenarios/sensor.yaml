@@ -1,0 +1,36 @@
+# yaml-language-server: $schema=../../schema/scenario.schema.json
+#
+# A simple_sensor with CayenneLPP telemetry next to a chatty companion. Log in to "temp" with the default
+# password ("password") or as the pre-seeded admin radio, then request telemetry.
+#
+#   radio (Base) ── temp (Greenhouse) ── bob (Bob)
+name: sensor
+seed: 3
+radio:
+  name: Base
+  knows: all
+nodes:
+  - id: temp
+    type: sensor
+    name: Greenhouse
+    location: { lat: 51.5072, lon: -0.1276 }
+    acl:
+      - { node: radio, role: admin }
+    battMv: 3950
+    mcuTemperature: 24.25
+    telemetry:
+      - { channel: 2, type: TEMPERATURE, value: 21.5 }
+      - { channel: 2, type: RELATIVE_HUMIDITY, value: 64 }
+      - { channel: 3, type: BAROMETRIC_PRESSURE, value: 1013.2 }
+      - { channel: 4, type: GPS, value: { lat: 51.5072, lon: -0.1276, alt: 35 } }
+  - { id: bob, type: companion, name: Bob, autoReply: { text: 'Greenhouse is fine' } }
+links:
+  - [radio, temp]
+  - [temp, bob, { snr: 3.25, rssi: -104, jitter: 0.5 }]
+  - [radio, bob, { snr: -12, rssi: -120, jitter: { snr: 1, ms: 50 } }]
+steps:
+  - advert: { from: temp }
+  - advert: { from: bob, timestamp: -30s }
+  - wait: 3s
+  - dm: { from: bob, text: telemetry is up }
+  - wait: 5s

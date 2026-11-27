@@ -13,6 +13,7 @@ import { handlers as channelHandlers } from './handlers/channels.js';
 import { handlers as contactHandlers } from './handlers/contacts.js';
 import { handlers as deviceHandlers } from './handlers/device.js';
 import { handlers as messagingHandlers } from './handlers/messaging.js';
+import { handlers as remoteHandlers } from './handlers/remote.js';
 import type { Handler, HandlerMap, RadioProfile } from './types.js';
 
 /**
@@ -36,12 +37,13 @@ export function mergeHandlers(groups: Readonly<Record<string, HandlerMap | undef
   return out as HandlerMap;
 }
 
-/** Every built-in command handler (device + contacts + channels + messaging). */
+/** Every built-in command handler (device + contacts + channels + messaging + remote). */
 export const HANDLERS: HandlerMap = mergeHandlers({
   'handlers/device.ts': deviceHandlers,
   'handlers/contacts.ts': contactHandlers,
   'handlers/channels.ts': channelHandlers,
   'handlers/messaging.ts': messagingHandlers,
+  'handlers/remote.ts': remoteHandlers,
 });
 
 /** Look up a handler with its precise type. */

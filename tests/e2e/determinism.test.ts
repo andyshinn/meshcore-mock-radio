@@ -15,9 +15,22 @@ describe('determinism', () => {
     // the scenario actually exercised the mesh (guards against a vacuous snapshot)
     expect(ta.onAir.length).toBeGreaterThan(30);
     expect(new Set(a.world.onAir.map((o) => o.payloadType))).toEqual(
-      new Set(['ADVERT', 'TXT_MSG', 'PATH', 'ACK', 'GRP_TXT']),
+      new Set(['ADVERT', 'TXT_MSG', 'PATH', 'ACK', 'GRP_TXT', 'ANON_REQ', 'REQ', 'RESPONSE', 'TRACE']),
     );
     expect(a.received.filter((f) => f.type === 'SEND_CONFIRMED').length).toBeGreaterThan(0);
+    // M3 repeater / sensor admin traffic reached the client
+    const types = a.received.map((f) => f.type);
+    for (const t of [
+      'LOGIN_SUCCESS',
+      'STATUS_RESPONSE',
+      'TELEMETRY_RESPONSE',
+      'BINARY_RESPONSE',
+      'PATH_DISCOVERY_RESPONSE',
+      'TRACE_DATA',
+    ] as const) {
+      expect(types, t).toContain(t);
+    }
+    expect(a.received.filter((f) => f.type === 'LOGIN_SUCCESS')).toHaveLength(2); // Hilltop, then Temp
     expect(a.world.warnings).toEqual([]);
     expect(ta).toMatchSnapshot();
     await a.world.stop();

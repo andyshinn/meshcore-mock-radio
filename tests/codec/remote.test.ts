@@ -128,6 +128,18 @@ describe('SEND_LOGIN (26)', () => {
     expect(dec(sendLoginCodec, frameOf(`1a${PK_HEX}617a00ffff`)).password).toBe('az');
   });
 
+  it('raw C-string bytes kept as passwordBytes when they are not valid UTF-8 (fw: helpers-BaseChatMesh.cpp:611-617 memcpy)', () => {
+    expect(dec(sendLoginCodec, frameOf(`1a${PK_HEX}61ff6200ee`))).toEqual({
+      ...cmd,
+      password: 'a\ufffdb',
+      passwordBytes: fromHex('61ff62'), // cut at the NUL (fw: companion_radio-MyMesh.cpp:1581)
+    });
+    // a leading UTF-8 BOM is dropped by TextDecoder, so it is kept raw too
+    expect(dec(sendLoginCodec, frameOf(`1a${PK_HEX}efbbbf78`)).passwordBytes).toEqual(fromHex('efbbbf78'));
+    // encode writes the raw bytes in place of `password`
+    expect(toHex(enc(sendLoginCodec, { ...cmd, passwordBytes: fromHex('61ff62') }))).toBe(`1a${PK_HEX}61ff62`);
+  });
+
   it('len < 33 → UNSUPPORTED_CMD (fw: L1577 guard, L2059-2060)', () => {
     expect(decErr(sendLoginCodec, frameOf(`1a${PK_HEX.slice(0, 62)}`)).errCode).toBe(ERR_CODE.UNSUPPORTED_CMD);
     expect(decErr(sendLoginCodec, frameOf('1a')).errCode).toBe(ERR_CODE.UNSUPPORTED_CMD);

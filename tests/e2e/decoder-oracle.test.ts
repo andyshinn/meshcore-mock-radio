@@ -2,13 +2,20 @@
  * Third-party oracle over everything the busy scenario put on air (`world.onAir`):
  *  - @michaelhart/meshcore-decoder decodes every transmission (header, path, payload) and, with the scenario's
  *    channel secrets in its key store, decrypts every GRP_TXT; adverts verify with its WASM ed25519.
- *  - The decoder cannot decrypt peer datagrams (TXT_MSG / PATH): those decrypt with an independent
- *    node:crypto + noble x25519 implementation (not src/crypto) using the world nodes' private keys.
+ *  - The decoder cannot decrypt peer datagrams (TXT_MSG / PATH / REQ / RESPONSE / ANON_REQ): those decrypt with an
+ *    independent node:crypto + noble x25519 implementation (not src/crypto) using the world nodes' private keys.
+ *  - TRACE packets decode to the tag / auth code / hop hashes the client asked for, with one SNR byte per hop so far.
  *  - @andyshinn/meshcore-ts `Protocol.decodeOnAirPacket` agrees on the header of every transmission.
  */
 import { createDecipheriv, createHmac } from 'node:crypto';
 import { Protocol } from '@andyshinn/meshcore-ts';
-import { type AdvertPayload, type GroupTextPayload, MeshCorePacketDecoder } from '@michaelhart/meshcore-decoder';
+import {
+  type AdvertPayload,
+  type AnonRequestPayload,
+  type GroupTextPayload,
+  MeshCorePacketDecoder,
+  type TracePayload,
+} from '@michaelhart/meshcore-decoder';
 import { ed25519, x25519 } from '@noble/curves/ed25519.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Frame } from '../../src/codec/index.js';
@@ -64,8 +71,15 @@ describe('meshcore-decoder over world.onAir', () => {
 
   it('relays of one packet share the decoder message hash (path excluded), distinct packets do not', () => {
     const byHash = new Map<string, Set<string>>();
+    const traceHashes = new Set<string>();
     for (const o of run.world.onAir) {
       const d = MeshCorePacketDecoder.decode(toHex(o.raw));
+      // TRACE: firmware hashes path_len too (fw: Packet.cpp:45-47), so every hop is a distinct packet for dedup,
+      // while the decoder's message hash leaves the path out — compare only the other types
+      if (o.packet.payloadType === PAYLOAD_TYPE.TRACE) {
+        traceHashes.add(o.hash);
+        continue;
+      }
       const s = byHash.get(o.hash) ?? new Set<string>();
       byHash.set(o.hash, s);
       s.add(d.messageHash);
@@ -73,6 +87,7 @@ describe('meshcore-decoder over world.onAir', () => {
     for (const s of byHash.values()) expect(s.size).toBe(1);
     const all = [...byHash.values()].map((s) => [...s][0]);
     expect(new Set(all).size).toBe(all.length);
+    expect(traceHashes.size).toBe(run.world.onAir.filter((o) => o.packet.payloadType === PAYLOAD_TYPE.TRACE).length);
   });
 
   it('every advert verifies (decoder WASM ed25519) and names a world node', async () => {
@@ -101,27 +116,98 @@ describe('meshcore-decoder over world.onAir', () => {
     );
   });
 
-  it('every TXT_MSG and PATH decrypts with the ECDH secret of the nodes its hashes name', () => {
-    const dms = run.world.onAir.filter(
-      (o) => o.packet.payloadType === PAYLOAD_TYPE.TXT_MSG || o.packet.payloadType === PAYLOAD_TYPE.PATH,
-    );
-    expect(dms.length).toBeGreaterThan(5);
+  /** Decrypt a peer datagram (dest hash, src hash, MAC + ciphertext — fw: Mesh.cpp:450-468) with the nodes it names. */
+  function decryptPeer(o: (typeof run.world.onAir)[number]): Uint8Array | null {
+    const p = o.packet.payload;
+    const dests = run.nodes.filter((n) => n.publicKey[0] === p[0]);
+    const srcs = run.nodes.filter((n) => n.publicKey[0] === p[1]);
+    let plain: Uint8Array | null = null;
+    for (const dst of dests)
+      for (const src of srcs) plain ??= oracleDecrypt(oracleSecret(dst, src.publicKey), p.subarray(2));
+    return plain;
+  }
+  const u32 = (b: Uint8Array, at = 0) => new DataView(b.buffer, b.byteOffset + at, 4).getUint32(0, true);
+  const PEER = [PAYLOAD_TYPE.TXT_MSG, PAYLOAD_TYPE.PATH, PAYLOAD_TYPE.REQ, PAYLOAD_TYPE.RESPONSE] as number[];
+
+  it('every TXT_MSG, PATH, REQ and RESPONSE decrypts with the ECDH secret of the nodes its hashes name', () => {
+    const dms = run.world.onAir.filter((o) => PEER.includes(o.packet.payloadType));
+    expect(new Set(dms.map((o) => o.payloadType))).toEqual(new Set(['TXT_MSG', 'PATH', 'REQ', 'RESPONSE']));
     const texts = new Set<string>();
     for (const o of dms) {
-      const p = o.packet.payload;
-      // dest hash, src hash (PATH_HASH_SIZE 1), then MAC + ciphertext (fw: Mesh.cpp:450-468)
-      const dests = run.nodes.filter((n) => n.publicKey[0] === p[0]);
-      const srcs = run.nodes.filter((n) => n.publicKey[0] === p[1]);
-      let plain: Uint8Array | null = null;
-      for (const dst of dests)
-        for (const src of srcs) plain ??= oracleDecrypt(oracleSecret(dst, src.publicKey), p.subarray(2));
+      const plain = decryptPeer(o);
       expect(plain, `#${o.seq} ${o.from} ${o.payloadType}`).not.toBeNull();
       if (plain && o.packet.payloadType === PAYLOAD_TYPE.TXT_MSG) {
         const end = plain.indexOf(0, 5);
         texts.add(new TextDecoder().decode(plain.subarray(5, end < 0 ? undefined : end)));
       }
     }
-    expect([...texts].sort()).toEqual(['bob here', 'direct now?', 'hello base', 'hi alice', 'hi bob'].sort());
+    expect([...texts].sort()).toEqual(
+      ['bob here', 'direct now?', 'hello base', 'hi alice', 'hi bob', 'ver', 'v1.18.0 (Build: 15 Oct 2026)'].sort(),
+    );
+  });
+
+  it('every ANON_REQ carries the sender key and decrypts with ECDH(dest, sender): the login passwords', () => {
+    const anon = run.world.onAir.filter((o) => o.packet.payloadType === PAYLOAD_TYPE.ANON_REQ);
+    expect(anon.length).toBeGreaterThanOrEqual(3);
+    const seen = new Set<string>();
+    for (const o of anon) {
+      const d = MeshCorePacketDecoder.decode(toHex(o.raw)).payload.decoded as AnonRequestPayload;
+      const sender = run.nodes.find((n) => toHex(n.publicKey) === d.senderPublicKey.toLowerCase());
+      expect(sender?.id, `#${o.seq}`).toBe('radio');
+      const p = o.packet.payload; // dest hash, sender key (32), MAC + ciphertext (fw: Mesh.cpp createAnonDatagram)
+      const dst = run.nodes.find((n) => n.publicKey[0] === p[0] && n.id !== 'radio');
+      const plain = dst && sender ? oracleDecrypt(oracleSecret(dst, sender.publicKey), p.subarray(33)) : null;
+      expect(plain, `#${o.seq}`).not.toBeNull();
+      if (!plain || !dst) continue;
+      const body = plain.subarray(4);
+      const end = body.indexOf(0);
+      const data = body.subarray(0, end < 0 ? undefined : end);
+      // login: timestamp + password; typed anon request: timestamp + type byte + reply path
+      seen.add(`${dst.id}:${data[0] === 0x02 ? 'OWNER' : new TextDecoder().decode(data)}`);
+    }
+    expect([...seen].sort()).toEqual(['hilltop:OWNER', 'hilltop:hunter2', 'temp:password']);
+  });
+
+  it('every RESPONSE answers a request: its tag is the timestamp of a REQ / ANON_REQ the radio sent', () => {
+    const tags = new Set<number>();
+    for (const o of run.world.onAir.filter((x) => x.from === 'radio')) {
+      if (o.packet.payloadType === PAYLOAD_TYPE.REQ) {
+        const plain = decryptPeer(o);
+        if (plain) tags.add(u32(plain));
+      }
+      if (o.packet.payloadType === PAYLOAD_TYPE.ANON_REQ) {
+        const p = o.packet.payload;
+        for (const dst of run.nodes.filter((n) => n.publicKey[0] === p[0])) {
+          const plain = oracleDecrypt(oracleSecret(dst, run.radio.publicKey), p.subarray(33));
+          if (plain) tags.add(u32(plain));
+        }
+      }
+    }
+    const responses = run.world.onAir.filter((o) => o.packet.payloadType === PAYLOAD_TYPE.RESPONSE);
+    expect(responses.length).toBeGreaterThanOrEqual(5);
+    for (const o of responses) {
+      const plain = decryptPeer(o) as Uint8Array;
+      expect(tags, `#${o.seq} ${o.from}`).toContain(u32(plain));
+    }
+  });
+
+  it('every TRACE decodes to the requested tag, auth code and hops, one SNR per hop travelled', () => {
+    const traces = run.world.onAir.filter((o) => o.packet.payloadType === PAYLOAD_TYPE.TRACE);
+    expect(traces.map((o) => o.from)).toEqual(['radio', 'hilltop', 'ridge', 'hilltop']);
+    const hops = [run.nodes.find((n) => n.id === 'hilltop'), run.nodes.find((n) => n.id === 'ridge')].map((n) =>
+      toHex(n?.publicKey.slice(0, 1) ?? new Uint8Array()),
+    );
+    const want = [hops[0], hops[1], hops[0]].map((h) => h?.toUpperCase());
+    traces.forEach((o, i) => {
+      const t = MeshCorePacketDecoder.decode(toHex(o.raw)).payload.decoded as TracePayload;
+      expect(t.traceTag.toLowerCase(), `#${o.seq}`).toBe('00001234'); // the decoder prints the u32 tag big-endian
+      expect(t.authCode).toBe(7);
+      expect(t.pathHashes.map((h) => h.toUpperCase())).toEqual(want);
+      expect(t.snrValues ?? [], `#${o.seq}`).toHaveLength(i); // SNR bytes ride in the packet path (fw: Mesh.cpp:44-60)
+    });
+    const data = run.received.find((f) => f.type === 'TRACE_DATA');
+    const last = MeshCorePacketDecoder.decode(toHex(traces[3]?.raw ?? new Uint8Array())).payload.decoded as TracePayload;
+    expect(data?.type === 'TRACE_DATA' ? data.pathSnrs : []).toEqual(last.snrValues);
   });
 
   it('every standalone ACK carries the CRC of a DM that was sent', () => {

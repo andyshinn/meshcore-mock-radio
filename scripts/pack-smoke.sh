@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Pack smoke test (DESIGN §13): pack the package the way npm would publish it, install the
 # tarball into a throwaway npm project, and check what a consumer actually gets:
-#   - ESM `import` of ".", "./vitest", "./playwright" and "./package.json" (the package is ESM-only)
+#   - ESM `import` of ".", "./vitest", "./playwright", "./scenario.schema.json" and "./package.json"
+#     (the package is ESM-only); the schema file ships and matches the root SCENARIO_SCHEMA
+#   - a scenario parses, builds a world and plays from the installed root entry
 #   - type declarations resolve for an ESM consumer (when tsc is available)
 #   - the `meshcore-mock-radio` bin runs (`--help`, `--version`)
 #
@@ -39,6 +41,10 @@ pnpm pack --pack-destination "$WORK" >/dev/null
 TARBALL="$(ls "$WORK"/*.tgz)"
 echo "tarball: $(basename "$TARBALL")"
 tar -tzf "$TARBALL" | sed 's/^/  /'
+for f in package/schema/scenario.schema.json package/dist/index.js package/dist/vitest.js package/dist/playwright.js package/dist/cli.js; do
+  tar -tzf "$TARBALL" | grep -qx "$f" || { echo "pack-smoke: $f missing from the tarball" >&2; exit 1; }
+done
+echo "ok   tarball has the schema and every entry point"
 
 step "Installing tarball into a fresh npm project"
 APP="$WORK/app"
@@ -70,6 +76,23 @@ const pkgJson = await import(PKG + '/package.json', { with: { type: 'json' } });
 if (pkgJson.default.name !== PKG) throw new Error('./package.json export mismatch');
 console.log('ok   ./package.json');
 
+const schema = (await import(PKG + '/scenario.schema.json', { with: { type: 'json' } })).default;
+if (schema.\$id !== root.SCENARIO_SCHEMA_ID) throw new Error('./scenario.schema.json \$id mismatch: ' + schema.\$id);
+if (JSON.stringify(schema) !== JSON.stringify(root.SCENARIO_SCHEMA)) throw new Error('./scenario.schema.json is stale');
+console.log('ok   ./scenario.schema.json (' + schema.\$id + ')');
+
+const file = root.parseScenario(
+  'seed: 1\nnodes:\n  - { id: alice, type: companion, name: Alice }\nlinks: [[radio, alice]]\n' +
+    'radio: { name: Base, knows: [alice] }\nsteps:\n  - dm: { from: alice, text: hi }\n  - wait: 2s\n',
+  { filename: 'smoke.yaml' },
+);
+const sw = root.createWorldFromScenario(file);
+await sw.play();
+const queued = sw.radio.state.offlineQueue.length;
+await sw.world.stop();
+if (queued !== 1) throw new Error('scenario smoke: expected the DM in the offline queue, got ' + queued);
+console.log('ok   parseScenario → createWorldFromScenario → play');
+
 for (const [sub, peer] of Object.entries(PEERS)) {
   const id = PKG + sub.slice(1);
   import.meta.resolve(id);
@@ -94,14 +117,8 @@ node esm.mjs
 TSC="$ROOT/node_modules/.bin/tsc"
 if [[ -x "$TSC" ]]; then
   step "Type resolution (ESM consumer, moduleResolution node16)"
-  cat >types-esm.mts <<TS
-import { VERSION } from '$PKG_NAME';
-import * as vitest from '$PKG_NAME/vitest';
-import * as playwright from '$PKG_NAME/playwright';
-export const v: string = VERSION;
-export const subpaths = [vitest, playwright];
-TS
-  cat >tsconfig.json <<'JSON'
+  write_tsconfig() {
+    cat >tsconfig.json <<JSON
 {
   "compilerOptions": {
     "module": "node16",
@@ -110,20 +127,46 @@ TS
     "strict": true,
     "noEmit": true,
     "skipLibCheck": false,
-    "types": []
+    "types": ["node"]
   },
-  "files": ["types-esm.mts"]
+  "files": ["$1"]
 }
 JSON
+  }
   # skipLibCheck stays off so broken .d.ts in the tarball fails here; node built-in types come
-  # from the repo's @types/node if the declarations reference them.
+  # from the repo's @types/node (the declarations reference node:net, node:stream, ...).
   mkdir -p node_modules/@types
   if [[ -d "$ROOT/node_modules/@types/node" && ! -e node_modules/@types/node ]]; then
     ln -s "$ROOT/node_modules/@types/node" node_modules/@types/node
-    sed -i.bak 's/"types": \[\]/"types": ["node"]/' tsconfig.json && rm -f tsconfig.json.bak
   fi
+
+  # 1. the root entry type-checks without either optional peer installed
+  cat >types-root.mts <<TS
+import { VERSION, createWorld, parseScenario, serve, type ScenarioFile, type ServeHandle } from '$PKG_NAME';
+export const v: string = VERSION;
+export const fns = [createWorld, parseScenario, serve];
+export type T = [ScenarioFile, ServeHandle];
+TS
+  write_tsconfig types-root.mts
   "$TSC" -p tsconfig.json
-  echo "ok   declarations resolve for an ESM (.mts) consumer"
+  echo "ok   root declarations resolve without the optional peers"
+
+  # 2. the adapters' declarations name their peer's types: link the repo's copies in (resolved through
+  #    their real paths, so their own dependencies come from the repo's store) and check the subpaths
+  ln -s "$ROOT/node_modules/vitest" node_modules/vitest
+  mkdir -p node_modules/@playwright
+  ln -s "$ROOT/node_modules/@playwright/test" node_modules/@playwright/test
+  cat >types-esm.mts <<TS
+import { VERSION } from '$PKG_NAME';
+import { createMockRadioTest, installMatchers, type MockRadioFixtures } from '$PKG_NAME/vitest';
+import { test as pwTest, type MockRadioServer } from '$PKG_NAME/playwright';
+export const v: string = VERSION;
+export const fns = [createMockRadioTest, installMatchers, pwTest];
+export type T = [MockRadioFixtures, MockRadioServer];
+TS
+  write_tsconfig types-esm.mts
+  "$TSC" -p tsconfig.json
+  echo "ok   ./vitest and ./playwright declarations resolve for an ESM (.mts) consumer with the peers present"
 else
   echo "pack-smoke: $TSC not found, skipping type resolution check"
 fi

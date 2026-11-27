@@ -1,0 +1,16 @@
+# serve tests: radio — Hilltop (repeater) — Alice (companion)
+name: serve-basic
+seed: 42
+radio:
+  name: Base
+  channels: [Public]
+  knows: all
+nodes:
+  - { id: alice, type: companion, name: Alice, channels: [Public] }
+  - { id: hill, type: repeater, name: Hilltop, password: hunter2 }
+links:
+  - [radio, hill, { snr: 9.5, rssi: -72 }]
+  - [hill, alice, { snr: 4, rssi: -101 }]
+steps:
+  - log: hello from the scenario
+  - wait: 1s

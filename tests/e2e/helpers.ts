@@ -1,8 +1,9 @@
 /**
  * End-to-end helpers: a world on Vitest fake timers (so meshcore-ts's own timers — handshake write gaps,
  * drain back-off, request timeouts — and the world's timers share one timeline) and a REAL meshcore-ts
- * `MeshCoreSession` connected over the in-process transport or over TCP (`radio.listen({ tcp: 0 })` +
- * meshcore-ts `Transports.createTcp`).
+ * `MeshCoreSession` connected over the in-process transport, over TCP (`radio.listen({ tcp: 0 })` +
+ * meshcore-ts `Transports.createTcp`) or over WebSocket (`radio.listen({ ws: 0 })` + our `connectWsClient`, a
+ * meshcore-ts-shaped transport: meshcore-ts ships no WebSocket transport).
  *
  * Only the timer and Date globals are faked: `setImmediate` / `process.nextTick` stay real so TCP socket I/O
  * (real loopback sockets) can be pumped between fake-time steps.
@@ -11,11 +12,13 @@ import { MeshCoreSession, Transports } from '@andyshinn/meshcore-ts';
 import { vi } from 'vitest';
 import type { MockRadio } from '../../src/radio/radio.js';
 import type { RadioOptions } from '../../src/radio/types.js';
+import { connectWsClient } from '../../src/transports/ws.js';
 import { toHex } from '../../src/util/bytes.js';
 import { createWorld } from '../../src/world/createWorld.js';
 import type { CompanionNode } from '../../src/world/nodes/companion.js';
 import type { RepeaterNode } from '../../src/world/nodes/repeater.js';
-import type { CompanionOptions, LinkOptions } from '../../src/world/types.js';
+import type { SensorNode } from '../../src/world/nodes/sensor.js';
+import type { CompanionOptions, LinkOptions, RepeaterOptions, SensorOptions } from '../../src/world/types.js';
 import type { World } from '../../src/world/world.js';
 
 /** 2026-01-01T00:00:00Z — the fake `Date.now()` at the start of every e2e test. */
@@ -23,8 +26,11 @@ export const START_MS = 1_767_225_600_000;
 
 export const RADIO_RPT: LinkOptions = { snr: 9.5, rssi: -72 };
 export const RPT_ALICE: LinkOptions = { snr: 4, rssi: -101 };
+export const RADIO_SENSOR: LinkOptions = { snr: 6.25, rssi: -88 };
+export const RPT_RIDGE: LinkOptions = { snr: -2.75, rssi: -112 };
 
-export type TransportKind = 'in-process' | 'tcp';
+export type TransportKind = 'in-process' | 'tcp' | 'ws';
+export const TRANSPORT_KINDS: readonly TransportKind[] = ['in-process', 'tcp', 'ws'];
 
 /** Fake only timers + Date; keep setImmediate/nextTick/queueMicrotask real for socket I/O. */
 export function useSessionTimers(): void {
@@ -41,8 +47,16 @@ export async function realTick(turns = 4): Promise<void> {
 
 export interface E2eOptions {
   seed?: number;
+  /** Firmware profile name (default fw-1.18). */
+  profile?: string;
   radio?: RadioOptions;
   alice?: CompanionOptions;
+  /** Hilltop's options (name defaults to 'Hilltop'). */
+  rpt?: RepeaterOptions;
+  /** Add a sensor ('Temp') linked straight to the radio and known by it. */
+  sensor?: SensorOptions;
+  /** Add a second repeater ('Ridge') behind Hilltop (out of the radio's range), known by the radio. */
+  ridge?: RepeaterOptions;
   /** Override the rpt — alice link. */
   rptAlice?: LinkOptions;
 }
@@ -53,6 +67,10 @@ export interface E2e {
   radio: MockRadio;
   rpt: RepeaterNode;
   alice: CompanionNode;
+  /** Present when `E2eOptions.sensor` was given. */
+  sensor: SensorNode | undefined;
+  /** Present when `E2eOptions.ridge` was given. */
+  ridge: RepeaterNode | undefined;
   session: MeshCoreSession;
   /** `c:<pubkey hex>` — meshcore-ts contact key of a node. */
   key(node: { publicKey: Uint8Array }): string;
@@ -77,20 +95,47 @@ export async function connectE2e(kind: TransportKind, opts: E2eOptions = {}): Pr
   useSessionTimers();
   const world = createWorld({
     seed: opts.seed ?? 42,
+    ...(opts.profile !== undefined ? { profile: opts.profile } : {}),
     clock: 'vitest',
     clockOptions: { advance: (ms) => vi.advanceTimersByTimeAsync(ms) },
   });
   const radio = world.radio({ name: 'Base', ...opts.radio });
-  const rpt = world.repeater({ name: 'Hilltop' });
+  const rpt = world.repeater({ name: 'Hilltop', ...opts.rpt });
   const alice = world.companion({ name: 'Alice', ...opts.alice });
   world.link(radio, rpt, RADIO_RPT);
   world.link(rpt, alice, opts.rptAlice ?? RPT_ALICE);
   radio.knows(alice, rpt);
+  const sensor = opts.sensor ? world.sensor({ name: 'Temp', ...opts.sensor }) : undefined;
+  if (sensor) {
+    world.link(radio, sensor, RADIO_SENSOR);
+    radio.knows(sensor);
+  }
+  const ridge = opts.ridge ? world.repeater({ name: 'Ridge', ...opts.ridge }) : undefined;
+  if (ridge) {
+    world.link(rpt, ridge, RPT_RIDGE);
+    radio.knows(ridge);
+  }
 
   let transport: ConstructorParameters<typeof MeshCoreSession>[0]['transport'];
   let closeTcp: (() => Promise<void>) | undefined;
   if (kind === 'in-process') {
     transport = radio.connectInProcess();
+  } else if (kind === 'ws') {
+    const handle = await radio.listen({ ws: { port: 0, host: '127.0.0.1' } });
+    const ws = handle.ws;
+    if (!ws) throw new Error('no ws handle');
+    const t = await connectWsClient(ws.url);
+    transport = t;
+    closeTcp = async () => {
+      const closed = t.close();
+      // the close handshake is real socket I/O: pump the event loop while it completes
+      let done = false;
+      void closed.then(() => {
+        done = true;
+      });
+      for (let i = 0; i < 200 && !done; i++) await realTick();
+      await handle.close();
+    };
   } else {
     const handle = await radio.listen({ tcp: { port: 0, host: '127.0.0.1' } });
     const tcp = handle.tcp;
@@ -102,7 +147,7 @@ export async function connectE2e(kind: TransportKind, opts: E2eOptions = {}): Pr
   }
 
   const session = new MeshCoreSession({ transport });
-  const io = kind === 'tcp';
+  const io = kind !== 'in-process';
   const advance = async (ms: number) => {
     if (!io) {
       await world.advance(ms);
@@ -136,6 +181,8 @@ export async function connectE2e(kind: TransportKind, opts: E2eOptions = {}): Pr
     radio,
     rpt,
     alice,
+    sensor,
+    ridge,
     session,
     key: (n) => `c:${toHex(n.publicKey)}`,
     advance,
@@ -149,4 +196,31 @@ export async function connectE2e(kind: TransportKind, opts: E2eOptions = {}): Pr
       vi.useRealTimers();
     },
   };
+}
+
+/** How a client promise settled, and after how much fake time. */
+export interface Outcome<T> {
+  ok?: T;
+  err?: Error;
+  /** World-clock ms from the call to settling. */
+  ms: number;
+}
+
+/**
+ * Drive the shared timeline until `p` settles (client timeouts included — they run on the same fake clock) and
+ * report how. Never throws for a rejection: tests assert on `err`.
+ */
+export async function outcome<T>(e: E2e, p: Promise<T>, maxMs = 60_000): Promise<Outcome<T>> {
+  let out: { ok?: T; err?: Error } | undefined;
+  p.then(
+    (ok) => {
+      out = { ok };
+    },
+    (err: unknown) => {
+      out = { err: err instanceof Error ? err : new Error(String(err)) };
+    },
+  );
+  const t0 = e.world.clock.now();
+  await e.until(() => out !== undefined, maxMs);
+  return { ...out, ms: e.world.clock.now() - t0 };
 }

@@ -17,6 +17,8 @@ import type { ContactEntry } from '../types.js';
 
 /** fw: helpers-BaseChatMesh.cpp:8-10 TXT_ACK_DELAY. */
 export const TXT_ACK_DELAY = 200;
+/** fw: helpers-BaseChatMesh.cpp:12 CLI_REPLY_DELAY_MILLIS — delay of a remote-CLI reply DM. */
+export const CLI_REPLY_DELAY_MILLIS = 600;
 /** fw: helpers-BaseChatMesh.cpp:389 — handleReturnPathRetry sends after 3 s. */
 export const RETURN_PATH_RETRY_DELAY = 3000;
 /** fw: helpers-BaseChatMesh.cpp:52 — spacing between the multi-ACK and the plain ACK. */

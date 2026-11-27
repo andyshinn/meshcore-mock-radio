@@ -15,6 +15,7 @@ import {
   validatePrivateKey,
 } from '../../crypto/identity.js';
 import { createSelfAdvert } from '../../mesh/index.js';
+import { pathHashModes } from '../../profiles/index.js';
 import type { RadioContext } from '../context.js';
 import { defaultRadioPrefs } from '../state.js';
 import type { HandlerMap, RadioProfile } from '../types.js';
@@ -213,8 +214,13 @@ export const handlers: HandlerMap = {
     ctx.ok();
   },
 
-  // fw: companion_radio-MyMesh.cpp:1504-1511 (mode >= 3 → ILLEGAL_ARG in the codec)
+  // fw: companion_radio-MyMesh.cpp:1504-1511 (mode >= 3 → ILLEGAL_ARG in the codec); the profile's `pathHashModes`
+  // narrows it further (0..2 in fw-1.18 and fw-1.17: upstream companion-v1.17.1 MyMesh.cpp:1459-1466).
   SET_PATH_HASH_MODE: (cmd, ctx) => {
+    if (!pathHashModes(ctx.profile).includes(cmd.mode)) {
+      ctx.err(ERR_CODE.ILLEGAL_ARG); // fw: :1505-1506
+      return;
+    }
     ctx.state.prefs.pathHashMode = cmd.mode; // fw: :1508
     ctx.ok();
   },

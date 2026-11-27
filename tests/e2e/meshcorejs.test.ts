@@ -2,12 +2,20 @@
  * Interop with a second, independent client (DESIGN §12 Integration): @liamcottle/meshcore.js's own
  * `TCPConnection` against `radio.listen({ tcp: 0 })` — no adapter. Handshake (DEVICE_QUERY on connect,
  * APP_START → SELF_INFO, GET_CONTACTS), one inbound DM (MSG_WAITING → SYNC_NEXT_MESSAGE) and one outbound DM
- * confirmed by SEND_CONFIRMED.
+ * confirmed by SEND_CONFIRMED; repeater admin (M3): login → LOGIN_SUCCESS and GET_STATUS → STATUS_RESPONSE parsed by
+ * meshcore.js's own RepeaterStats reader.
  *
  * meshcore.js uses real timers and `Date.now()`; the world runs on a VirtualClock that the test advances in
  * small steps, pumping real loopback socket I/O in between.
  */
-import { Constants, type MeshCoreJsContactMessage, type MeshCoreJsSent, TCPConnection } from '@liamcottle/meshcore.js';
+import {
+  Constants,
+  type MeshCoreJsContactMessage,
+  type MeshCoreJsLoginSuccess,
+  type MeshCoreJsRepeaterStats,
+  type MeshCoreJsSent,
+  TCPConnection,
+} from '@liamcottle/meshcore.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { toHex } from '../../src/util/bytes.js';
 import { createWorld } from '../../src/world/createWorld.js';
@@ -34,7 +42,7 @@ async function until(world: World, cond: () => boolean, maxMs = 30_000): Promise
 async function setup() {
   const world = createWorld({ seed: 42 });
   const radio = world.radio({ name: 'Base' });
-  const rpt = world.repeater({ name: 'Hilltop' });
+  const rpt = world.repeater({ name: 'Hilltop', password: 'hunter2', battMv: 4020, noiseFloor: -107 });
   const alice = world.companion({ name: 'Alice' });
   world.link(radio, rpt, RADIO_RPT);
   world.link(rpt, alice, RPT_ALICE);
@@ -106,6 +114,43 @@ describe('meshcore.js TCPConnection', () => {
     // t+0 DM, +300 relay, +600 Alice, +800 PATH+ACK (TXT_ACK_DELAY 200), +1100 relay, +1400 radio
     expect(confirmed).toEqual([{ ackCode: sent.expectedAckCrc, roundTrip: 1400 }]);
     await expect(radio.waitForPush('SEND_CONFIRMED', { ackCode: sent.expectedAckCrc })).resolves.toBeDefined();
+    expect(world.warnings).toEqual([]);
+  });
+
+  it('repeater login (LOGIN_SUCCESS by key prefix) and status (STATUS_RESPONSE → RepeaterStats)', async () => {
+    const { world, radio, rpt, conn } = await setup();
+    // meshcore.js times out on real timers (estimated timeout + 1 s), so settle each promise while stepping the world
+    const settle = async <T>(p: Promise<T>): Promise<T> => {
+      let done: { v?: T; e?: unknown } | undefined;
+      p.then(
+        (v) => {
+          done = { v };
+        },
+        (e: unknown) => {
+          done = { e };
+        },
+      );
+      await until(world, () => done !== undefined);
+      if (done && 'e' in done) throw new Error(`meshcore.js rejected: ${String(done.e)}`);
+      return done?.v as T;
+    };
+
+    const ok: MeshCoreJsLoginSuccess = await settle(conn.login(rpt.publicKey, 'hunter2'));
+    expect(toHex(ok.pubKeyPrefix)).toBe(toHex(rpt.publicKey.slice(0, 6)));
+    await expect(radio.waitForPush('LOGIN_SUCCESS', { permissions: 1, aclPermissions: 3 })).resolves.toBeDefined();
+    expect(rpt.clients.map((c) => toHex(c.publicKey))).toEqual([toHex(radio.publicKey)]);
+
+    const stats: MeshCoreJsRepeaterStats = await settle(conn.getStatus(rpt.publicKey));
+    expect(stats).toMatchObject({
+      batt_milli_volts: 4020,
+      curr_tx_queue_len: 0,
+      noise_floor: -107,
+      last_rssi: -72,
+      last_snr: 38, // SNR × 4 (9.5 dB)
+      err_events: 0,
+    });
+    expect(stats.n_recv_flood + stats.n_recv_direct).toBe(stats.n_packets_recv);
+    expect(stats.total_rx_air_time_secs).not.toBeNull(); // 56-byte layout with the two trailing fields
     expect(world.warnings).toEqual([]);
   });
 });

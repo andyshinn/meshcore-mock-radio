@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=../../schema/scenario.schema.json
+#
+# DESIGN §9: a companion chatting through a repeater to the radio under test.
+#
+#   radio (Base) ── hill (Hilltop, repeater) ── alice (Alice)
+#
+#   npx meshcore-mock-radio serve examples/scenarios/busy-channel.yaml --tcp 5000 --ws 8765
+seed: 42
+profile: fw-1.17
+radio: { name: Base, channels: [Public], knows: [alice] }   # knows: so the DM decrypts (DESIGN §8 radio.knows)
+nodes:
+  - { id: alice, type: companion, name: Alice }
+  - { id: hill,  type: repeater,  name: Hilltop, password: hunter2 }
+links:
+  - [radio, hill, { snr: 9.5, rssi: -72 }]
+  - [hill, alice, { snr: 4, rssi: -101 }]
+steps:
+  - channelPost: { from: alice, channel: Public, text: hi }
+  - wait: 5s
+  - channelPost: { from: alice, channel: Public, text: still there? }
+  - wait: 2s
+  - dm: { from: alice, text: psst }

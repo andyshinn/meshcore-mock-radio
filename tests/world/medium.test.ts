@@ -291,8 +291,11 @@ describe('warnings and lifecycle', () => {
     expect(s.warnings).toHaveLength(1);
   });
 
-  it('play is an M3 stub', async () => {
-    await expect(makeWorld().play((s) => s)).rejects.toThrow(/M3/);
+  it('play runs a scenario script on the world clock (M3; full coverage in tests/scenario)', async () => {
+    const w = makeWorld();
+    const t0 = w.clock.now();
+    await expect(w.play((s) => s.wait('2s'))).resolves.toMatchObject({ steps: 1, iterations: 1, stopped: false });
+    expect(w.clock.now() - t0).toBe(2000);
   });
 
   it('stop is idempotent, cancels in-flight deliveries and world timers, and silences transmit', async () => {

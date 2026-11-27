@@ -6,6 +6,11 @@
  *   radio ── Hilltop ── Alice            Hilltop and Ridge are repeaters; Bob floods with 2-byte path hashes.
  *     │         │
  *     └─ Ridge ─┴─ Bob                   Links carry SNR/RSSI/latency jitter and a little loss.
+ *
+ * After the chat traffic the radio administers Hilltop (M3): login (ANON_REQ → PATH), status / telemetry /
+ * neighbours (REQ → RESPONSE), an anonymous OWNER request, a remote CLI command (TXT_MSG CLI_DATA both ways), a
+ * path discovery and a TRACE through Hilltop → Ridge → Hilltop. Sensor Temp (next to the radio) is logged into and
+ * asked for telemetry.
  */
 import { decodeFrame, encodeCommand, type Frame } from '../../src/codec/index.js';
 import { resolveChannel } from '../../src/mesh/index.js';
@@ -30,7 +35,15 @@ export interface ScenarioRun {
 export async function runScenario(seed: number): Promise<ScenarioRun> {
   const world = createWorld({ seed, clock: 'virtual', hopLatency: '250ms', strict: true });
   const radio = world.radio({ name: 'Base', channels: ['Public', TEST_CHANNEL] });
-  const rpt = world.repeater({ name: 'Hilltop', location: { lat: 47.6062, lon: -122.3321 } });
+  const rpt = world.repeater({
+    name: 'Hilltop',
+    location: { lat: 47.6062, lon: -122.3321 },
+    password: 'hunter2',
+    owner: 'Ops|ops@example.com',
+    battMv: 4020,
+    mcuTemperature: 31.5,
+    telemetry: [{ channel: 2, type: 'TEMPERATURE', value: 21.5 }],
+  });
   const ridge = world.repeater({ name: 'Ridge' });
   const alice = world.companion({ name: 'Alice', rtc: { offset: '-90s' }, channels: ['Public', TEST_CHANNEL] });
   const bob = world.companion({ name: 'Bob', pathHashSize: 2, rtc: { skew: 0.001 } });
@@ -40,6 +53,11 @@ export async function runScenario(seed: number): Promise<ScenarioRun> {
   world.link(rpt, ridge, { snr: 7, rssi: -88, latency: '400ms' });
   world.link(ridge, bob, { snr: 1.5, rssi: -108, jitter: { snr: 1.5, rssi: 2 }, drop: 0.1 });
   radio.knows(alice, rpt);
+  // created last so the M2 part of the run (identities are per-id forks, but world-PRNG draws are ordered) is
+  // unchanged by its presence
+  const temp = world.sensor({ name: 'Temp', telemetry: [{ channel: 2, type: 'RELATIVE_HUMIDITY', value: 48.5 }] });
+  world.link(radio, temp, { snr: 6.25, rssi: -88 });
+  radio.knows(temp);
 
   const t = radio.connectInProcess();
   const received: Frame[] = [];
@@ -100,6 +118,40 @@ export async function runScenario(seed: number): Promise<ScenarioRun> {
   lastSent();
   await send({ type: 'SEND_CHANNEL_TXT_MSG', txtType: 0, channelIdx: 1, timestamp: radio.rtc.now(), text: 'on #test' });
   await world.advance('6s');
+
+  // ---- M3: repeater and sensor admin ------------------------------------------------------------
+  await send({ type: 'SEND_LOGIN', publicKey: rpt.publicKey, password: 'hunter2' });
+  await world.advance('3s');
+  await send({ type: 'SEND_STATUS_REQ', publicKey: rpt.publicKey });
+  await world.advance('2s');
+  await send({ type: 'SEND_TELEMETRY_REQ', publicKey: rpt.publicKey });
+  await world.advance('2s');
+  // GET_NEIGHBOURS: version 0, count 8, offset 0, newest first, 4-byte prefixes (rpt:276-371)
+  await send({ type: 'SEND_BINARY_REQ', publicKey: rpt.publicKey, data: Uint8Array.of(0x06, 0, 8, 0, 0, 0, 4) });
+  await world.advance('2s');
+  // anonymous OWNER with a zero-hop reply path (rpt:165-182)
+  await send({ type: 'SEND_ANON_REQ', publicKey: rpt.publicKey, data: Uint8Array.of(0x02, 0x00) });
+  await world.advance('2s');
+  await send({
+    type: 'SEND_TXT_MSG',
+    txtType: 1, // CLI_DATA
+    attempt: 0,
+    timestamp: radio.rtc.now(),
+    pubKeyPrefix: rpt.publicKey.slice(0, 6),
+    text: 'ver',
+  });
+  await world.advance('3s');
+  await send({ type: 'SYNC_NEXT_MESSAGE' });
+  await send({ type: 'SEND_PATH_DISCOVERY_REQ', publicKey: rpt.publicKey });
+  await world.advance('3s');
+  const h = rpt.publicKey[0] as number;
+  const r = ridge.publicKey[0] as number;
+  await send({ type: 'SEND_TRACE_PATH', tag: 0x1234, authCode: 7, flags: 0, path: Uint8Array.of(h, r, h) });
+  await world.advance('3s');
+  await send({ type: 'SEND_LOGIN', publicKey: temp.publicKey, password: 'password' });
+  await world.advance('3s');
+  await send({ type: 'SEND_TELEMETRY_REQ', publicKey: temp.publicKey });
+  await world.advance('3s');
 
   return { world, radio, nodes: [...world.nodes], received, expectedAcks };
 }
