@@ -15,6 +15,12 @@ export function cString(b: Uint8Array): string {
   return dec.decode(nul >= 0 ? b.subarray(0, nul) : b);
 }
 
+/** The bytes of a C string: `b` up to (not including) the first NUL, as a subarray (no decoding). */
+export function cStringBytes(b: Uint8Array): Uint8Array {
+  const nul = b.indexOf(0);
+  return nul >= 0 ? b.subarray(0, nul) : b;
+}
+
 /** Byte length up to (not including) the first NUL (C `strlen`). */
 export function cStrLen(b: Uint8Array, from = 0): number {
   const nul = b.indexOf(0, from);

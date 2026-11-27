@@ -635,6 +635,11 @@ interface MsgRecvFields {
   senderPrefix?: Uint8Array;
   /** Text; truncated in bytes so the whole frame fits MAX_FRAME_SIZE (fw: companion_radio-MyMesh.cpp:461-464). */
   text: string;
+  /**
+   * Encode only: the raw text bytes to write instead of UTF-8-encoding `text` (firmware memcpy's whatever bytes
+   * the sender put on air, valid UTF-8 or not — fw: companion_radio-MyMesh.cpp:461-466). Never set by decode.
+   */
+  textBytes?: Uint8Array;
 }
 
 /** RESP_CODE_CONTACT_MSG_RECV (7), used when app_target_ver < 3. fw: companion_radio-MyMesh.cpp:449-466 */
@@ -658,6 +663,8 @@ interface ChannelMsgFields {
   timestamp: number;
   /** "<sender>: <msg>", truncated to fit MAX_FRAME_SIZE (fw: companion_radio-MyMesh.cpp:577-580). */
   text: string;
+  /** Encode only: raw text bytes written verbatim instead of `text` (fw: companion_radio-MyMesh.cpp:577-582). Never set by decode. */
+  textBytes?: Uint8Array;
 }
 
 /** RESP_CODE_CHANNEL_MSG_RECV (8), app_target_ver < 3. fw: companion_radio-MyMesh.cpp:567-582 */
@@ -790,8 +797,8 @@ export type ContactsFrame =
  * Write `text` truncated (in bytes, like firmware's memcpy of `tlen`) so the frame — code byte plus the
  * `bodySoFar` bytes already written — does not exceed `ctx.maxFrameSize`. fw: companion_radio-MyMesh.cpp:461-466
  */
-function writeTruncatedText(w: ByteWriter, text: string, bodySoFar: number, ctx: CodecContext): void {
-  const enc = new TextEncoder().encode(text);
+function writeTruncatedText(w: ByteWriter, text: string | Uint8Array, bodySoFar: number, ctx: CodecContext): void {
+  const enc = typeof text === 'string' ? new TextEncoder().encode(text) : text;
   const i = 1 + bodySoFar;
   const tlen = i + enc.length > maxFrameSize(ctx) ? Math.max(0, maxFrameSize(ctx) - i) : enc.length;
   w.bytes(enc.subarray(0, tlen));
@@ -848,7 +855,7 @@ function encodeMsgFields(f: MsgRecvFields, w: ByteWriter, headerSoFar: number, c
     w.fixed(f.senderPrefix ?? new Uint8Array(0), SENDER_PREFIX_SIZE); // fw: companion_radio-MyMesh.cpp:457-460
     n += SENDER_PREFIX_SIZE;
   }
-  writeTruncatedText(w, f.text, n, ctx); // fw: companion_radio-MyMesh.cpp:461-466
+  writeTruncatedText(w, f.textBytes ?? f.text, n, ctx); // fw: companion_radio-MyMesh.cpp:461-466
 }
 
 function decodeChannelFields(r: ByteReader): ChannelMsgFields {
@@ -864,7 +871,7 @@ function encodeChannelFields(f: ChannelMsgFields, w: ByteWriter, headerSoFar: nu
   w.u8(f.pathLen); // fw: companion_radio-MyMesh.cpp:572
   w.u8(f.txtType); // fw: companion_radio-MyMesh.cpp:574
   w.u32(f.timestamp); // fw: companion_radio-MyMesh.cpp:575-576
-  writeTruncatedText(w, f.text, headerSoFar + 7, ctx); // fw: companion_radio-MyMesh.cpp:577-582
+  writeTruncatedText(w, f.textBytes ?? f.text, headerSoFar + 7, ctx); // fw: companion_radio-MyMesh.cpp:577-582
 }
 
 export const contactsStartCodec = truncationGuard<ContactsStartFrame>({

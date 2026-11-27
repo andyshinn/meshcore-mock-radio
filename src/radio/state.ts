@@ -1,0 +1,381 @@
+/**
+ * RadioState: the companion firmware's RAM/flash state, as plain data plus the few table operations whose
+ * exact firmware semantics several handlers/receivers share (docs/M2-CONTRACTS.md §3.1).
+ *
+ * Owned by the radio-core implementer. The constructor and table helpers are implemented by the architect so
+ * handler/receiver tests can build a real state without a World; radio-core may extend (add fields/methods)
+ * but must not change these signatures or semantics.
+ */
+import { COMPANION_DEFAULTS, COMPANION_LIMITS, RESP } from '../constants/companion.js';
+import { OUT_PATH_UNKNOWN, PUB_KEY_SIZE } from '../constants/packet.js';
+import type { ResolvedChannel } from '../mesh/types.js';
+import { bytesEqual, hasPrefix } from '../util/bytes.js';
+import type {
+  AdvertPathEntry,
+  BatteryInfo,
+  ChannelEntry,
+  ContactEntry,
+  ExpectedAck,
+  PendingRequests,
+  RadioLimits,
+  RadioPrefs,
+  RadioProfile,
+} from './types.js';
+
+/**
+ * One `BaseChatMesh::connections[]` slot (fw: helpers-BaseChatMesh.h:75, ConnectionInfo): a server (room / repeater)
+ * the radio is logged in to. Free slot = `keepAliveMs === 0`. Filled by the M3 login flow; read by HAS_CONNECTION.
+ */
+export interface ServerConnection {
+  publicKey: Uint8Array;
+  keepAliveMs: number;
+  /** `futureMillis(interval)` — world clock ms. */
+  nextPing: number;
+  expectedAck: number;
+  /** Our RTC, unix seconds. */
+  lastActivity: number;
+}
+
+function emptyConnection(): ServerConnection {
+  return { publicKey: new Uint8Array(PUB_KEY_SIZE), keepAliveMs: 0, nextPing: 0, expectedAck: 0, lastActivity: 0 };
+}
+
+export interface RadioStateInit {
+  profile: RadioProfile;
+  /** Fully resolved prefs (see `defaultRadioPrefs`). */
+  prefs: RadioPrefs;
+  limits?: Partial<RadioLimits>;
+  battery?: Partial<BatteryInfo>;
+  /** Initial channel table from index 0. */
+  channels?: readonly ResolvedChannel[];
+  /** SensorManager settings (GET/SET_CUSTOM_VAR); see `RadioOptions.customVars`. */
+  customVars?: Readonly<Record<string, string>>;
+}
+
+/**
+ * Firmware defaults (fw: companion_radio-MyMesh.cpp:913-935 ctor, :959-966 name, NodePrefs field initialisers).
+ * `nodeName` default is the uppercase hex of the first 4 public-key bytes (fw: :962-965, Utils.cpp:177).
+ */
+export function defaultRadioPrefs(publicKey: Uint8Array): RadioPrefs {
+  let name = '';
+  for (let i = 0; i < 4; i++) name += (publicKey[i] ?? 0).toString(16).padStart(2, '0').toUpperCase();
+  return {
+    nodeName: name,
+    nodeLat: 0,
+    nodeLon: 0,
+    freqMhz: COMPANION_DEFAULTS.LORA_FREQ_MHZ,
+    bwKhz: COMPANION_DEFAULTS.LORA_BW_KHZ,
+    sf: COMPANION_DEFAULTS.LORA_SF,
+    cr: COMPANION_DEFAULTS.LORA_CR,
+    txPowerDbm: COMPANION_DEFAULTS.LORA_TX_POWER_DBM,
+    airtimeFactor: COMPANION_DEFAULTS.AIRTIME_FACTOR,
+    rxDelayBase: 0,
+    txDelayFactor: COMPANION_DEFAULTS.TX_DELAY_FACTOR,
+    directTxDelayFactor: COMPANION_DEFAULTS.DIRECT_TX_DELAY_FACTOR,
+    multiAcks: 0,
+    manualAddContacts: 0,
+    telemetryModes: { base: 0, loc: 0, env: 0 },
+    advertLocPolicy: 0,
+    blePin: 0,
+    autoaddConfig: 0,
+    autoaddMaxHops: 0,
+    clientRepeat: false,
+    pathHashMode: 0,
+  };
+}
+
+/** A 32-byte secret buffer as firmware stores channel secrets (fw: Mesh.h:7-11). */
+function secret32(secret: Uint8Array): Uint8Array {
+  const out = new Uint8Array(PUB_KEY_SIZE);
+  out.set(secret.subarray(0, PUB_KEY_SIZE));
+  return out;
+}
+
+function emptyChannel(index: number): ChannelEntry {
+  return { index, name: '', secret: new Uint8Array(PUB_KEY_SIZE), hash: 0 };
+}
+
+export class RadioState {
+  readonly profile: RadioProfile;
+  readonly limits: RadioLimits;
+  prefs: RadioPrefs;
+  battery: BatteryInfo;
+
+  /** Real contacts (excludes the MAX_ANON_CONTACTS reserved slots), firmware table order. */
+  contacts: ContactEntry[] = [];
+  /** M3: transient ANON_REQ slots (fw: helpers-BaseChatMesh.h:41, 97-100). Searched before `contacts`. */
+  anonContacts: ContactEntry[] = [];
+  /** Fixed-size channel table; empty slot = name ''. */
+  channels: ChannelEntry[];
+  /** Encoded frames waiting for SYNC_NEXT_MESSAGE (fw: companion_radio-MyMesh.h:271-272). */
+  offlineQueue: Uint8Array[] = [];
+  /** Circular EXPECTED_ACK_TABLE_SIZE table (fw: companion_radio-MyMesh.h:278-284). */
+  expectedAcks: ExpectedAck[];
+  nextAckIdx = 0;
+  /** ADVERT_PATH_TABLE_SIZE table (fw: companion_radio-MyMesh.h:287-288). */
+  advertPaths: AdvertPathEntry[];
+  pending: PendingRequests = { login: 0, status: 0, telemetry: 0, discovery: 0, req: 0 };
+
+  /** DEVICE_QUERY app_target_ver; 0 at boot (fw: companion_radio-MyMesh.cpp:907). */
+  appTargetVer = 0;
+  /** SET_FLOOD_SCOPE_KEY op 0 (fw: companion_radio-MyMesh.cpp:1978-1988); null = none. */
+  sendScope: Uint8Array | null = null;
+  /** SET_FLOOD_SCOPE_KEY op 1 (fw: companion_radio-MyMesh.cpp:1986). */
+  sendUnscoped = false;
+  /** GET/SET_CUSTOM_VAR store (insertion order = reply order). */
+  customVars = new Map<string, string>();
+  /** SIGN_START/DATA/FINISH buffer (fw: companion_radio-MyMesh.cpp:1781-1812); null = no session. */
+  signData: Uint8Array | null = null;
+  /** STATS core err_flags. */
+  errFlags = 0;
+  /** `connections[MAX_CONNECTIONS]` (fw: helpers-BaseChatMesh.h:44, :75). Fixed size; see `ServerConnection`. */
+  connections: ServerConnection[];
+  /**
+   * STATS radio `noise_floor` (dBm). Firmware reports the RadioLib wrapper's calibrated value (upstream
+   * src/helpers/radiolib/RadioLibWrappers.h:61 @ companion-v1.18.0); the mock has no RF, so it is a settable constant.
+   */
+  noiseFloor = -120;
+  /** Dispatcher `total_air_time` (ms): estimated airtime of every transmitted packet (fw: Dispatcher.h:183). */
+  txAirMs = 0;
+  /** Dispatcher `rx_air_time` (ms): estimated airtime of every parsed received packet (fw: Dispatcher.h:184). */
+  rxAirMs = 0;
+  /** World-clock ms at the last (re)boot; STATS core uptime = `(now - bootedAt) / 1000` (fw: companion_radio-MyMesh.cpp:1920). */
+  bootedAt = 0;
+
+  constructor(init: RadioStateInit) {
+    this.profile = init.profile;
+    this.limits = {
+      maxContacts: init.limits?.maxContacts ?? init.profile.maxContacts,
+      maxGroupChannels: init.limits?.maxGroupChannels ?? init.profile.maxGroupChannels,
+      offlineQueueSize: init.limits?.offlineQueueSize ?? init.profile.offlineQueueSize,
+    };
+    this.prefs = init.prefs;
+    this.battery = { mv: 4100, storageUsedKb: 0, storageTotalKb: 1024, ...init.battery };
+    this.channels = Array.from({ length: this.limits.maxGroupChannels }, (_, i) => emptyChannel(i));
+    for (const [i, ch] of (init.channels ?? []).entries()) this.setChannel(i, ch);
+    for (const [k, v] of Object.entries(init.customVars ?? {})) this.customVars.set(k, v);
+    this.expectedAcks = Array.from({ length: COMPANION_LIMITS.EXPECTED_ACK_TABLE_SIZE }, () => ({
+      ack: 0,
+      msgSent: 0,
+      contact: undefined,
+    }));
+    this.advertPaths = RadioState.emptyAdvertPaths();
+    this.connections = Array.from({ length: COMPANION_LIMITS.MAX_CONNECTIONS }, emptyConnection);
+  }
+
+  private static emptyAdvertPaths(): AdvertPathEntry[] {
+    return Array.from({ length: COMPANION_LIMITS.ADVERT_PATH_TABLE_SIZE }, () => ({
+      pubkeyPrefix: new Uint8Array(COMPANION_LIMITS.ADVERT_PATH_PREFIX_SIZE),
+      name: '',
+      recvTimestamp: 0,
+      pathLen: 0,
+      path: new Uint8Array(0),
+    }));
+  }
+
+  /**
+   * Reboot: drop everything the firmware keeps only in RAM (fw: companion_radio-MyMesh.cpp:897-912 ctor —
+   * offline queue, app_target_ver, pending requests, ACK table, sign buffer, advert paths, send scope;
+   * helpers-BaseChatMesh connections; Dispatcher air-time counters). Contacts, channels, prefs and custom vars
+   * persist (flash). `now` = world-clock ms of the boot.
+   */
+  resetVolatile(now: number): void {
+    this.offlineQueue = [];
+    this.appTargetVer = 0;
+    this.pending = { login: 0, status: 0, telemetry: 0, discovery: 0, req: 0 };
+    for (const e of this.expectedAcks) {
+      e.ack = 0;
+      e.msgSent = 0;
+      e.contact = undefined;
+    }
+    this.nextAckIdx = 0;
+    this.signData = null;
+    this.advertPaths = RadioState.emptyAdvertPaths();
+    this.sendScope = null;
+    this.sendUnscoped = false;
+    this.connections = this.connections.map(emptyConnection);
+    this.anonContacts = [];
+    this.errFlags = 0;
+    this.txAirMs = 0;
+    this.rxAirMs = 0;
+    this.bootedAt = now;
+  }
+
+  // ---- server connections (fw: helpers-BaseChatMesh.cpp:717-757) --------------------------------
+
+  /** `startConnection` (fw: helpers-BaseChatMesh.cpp:717-736): reuse the slot of the same server, else the LAST free slot. */
+  startConnection(publicKey: Uint8Array, keepAliveSecs: number, nowMs: number, rtcSecs: number): boolean {
+    let use = -1;
+    for (let i = 0; i < this.connections.length; i++) {
+      const c = this.connections[i] as ServerConnection;
+      if (c.keepAliveMs === 0) {
+        use = i;
+      } else if (bytesEqual(c.publicKey, publicKey)) {
+        use = i;
+        break;
+      }
+    }
+    if (use < 0) return false;
+    const interval = keepAliveSecs * 1000;
+    this.connections[use] = {
+      publicKey: publicKey.slice(0, PUB_KEY_SIZE),
+      keepAliveMs: interval,
+      nextPing: nowMs + interval,
+      expectedAck: 0,
+      lastActivity: rtcSecs,
+    };
+    return true;
+  }
+
+  /** `stopConnection` (fw: helpers-BaseChatMesh.cpp:738-748): free the first slot whose server matches. */
+  stopConnection(publicKey: Uint8Array): void {
+    const i = this.connections.findIndex((c) => bytesEqual(c.publicKey, publicKey.subarray(0, PUB_KEY_SIZE)));
+    if (i >= 0) {
+      const c = this.connections[i] as ServerConnection;
+      this.connections[i] = { ...emptyConnection(), publicKey: c.publicKey };
+    }
+  }
+
+  /** `hasConnectionTo` (fw: helpers-BaseChatMesh.cpp:750-755): an active slot whose 32-byte key matches. */
+  hasConnectionTo(publicKey: Uint8Array): boolean {
+    const key = publicKey.subarray(0, PUB_KEY_SIZE);
+    return this.connections.some((c) => c.keepAliveMs > 0 && bytesEqual(c.publicKey, key));
+  }
+
+  // ---- contacts --------------------------------------------------------------------------------
+
+  /** `lookupContactByPubKey(key, prefixLen)` (fw: helpers-BaseChatMesh.cpp:874-880). Searches real contacts only. */
+  findContact(key: Uint8Array, prefixLen: number = PUB_KEY_SIZE): ContactEntry | undefined {
+    const prefix = key.subarray(0, prefixLen);
+    return this.contacts.find((c) => hasPrefix(c.publicKey, prefix));
+  }
+
+  /** Remove by identity (fw: helpers-BaseChatMesh.cpp:892-909 shifts the table). Returns whether it existed. */
+  removeContact(entry: ContactEntry): boolean {
+    const i = this.contacts.indexOf(entry);
+    if (i < 0) return false;
+    this.contacts.splice(i, 1);
+    return true;
+  }
+
+  /** True when no more contacts fit (`num_contacts >= MAX_ANON_CONTACTS + MAX_CONTACTS`). */
+  get contactsFull(): boolean {
+    return this.contacts.length >= this.limits.maxContacts;
+  }
+
+  /** A fresh contact record with firmware zero/unknown defaults. */
+  static newContact(publicKey: Uint8Array, init: Partial<ContactEntry> = {}): ContactEntry {
+    return {
+      publicKey,
+      name: '',
+      type: 0,
+      flags: 0,
+      outPathLen: OUT_PATH_UNKNOWN,
+      outPath: new Uint8Array(0),
+      lastAdvertTimestamp: 0,
+      lastmod: 0,
+      gpsLatE6: 0,
+      gpsLonE6: 0,
+      syncSince: 0,
+      ...init,
+    };
+  }
+
+  // ---- channels --------------------------------------------------------------------------------
+
+  /** Store a channel in a slot (fw: helpers-BaseChatMesh.cpp:933-945). Returns false for a bad index. */
+  setChannel(index: number, ch: Pick<ResolvedChannel, 'name' | 'secret' | 'hash'>): boolean {
+    if (!Number.isInteger(index) || index < 0 || index >= this.channels.length) return false;
+    this.channels[index] = { index, name: ch.name, secret: secret32(ch.secret), hash: ch.hash };
+    return true;
+  }
+
+  /**
+   * `findChannelIdx` (fw: helpers-BaseChatMesh.cpp:947-952): first slot with the same 32-byte secret, or -1.
+   * Like firmware, every slot is compared — named or not (an unconfigured slot holds a zero secret).
+   */
+  findChannelIdx(secret: Uint8Array): number {
+    const s = secret32(secret);
+    return this.channels.findIndex((c) => bytesEqual(c.secret, s));
+  }
+
+  // ---- offline queue (fw: companion_radio-MyMesh.cpp:219-260) ---------------------------------
+
+  /**
+   * Append an encoded frame. When full: delete the OLDEST channel-message frame (CHANNEL_MSG_RECV, _V3,
+   * CHANNEL_DATA_RECV) and append the new one at the end; when there is none, the new frame is DROPPED
+   * (fw: :224-246). Returns false when dropped.
+   */
+  addToOfflineQueue(frame: Uint8Array): boolean {
+    if (this.offlineQueue.length >= this.limits.offlineQueueSize) {
+      const pos = this.offlineQueue.findIndex((f) => isChannelMsgFrame(f));
+      if (pos < 0) return false;
+      this.offlineQueue.splice(pos, 1);
+      this.offlineQueue.push(frame);
+      return true;
+    }
+    this.offlineQueue.push(frame);
+    return true;
+  }
+
+  /** Take the oldest frame (fw: :248-260), or undefined when empty. */
+  popOfflineQueue(): Uint8Array | undefined {
+    return this.offlineQueue.shift();
+  }
+
+  // ---- expected ACKs (fw: companion_radio-MyMesh.cpp:417-437 + SEND_TXT_MSG handler) -------------
+
+  /** Store at `nextAckIdx` and advance circularly. */
+  addExpectedAck(ack: number, msgSent: number, contact: ContactEntry | undefined): void {
+    this.expectedAcks[this.nextAckIdx] = { ack: ack >>> 0, msgSent, contact };
+    this.nextAckIdx = (this.nextAckIdx + 1) % this.expectedAcks.length;
+  }
+
+  /**
+   * `processAck` table part: first entry whose ack equals `ack`; clears it and returns a copy (fw: :425-436).
+   * Like firmware there is no "slot in use" check, so an ack of 0 matches a free slot.
+   */
+  takeExpectedAck(ack: number): ExpectedAck | undefined {
+    const e = this.expectedAcks.find((x) => x.ack === ack >>> 0);
+    if (!e) return undefined;
+    const copy = { ...e };
+    e.ack = 0;
+    return copy;
+  }
+
+  // ---- advert paths (fw: companion_radio-MyMesh.cpp:370-389, :1893-1910) ------------------------
+
+  /** Insert/update: same 7-byte prefix wins, else the slot with the oldest recv_timestamp. */
+  putAdvertPath(publicKey: Uint8Array, name: string, recvTimestamp: number, pathLen: number, path: Uint8Array): void {
+    const prefix = publicKey.subarray(0, COMPANION_LIMITS.ADVERT_PATH_PREFIX_SIZE);
+    let target = this.advertPaths[0] as AdvertPathEntry;
+    let oldest = 0xffffffff;
+    for (const p of this.advertPaths) {
+      if (bytesEqual(p.pubkeyPrefix, prefix)) {
+        target = p;
+        break;
+      }
+      if (p.recvTimestamp < oldest) {
+        oldest = p.recvTimestamp;
+        target = p;
+      }
+    }
+    target.pubkeyPrefix = prefix.slice();
+    target.name = name;
+    target.recvTimestamp = recvTimestamp;
+    target.pathLen = pathLen;
+    target.path = path.slice();
+  }
+
+  /** GET_ADVERT_PATH lookup: first slot whose 7-byte prefix equals the key's (fw: :1896-1902; zeroed slots included). */
+  findAdvertPath(publicKey: Uint8Array): AdvertPathEntry | undefined {
+    const prefix = publicKey.subarray(0, COMPANION_LIMITS.ADVERT_PATH_PREFIX_SIZE);
+    return this.advertPaths.find((p) => bytesEqual(p.pubkeyPrefix, prefix));
+  }
+}
+
+/** fw: companion_radio-MyMesh.cpp:219-222 `Frame::isChannelMsg`. */
+export function isChannelMsgFrame(frame: Uint8Array): boolean {
+  const c = frame[0];
+  return c === RESP.CHANNEL_MSG_RECV || c === RESP.CHANNEL_MSG_RECV_V3 || c === RESP.CHANNEL_DATA_RECV;
+}

@@ -4,12 +4,17 @@ import * as codec from '../../src/codec/index.js';
 import * as constants from '../../src/constants/index.js';
 import * as crypto from '../../src/crypto/index.js';
 import * as root from '../../src/index.js';
+import * as mesh from '../../src/mesh/index.js';
 import * as packet from '../../src/packet/index.js';
+import * as radio from '../../src/radio/index.js';
+import * as testing from '../../src/testing/index.js';
+import * as transports from '../../src/transports/index.js';
 import * as bytes from '../../src/util/bytes.js';
 import * as events from '../../src/util/events.js';
 import * as prng from '../../src/util/prng.js';
+import * as world from '../../src/world/index.js';
 
-const modules = { clock, codec, constants, crypto, packet, bytes, events, prng };
+const modules = { clock, codec, constants, crypto, packet, bytes, events, prng, mesh, radio, testing, transports, world };
 
 describe('package root', () => {
   it('exports VERSION', () => {
@@ -54,6 +59,28 @@ describe('package root', () => {
       'fromHex',
       'createPrng',
       'EventEmitter',
+      'createWorld',
+      'World',
+      'StrictModeError',
+      'MockRadio',
+      'CompanionNode',
+      'RepeaterNode',
+      'BaseNode',
+      'NodeRtc',
+      'Mesh',
+      'SeenTable',
+      'composeTextMessage',
+      'openPacket',
+      'resolveChannel',
+      'InProcessTransport',
+      'connectInProcess',
+      'listenTcp',
+      'RadioSerialDeframer',
+      'FrameLog',
+      'ExpectationError',
+      'matchesPartial',
+      'resolveProfile',
+      'FW_1_18_PROFILE',
     ]) {
       expect(root, k).toHaveProperty(k);
     }

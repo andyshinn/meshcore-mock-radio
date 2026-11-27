@@ -1,0 +1,497 @@
+/**
+ * MockRadio end to end on a real World + VirtualClock: dispatch rules (docs/M2-CONTRACTS.md §3.6), frame log,
+ * connections/pushes, reboot, RX log, self advert scoping, knows(), strict mode and stop().
+ */
+import { describe, expect, it } from 'vitest';
+import { VirtualClock } from '../../src/clock/virtual.js';
+import { CodecError, type Command, decodeFrame, encodeCommand, type Frame } from '../../src/codec/index.js';
+import { ERR_CODE, PUSH } from '../../src/constants/companion.js';
+import { ADV_TYPE, PAYLOAD_TYPE, ROUTE_TYPE } from '../../src/constants/packet.js';
+import { calcTransportCode } from '../../src/crypto/hash.js';
+import { createIdentity } from '../../src/crypto/identity.js';
+import { decodePacket } from '../../src/packet/packet.js';
+import { FW_1_18_PROFILE } from '../../src/radio/profile.js';
+import type { MockRadio } from '../../src/radio/radio.js';
+import type { RadioOptions, RadioProfile } from '../../src/radio/types.js';
+import type { ClientConnection } from '../../src/transports/types.js';
+import { concatBytes, fromHex } from '../../src/util/bytes.js';
+import { createPrng } from '../../src/util/prng.js';
+import { StrictModeError, World } from '../../src/world/world.js';
+
+function makeWorld(opts: { strict?: boolean; profile?: RadioProfile } = {}): World {
+  return new World({
+    clock: new VirtualClock(),
+    ownsClock: true,
+    seed: 1,
+    profile: opts.profile ?? FW_1_18_PROFILE,
+    strict: opts.strict ?? false,
+    hopLatencyMs: 300,
+  });
+}
+
+/** A recording connection attached to the radio (no transport). */
+function fakeConn(radio: MockRadio): ClientConnection & { frames: Frame[]; closed?: string } {
+  const c = {
+    id: radio.allocConnectionId('in-process'),
+    kind: 'in-process' as const,
+    open: true,
+    frames: [] as Frame[],
+    closed: undefined as string | undefined,
+    write(frame: Uint8Array) {
+      if (c.open) c.frames.push(decodeFrame(frame));
+    },
+    close(reason?: string) {
+      if (!c.open) return;
+      c.open = false;
+      c.closed = reason;
+      radio.detach(c, reason);
+    },
+  };
+  radio.attach(c);
+  return c;
+}
+
+function setup(opts: RadioOptions = {}, w: { strict?: boolean; profile?: RadioProfile } = {}) {
+  const world = makeWorld(w);
+  const radio = world.radio(opts);
+  const conn = fakeConn(radio);
+  const send = (cmd: Command | Uint8Array, c: ClientConnection = conn) =>
+    radio.handleFrame(cmd instanceof Uint8Array ? cmd : encodeCommand(cmd), c);
+  return { world, radio, conn, send };
+}
+
+describe('MockRadio construction', () => {
+  it('defaults: id "radio", hex name, Public in slot 0, firmware prefs', () => {
+    const { radio } = setup();
+    expect(radio.id).toBe('radio');
+    expect(radio.kind).toBe('radio');
+    expect(radio.name).toMatch(/^[0-9A-F]{8}$/);
+    expect(radio.state.prefs.nodeName).toBe(radio.name);
+    expect(radio.state.channels[0]?.name).toBe('Public');
+    expect(radio.state.channels[1]?.name).toBe('');
+    expect(radio.state.appTargetVer).toBe(0);
+  });
+
+  it('options: name, location, channels, prefs, limits, battery, custom vars', () => {
+    const { radio } = setup({
+      name: 'Base',
+      location: { lat: 1.25, lon: -2.5 },
+      channels: ['Public', '#test'],
+      prefs: { txPowerDbm: 10 },
+      limits: { maxContacts: 2 },
+      battery: { mv: 3700 },
+      customVars: { gps: '0' },
+    });
+    expect(radio.name).toBe('Base');
+    expect(radio.state.prefs).toMatchObject({ nodeName: 'Base', nodeLat: 1.25, nodeLon: -2.5, txPowerDbm: 10 });
+    expect(radio.state.channels[1]?.name).toBe('#test');
+    expect(radio.state.limits.maxContacts).toBe(2);
+    expect(radio.state.battery.mv).toBe(3700);
+    expect([...radio.state.customVars]).toEqual([['gps', '0']]);
+  });
+});
+
+describe('command path', () => {
+  it('handshake replies go to the requester and are logged in/out with connection ids', async () => {
+    const { radio, conn, send } = setup({ name: 'Base' });
+    await send({ type: 'DEVICE_QUERY', appTargetVer: 3 });
+    await send({ type: 'APP_START', appName: 'test' });
+    expect(conn.frames.map((f) => f.type)).toEqual(['DEVICE_INFO', 'SELF_INFO']);
+    expect(conn.frames[1]).toMatchObject({ type: 'SELF_INFO', name: 'Base', publicKey: radio.publicKey });
+    expect(radio.frames.map((e) => [e.seq, e.dir, e.kind, e.type, e.conns])).toEqual([
+      [1, 'in', 'command', 'DEVICE_QUERY', ['in-process-1']],
+      [2, 'out', 'response', 'DEVICE_INFO', ['in-process-1']],
+      [3, 'in', 'command', 'APP_START', ['in-process-1']],
+      [4, 'out', 'response', 'SELF_INFO', ['in-process-1']],
+    ]);
+    expect(radio.frames[0]?.at).toBe(radio.clock.now());
+  });
+
+  it('undecodable frames are logged as UNKNOWN and get the codec ERR code (fw: :2059-2060)', async () => {
+    const { radio, conn, send, world } = setup();
+    await send(fromHex('01 00 00'));
+    expect(conn.frames).toEqual([{ type: 'ERR', errCode: ERR_CODE.UNSUPPORTED_CMD }]);
+    expect(radio.frames[0]).toMatchObject({ dir: 'in', type: 'UNKNOWN', frame: undefined });
+    expect(radio.frames[0]?.error).toMatch(/APP_START/);
+    expect(world.warnings).toEqual([]);
+  });
+
+  it('commands the profile lacks → ERR UNSUPPORTED_CMD without a warning', async () => {
+    const profile: RadioProfile = { ...FW_1_18_PROFILE, commands: new Set(['APP_START']) };
+    const { conn, send, world } = setup({}, { profile });
+    await send({ type: 'GET_DEVICE_TIME' });
+    expect(conn.frames).toEqual([{ type: 'ERR', errCode: ERR_CODE.UNSUPPORTED_CMD }]);
+    expect(world.warnings).toEqual([]);
+  });
+
+  it('a real command without a handler → ERR + "mock: not implemented" warning (radio + world events)', async () => {
+    const { radio, conn, send, world } = setup();
+    const seen: string[] = [];
+    radio.on('warning', (m) => seen.push(m));
+    await send({ type: 'RUN_CLI_COMMAND', command: 'ver' });
+    expect(conn.frames).toEqual([{ type: 'ERR', errCode: ERR_CODE.UNSUPPORTED_CMD }]);
+    expect(seen).toEqual(['mock: not implemented: RUN_CLI_COMMAND']);
+    expect(world.warnings.map((w) => [w.source, w.message])).toEqual([['radio', 'mock: not implemented: RUN_CLI_COMMAND']]);
+  });
+
+  it('strict mode: the warning rejects handleFrame after the ERR went out', async () => {
+    const { conn, send } = setup({}, { strict: true });
+    await expect(send({ type: 'RUN_CLI_COMMAND', command: 'ver' })).rejects.toBeInstanceOf(StrictModeError);
+    expect(conn.frames).toEqual([{ type: 'ERR', errCode: ERR_CODE.UNSUPPORTED_CMD }]);
+    await send({ type: 'GET_DEVICE_TIME' }); // the queue keeps going
+    expect(conn.frames.at(-1)?.type).toBe('CURR_TIME');
+  });
+
+  it('handler exceptions: CodecError(errCode) → ERR; others → warning, no reply; overridable handlers', async () => {
+    const { radio, conn, send, world } = setup();
+    radio.handlers = {
+      ...radio.handlers,
+      GET_DEVICE_TIME: () => {
+        throw new Error('boom');
+      },
+    };
+    await send({ type: 'GET_DEVICE_TIME' });
+    expect(conn.frames).toEqual([]);
+    expect(world.warnings.at(-1)?.message).toBe('handler GET_DEVICE_TIME threw: boom');
+    radio.handlers = {
+      ...radio.handlers,
+      GET_DEVICE_TIME: () => {
+        throw CodecError.illegalArg('nope');
+      },
+    };
+    await send({ type: 'GET_DEVICE_TIME' });
+    expect(conn.frames).toEqual([{ type: 'ERR', errCode: ERR_CODE.ILLEGAL_ARG }]);
+    expect(world.warnings).toHaveLength(1);
+  });
+
+  it('frames are processed one at a time in arrival order across connections', async () => {
+    const { radio, conn, send } = setup();
+    const other = fakeConn(radio);
+    const order: string[] = [];
+    radio.handlers = {
+      ...radio.handlers,
+      GET_DEVICE_TIME: async (_cmd, ctx) => {
+        order.push(`start ${ctx.conn.id}`);
+        await Promise.resolve();
+        await Promise.resolve();
+        order.push(`end ${ctx.conn.id}`);
+        ctx.ok();
+      },
+    };
+    await Promise.all([send({ type: 'GET_DEVICE_TIME' }), send({ type: 'GET_DEVICE_TIME' }, other)]);
+    expect(order).toEqual(['start in-process-1', 'end in-process-1', 'start in-process-2', 'end in-process-2']);
+    expect(conn.frames).toHaveLength(1);
+    expect(other.frames).toHaveLength(1);
+  });
+
+  it('pushes go to every connection; frames over MAX_FRAME_SIZE are dropped with a warning', async () => {
+    const { radio, conn, send, world } = setup();
+    const other = fakeConn(radio);
+    radio.handlers = {
+      ...radio.handlers,
+      GET_DEVICE_TIME: (_cmd, ctx) => {
+        ctx.push({ type: 'MSG_WAITING' });
+        ctx.push(concatBytes(Uint8Array.of(PUSH.RAW_DATA), new Uint8Array(176)));
+      },
+    };
+    await send({ type: 'GET_DEVICE_TIME' });
+    expect(conn.frames).toEqual([{ type: 'MSG_WAITING' }]);
+    expect(other.frames).toEqual([{ type: 'MSG_WAITING' }]);
+    expect(radio.frames.at(-1)).toMatchObject({
+      kind: 'push',
+      type: 'MSG_WAITING',
+      conns: ['in-process-1', 'in-process-2'],
+    });
+    expect(world.warnings.at(-1)?.message).toMatch(/RAW_DATA dropped: 177 bytes > MAX_FRAME_SIZE 176/);
+  });
+
+  it('frames from detached connections are ignored', async () => {
+    const { radio, conn, send } = setup();
+    conn.close('bye');
+    await send({ type: 'GET_DEVICE_TIME' });
+    expect(radio.frames).toEqual([]);
+    expect(radio.isConnected()).toBe(false);
+  });
+});
+
+describe('connections and reboot', () => {
+  it('attach/detach emit connect/disconnect; ids count per kind', () => {
+    const world = makeWorld();
+    const radio = world.radio();
+    const events: string[] = [];
+    radio.on('connect', (c) => events.push(`+${c.id}`));
+    radio.on('disconnect', (c, r) => events.push(`-${c.id}:${r}`));
+    const a = fakeConn(radio);
+    expect(radio.allocConnectionId('tcp')).toBe('tcp-1');
+    const b = fakeConn(radio);
+    a.close('x');
+    a.close('x');
+    expect(events).toEqual(['+in-process-1', '+in-process-2', '-in-process-1:x']);
+    expect(radio.connections).toEqual([b]);
+    expect(radio.isConnected()).toBe(true);
+  });
+
+  it('REBOOT drops clients without a reply and resets RAM state; prefs/contacts persist (fw: :1512-1516)', async () => {
+    const { radio, conn, send } = setup({ name: 'Base' });
+    const other = fakeConn(radio);
+    const reasons: string[] = [];
+    radio.on('reboot', (r) => reasons.push(r));
+    await send({ type: 'DEVICE_QUERY', appTargetVer: 3 });
+    await send({ type: 'SET_FLOOD_SCOPE_KEY', op: 1 });
+    radio.state.offlineQueue.push(Uint8Array.of(0x0a));
+    await radio.world.clock.advance('30s');
+    await send({ type: 'REBOOT' });
+    expect(conn.frames.map((f) => f.type)).toEqual(['DEVICE_INFO', 'OK']);
+    expect(conn.closed).toBe('reboot');
+    expect(other.closed).toBe('reboot');
+    expect(radio.isConnected()).toBe(false);
+    expect(reasons).toEqual(['reboot']);
+    expect(radio.state.appTargetVer).toBe(0);
+    expect(radio.state.sendUnscoped).toBe(false);
+    expect(radio.state.offlineQueue).toEqual([]);
+    expect(radio.state.prefs.nodeName).toBe('Base');
+    // comes back: a new client can connect and talk
+    const again = fakeConn(radio);
+    await radio.handleFrame(encodeCommand({ type: 'GET_STATS', statsType: 0 }), again);
+    expect(again.frames[0]).toMatchObject({ type: 'STATS', uptimeSecs: 0 });
+  });
+
+  it('REBOOT loses the RAM-only router state: queued transmits never go on air, the seen ring is empty (fw: :1512-1516)', async () => {
+    const { world, radio, send } = setup({ name: 'Base' });
+    const alice = world.companion({ name: 'Alice' });
+    world.link(alice, radio, { snr: 5, rssi: -80 });
+    radio.knows(alice);
+    alice.dm(radio, 'hello'); // flood → radio replies with a PATH(+ACK) after TXT_ACK_DELAY 200 ms
+    await world.advance(300); // delivered at +300, PATH queued for +500
+    expect(radio.state.offlineQueue).toHaveLength(1);
+    const dm = world.onAir[0];
+    if (!dm) throw new Error('no DM on air');
+    await send({ type: 'REBOOT' });
+    await world.advance('10s');
+    // the queued PATH/ACK died with the packet pool; counters restarted
+    expect(world.onAir.filter((e) => e.from === 'radio')).toEqual([]);
+    expect(radio.meshStats.rawSent).toBe(0);
+    expect(radio.state.offlineQueue).toEqual([]);
+    // the same packet heard again is new to a freshly booted SimpleMeshTables
+    world.transmit(alice, dm.raw);
+    await world.advance(300);
+    expect(radio.meshStats.floodDups).toBe(0);
+    expect(radio.state.offlineQueue).toHaveLength(1);
+  });
+
+  it('FACTORY_RESET: OK then reboot with a new identity and name', async () => {
+    const { radio, conn, send } = setup({ name: 'Base' });
+    const old = radio.publicKey;
+    await send({ type: 'FACTORY_RESET' });
+    expect(conn.frames).toEqual([{ type: 'OK' }]);
+    expect(conn.closed).toBe('factory-reset');
+    expect(radio.publicKey).not.toEqual(old);
+    expect(radio.name).toBe(radio.state.prefs.nodeName);
+    expect(radio.name).not.toBe('Base');
+  });
+
+  it('IMPORT_PRIVATE_KEY replaces the node identity', async () => {
+    const { radio, conn, send } = setup();
+    const next = createIdentity(createPrng(1234));
+    await send({ type: 'IMPORT_PRIVATE_KEY', privateKey: next.privateKey });
+    expect(conn.frames).toEqual([{ type: 'OK' }]);
+    expect(radio.publicKey).toEqual(next.publicKey);
+    await send({ type: 'APP_START', appName: 'x' });
+    expect(conn.frames.at(-1)).toMatchObject({ type: 'SELF_INFO', publicKey: next.publicKey });
+  });
+
+  it('name/location commands update the node handle', async () => {
+    const { radio, send } = setup();
+    await send({ type: 'SET_ADVERT_NAME', name: 'Renamed' });
+    await send({ type: 'SET_ADVERT_LATLON', lat: 10, lon: 20 });
+    expect(radio.name).toBe('Renamed');
+    expect(radio.location).toEqual({ lat: 10, lon: 20 });
+  });
+});
+
+describe('on-air hooks', () => {
+  it('every received copy → LOG_RX_DATA when connected and len + 3 <= 176 (fw: :291-302)', async () => {
+    const { radio, conn } = setup();
+    const raw = fromHex('1500aabbccdd'); // FLOOD, payload type 5 (GRP_TXT), no path, short payload
+    radio.receiveRaw(raw, { snr: 7.25, rssi: -90, from: 'x', at: radio.clock.now() });
+    expect(conn.frames).toEqual([{ type: 'LOG_RX_DATA', snr: 7.25, rssi: -90, raw }]);
+    radio.receiveRaw(concatBytes(Uint8Array.of(0x11, 0), new Uint8Array(172)), { snr: 0, rssi: 0, from: 'x', at: 0 });
+    expect(conn.frames).toHaveLength(1);
+    conn.close();
+    radio.receiveRaw(raw, { snr: 1, rssi: -1, from: 'x', at: 0 });
+    expect(radio.frames.filter((e) => e.type === 'LOG_RX_DATA')).toHaveLength(1);
+  });
+
+  it('GET_STATS packets/radio follow the router counters and last RX', async () => {
+    const { radio, conn, send } = setup();
+    radio.receiveRaw(fromHex('1500aabbccdd'), { snr: 4, rssi: -100, from: 'x', at: 0 });
+    await send({ type: 'GET_STATS', statsType: 2 });
+    await send({ type: 'GET_STATS', statsType: 1 });
+    expect(conn.frames.at(-2)).toMatchObject({ type: 'STATS', recv: 1, recvFlood: 1, sent: 0 });
+    expect(conn.frames.at(-1)).toMatchObject({ type: 'STATS', lastRssi: -100, lastSnr: 4, noiseFloor: -120 });
+    expect(radio.state.rxAirMs).toBeGreaterThan(0);
+  });
+
+  it('SEND_SELF_ADVERT zero-hop / flood with the default scope as transport code (fw: :1297-1316, :491-500)', async () => {
+    const { world, radio, send } = setup({ name: 'Base' });
+    await send({ type: 'SEND_SELF_ADVERT' });
+    expect(world.onAir).toHaveLength(1);
+    expect(world.onAir[0]).toMatchObject({ from: 'radio', payloadType: 'ADVERT', routeType: 'DIRECT' });
+    await send({ type: 'SEND_SELF_ADVERT', flood: true });
+    expect(world.onAir[1]?.routeType).toBe('FLOOD');
+    const key = fromHex('0f0e0d0c0b0a09080706050403020100');
+    await send({ type: 'SET_DEFAULT_FLOOD_SCOPE', scope: { name: 'bayarea', key } });
+    await send({ type: 'SET_FLOOD_SCOPE_KEY', op: 1 }); // un-scoped does not affect the self advert
+    await send({ type: 'SEND_SELF_ADVERT', flood: true });
+    const p = decodePacket(world.onAir[2]?.raw as Uint8Array);
+    expect(p.routeType).toBe(ROUTE_TYPE.TRANSPORT_FLOOD);
+    expect(p.transportCodes).toEqual([calcTransportCode(key, PAYLOAD_TYPE.ADVERT, p.payload), 0]);
+    expect(radio.meshStats.sentFlood).toBe(2);
+    expect(radio.state.txAirMs).toBeGreaterThan(0);
+  });
+
+  it('path hash mode sets the flood path hash size of own floods (fw: :493)', async () => {
+    const { world, send } = setup();
+    await send({ type: 'SET_PATH_HASH_MODE', mode: 2 });
+    await send({ type: 'SEND_SELF_ADVERT', flood: true });
+    expect(decodePacket(world.onAir[0]?.raw as Uint8Array).pathHashSize).toBe(3);
+  });
+});
+
+describe('knows()', () => {
+  it('pre-seeds contacts from world nodes without frames; updates known ones; throws when full', async () => {
+    const world = makeWorld();
+    const radio = world.radio({ limits: { maxContacts: 2 } });
+    const alice = world.companion({ name: 'Alice', location: { lat: 1.5, lon: 2.25 } });
+    const rpt = world.repeater({ name: 'Hilltop' });
+    const bob = world.companion({ name: 'Bob' });
+    radio.knows(alice, 'hilltop');
+    expect(radio.frames).toEqual([]);
+    expect(radio.state.contacts.map((c) => [c.name, c.type])).toEqual([
+      ['Alice', ADV_TYPE.CHAT],
+      ['Hilltop', ADV_TYPE.REPEATER],
+    ]);
+    const a = radio.state.contacts[0];
+    expect(a).toMatchObject({ gpsLatE6: 1_500_000, gpsLonE6: 2_250_000, outPathLen: 0xff, lastmod: radio.rtc.now() });
+    const adv = decodePacket(a?.advertPacket as Uint8Array);
+    expect(adv.routeType).toBe(ROUTE_TYPE.FLOOD);
+    expect(adv.payload.subarray(0, 32)).toEqual(alice.publicKey);
+    alice.name = 'Alice2';
+    radio.knows(alice);
+    expect(radio.state.contacts[0]?.name).toBe('Alice2');
+    expect(() => radio.knows(bob)).toThrow(/contacts table full/);
+    expect(() => radio.knows('nobody')).toThrow(/unknown node/);
+    expect(rpt.id).toBe('hilltop');
+  });
+});
+
+describe('expectations on the radio', () => {
+  it('expectCommand / waitForPush / waitForFrame resolve from history and from the future', async () => {
+    const { radio, send } = setup();
+    await send({ type: 'DEVICE_QUERY', appTargetVer: 3 });
+    await expect(radio.expectCommand('DEVICE_QUERY', { appTargetVer: 3 })).resolves.toMatchObject({ type: 'DEVICE_QUERY' });
+    await expect(radio.waitForFrame('DEVICE_INFO')).resolves.toMatchObject({ fwVerCode: 14 });
+    const p = radio.waitForPush('MSG_WAITING');
+    radio.handlers = { ...radio.handlers, GET_DEVICE_TIME: (_c, ctx) => ctx.push({ type: 'MSG_WAITING' }) };
+    await send({ type: 'GET_DEVICE_TIME' });
+    await expect(p).resolves.toEqual({ type: 'MSG_WAITING' });
+    const alias = radio.expectCommand('GET_AUTO_ADD_CONFIG');
+    await send({ type: 'GET_AUTOADD_CONFIG' });
+    await expect(alias).resolves.toEqual({ type: 'GET_AUTOADD_CONFIG' });
+  });
+
+  it('timeouts run on the world clock and list what was seen', async () => {
+    const { radio, world, send } = setup();
+    await send({ type: 'GET_DEVICE_TIME' });
+    const p = radio.waitForFrame('SELF_INFO', undefined, { timeout: '2s' });
+    const assertion = expect(p).rejects.toThrow(
+      /waitForFrame\('SELF_INFO'\) timed out after 2000ms; SELF_INFO entries seen: none/,
+    );
+    await world.clock.advance('2s');
+    await assertion;
+  });
+
+  it('stop() closes connections, rejects pending expectations and ignores later frames', async () => {
+    const { radio, conn, send } = setup();
+    const p = radio.waitForPush('MSG_WAITING');
+    await radio.stop();
+    await radio.stop();
+    await expect(p).rejects.toThrow(/radio stopped/);
+    expect(conn.closed).toBe('stop');
+    expect(radio.stopped).toBe(true);
+    await send({ type: 'GET_DEVICE_TIME' });
+    expect(radio.frames).toEqual([]);
+    await expect(radio.listen({ tcp: 0 })).rejects.toThrow(/stopped/);
+  });
+
+  it('listen({ ws }) rejects until M3', async () => {
+    const { radio } = setup();
+    await expect(radio.listen({ ws: 0 })).rejects.toThrow('WebSocket transport lands in M3');
+  });
+});
+
+describe('expectations after teardown', () => {
+  it('expectCommand / waitForPush created after world.stop() reject at once instead of hanging', async () => {
+    const { world, radio, send } = setup();
+    await send({ type: 'GET_DEVICE_TIME' });
+    await world.stop();
+    await expect(radio.expectCommand('APP_START', undefined, { timeout: 10 })).rejects.toThrow('radio stopped');
+    await expect(radio.waitForPush('MSG_WAITING')).rejects.toThrow('radio stopped');
+    await expect(radio.expectCommand('GET_DEVICE_TIME')).resolves.toEqual({ type: 'GET_DEVICE_TIME' });
+  });
+
+  it('waitForPush never resolves on a response frame of the same type', async () => {
+    const { radio, send } = setup();
+    // biome-ignore lint/suspicious/noExplicitAny: a JS caller bypassing the PushType narrowing
+    const p = (radio as any).waitForPush('CURR_TIME', undefined, { timeout: '1s' }) as Promise<unknown>;
+    await send({ type: 'GET_DEVICE_TIME' });
+    const settled = p.then(
+      () => 'resolved',
+      () => 'rejected',
+    );
+    await radio.world.clock.advance('2s');
+    expect(await settled).toBe('rejected');
+  });
+});
+
+describe('transports', () => {
+  it('in-process: a client handshake gets its replies', async () => {
+    const world = makeWorld();
+    const radio = world.radio({ name: 'Base' });
+    const t = radio.connectInProcess();
+    const got: Frame[] = [];
+    t.onData((b) => got.push(decodeFrame(b)));
+    await t.send(encodeCommand({ type: 'DEVICE_QUERY', appTargetVer: 3 }));
+    await t.send(encodeCommand({ type: 'APP_START', appName: 'x' }));
+    expect(got.map((f) => f.type)).toEqual(['DEVICE_INFO', 'SELF_INFO']);
+    expect(radio.connections.map((c) => c.id)).toEqual(['in-process-1']);
+    await t.send(encodeCommand({ type: 'REBOOT' }));
+    expect(t.getState()).toBe('idle');
+    expect(radio.isConnected()).toBe(false);
+  });
+
+  it('in-process: empty frames are ignored and oversize frames dropped with a warning — no reply, no state change (BLE onWrite; fw: :2388-2391)', async () => {
+    const world = makeWorld();
+    const radio = world.radio({ name: 'Base' });
+    const t = radio.connectInProcess();
+    const got: Frame[] = [];
+    t.onData((b) => got.push(decodeFrame(b)));
+    await t.send(new Uint8Array(0));
+    await t.send(concatBytes(Uint8Array.of(0x08), new Uint8Array(199).fill(0x41))); // 200-byte SET_ADVERT_NAME
+    expect(got).toEqual([]);
+    expect(radio.frames).toEqual([]);
+    expect(radio.state.prefs.nodeName).toBe('Base');
+    expect(world.warnings.map((w) => w.message)).toEqual([
+      'in-process: client frame dropped: 200 bytes > MAX_FRAME_SIZE 176 (BLE drops oversize writes)',
+    ]);
+  });
+
+  it('tcp: listen and close through the handle', async () => {
+    const world = makeWorld();
+    const radio = world.radio();
+    const h = await radio.listen({ tcp: 0 });
+    expect(h.tcp?.port).toBeGreaterThan(0);
+    await radio.stop();
+    expect(h.tcp?.connections).toEqual([]);
+  });
+});

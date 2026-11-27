@@ -1,0 +1,685 @@
+/**
+ * MockRadio — the device under test: a companion-firmware node in the World that clients drive over the
+ * companion protocol (DESIGN §4.5, docs/M2-CONTRACTS.md §3).
+ *
+ * Command path (`handleFrame`): frames are processed strictly one at a time across all connections (firmware has
+ * a single loop) by `dispatchCommand` (./dispatcher.ts): log 'in' → `decodeCommand`; CodecError with errCode →
+ * ERR(errCode), without → no reply + warning; command not in `profile.commands` → ERR UNSUPPORTED_CMD; no handler
+ * → ERR UNSUPPORTED_CMD + warning `mock: not implemented: <TYPE>` (fw: companion_radio-MyMesh.cpp:2059-2060); else
+ * the handler runs with a fresh `RadioContext`.
+ *
+ * On-air path: the inherited `Mesh` calls the overridden hooks below; payload semantics live in
+ * `src/radio/receive/**` (`receivers`), called with the shared `RadioCoreContext`.
+ */
+import type { Clock } from '../clock/types.js';
+import {
+  type Command,
+  decodeFrame,
+  encodeFrame,
+  type Frame,
+  type FrameOf,
+  type FrameType,
+  frameTypeOf,
+} from '../codec/index.js';
+import type { CodecContext } from '../codec/types.js';
+import { COMPANION_LIMITS, isPushCode } from '../constants/companion.js';
+import { ADV_TYPE, OUT_PATH_UNKNOWN, PAYLOAD_TYPE } from '../constants/packet.js';
+import { calcTransportCode } from '../crypto/hash.js';
+import type { Identity } from '../crypto/identity.js';
+import { createSelfAdvert, resolveChannel } from '../mesh/index.js';
+import type {
+  AdvertRecv,
+  ChannelMatch,
+  InboundPacket,
+  PathRecv,
+  PeerMatch,
+  RxInfo,
+  SendFloodOptions,
+  TraceRecv,
+} from '../mesh/types.js';
+import { encodePacket, type Packet } from '../packet/packet.js';
+import type { PathHashSize } from '../packet/path.js';
+import { Expectations } from '../testing/expect.js';
+import { FrameLog } from '../testing/frameLog.js';
+import { connectInProcess, type InProcessTransport } from '../transports/inProcess.js';
+import { listenTcp } from '../transports/tcp.js';
+import type {
+  ClientConnection,
+  ConnectionKind,
+  InProcessOptions,
+  ListenHandle,
+  ListenOptions,
+  RadioLink,
+  TcpServerHandle,
+} from '../transports/types.js';
+import { BaseNode } from '../world/node.js';
+import type { NodeKind, NodeRef, WorldPort } from '../world/types.js';
+import { estAirtimeMs } from './airtime.js';
+import type { RadioContext, RadioCoreContext, TransmitRoute } from './context.js';
+import { dispatchCommand, HANDLERS, isStrictModeError } from './dispatcher.js';
+import { receivers } from './receive/index.js';
+import { defaultRadioPrefs, RadioState } from './state.js';
+import type {
+  ChannelEntry,
+  CommandName,
+  CommandOfName,
+  ContactEntry,
+  ExpectOptions,
+  FrameLogEntry,
+  GroupDataType,
+  HandlerMap,
+  Matcher,
+  PeerDataType,
+  PushType,
+  RadioEvents,
+  RadioOptions,
+  RadioReceivers,
+} from './types.js';
+
+/** fw: helpers-BaseChatMesh.h:12 MAX_SEARCH_RESULTS. */
+const MAX_SEARCH_RESULTS = 24;
+
+/** ADV_TYPE a node kind advertises as (fw: helpers-AdvertDataHelpers.h:7-11). */
+function advTypeOfKind(kind: NodeKind): number {
+  switch (kind) {
+    case 'repeater':
+      return ADV_TYPE.REPEATER;
+    case 'room':
+      return ADV_TYPE.ROOM;
+    case 'sensor':
+      return ADV_TYPE.SENSOR;
+    default:
+      return ADV_TYPE.CHAT;
+  }
+}
+
+function isZeroKey(key: Uint8Array | undefined): boolean {
+  return key === undefined || key.every((b) => b === 0);
+}
+
+function peerDataName(payloadType: number): PeerDataType | undefined {
+  if (payloadType === PAYLOAD_TYPE.TXT_MSG) return 'TXT_MSG';
+  if (payloadType === PAYLOAD_TYPE.REQ) return 'REQ';
+  if (payloadType === PAYLOAD_TYPE.RESPONSE) return 'RESPONSE';
+  return undefined;
+}
+
+function groupDataName(payloadType: number): GroupDataType | undefined {
+  if (payloadType === PAYLOAD_TYPE.GRP_TXT) return 'GRP_TXT';
+  if (payloadType === PAYLOAD_TYPE.GRP_DATA) return 'GRP_DATA';
+  return undefined;
+}
+
+export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry> implements RadioLink {
+  readonly state: RadioState;
+  /** Every frame in and out, decoded (DESIGN §8 `radio.frames`). */
+  readonly frames: readonly FrameLogEntry[];
+  /** The log behind `frames` (with its `'frame'` event and `format()` transcript). */
+  readonly frameLog: FrameLog;
+  /**
+   * Command handlers used by this radio (default: every built-in group). Replace entries to override one
+   * command's behaviour in a test: `radio.handlers = { ...radio.handlers, GET_DEVICE_TIME: (cmd, ctx) => … }`.
+   */
+  handlers: HandlerMap = HANDLERS;
+  /** On-air receivers used by this radio (default: `src/radio/receive`). Overridable like `handlers`. */
+  receivers: RadioReceivers = receivers;
+
+  private readonly expectations: Expectations;
+  private readonly core: RadioCoreContext;
+  private readonly conns: ClientConnection[] = [];
+  private readonly connCounters = new Map<ConnectionKind, number>();
+  private readonly listenHandles: ListenHandle[] = [];
+  private queue: Promise<void> = Promise.resolve();
+  private stoppedFlag = false;
+
+  constructor(world: WorldPort, opts: RadioOptions = {}) {
+    super(world, 'radio', { ...opts, id: opts.id ?? 'radio' }, { name: (id) => defaultRadioPrefs(id.publicKey).nodeName });
+    const prefs = {
+      ...defaultRadioPrefs(this.publicKey),
+      nodeName: this.name,
+      nodeLat: opts.location?.lat ?? 0,
+      nodeLon: opts.location?.lon ?? 0,
+      ...opts.prefs,
+    };
+    this.state = new RadioState({
+      profile: world.profile,
+      prefs,
+      limits: opts.limits,
+      battery: opts.battery,
+      // fw: companion_radio-MyMesh.cpp:1002 addChannel("Public", PUBLIC_GROUP_PSK)
+      channels: (opts.channels ?? ['Public']).map((c) => resolveChannel(c)),
+      customVars: opts.customVars,
+    });
+    this.state.bootedAt = world.clock.now();
+    this.frameLog = new FrameLog(world.clock);
+    this.frames = this.frameLog.entries;
+    this.frameLog.on('frame', (e) => this.emit('frame', e));
+    this.expectations = new Expectations(this.frameLog, world.timers);
+    this.core = this.createCoreContext();
+    this.syncFromPrefs();
+  }
+
+  /** RadioLink.clock — the world clock. */
+  get clock(): Clock {
+    return this.world.clock;
+  }
+
+  /** True after `stop()`. */
+  get stopped(): boolean {
+    return this.stoppedFlag;
+  }
+
+  // ---- public API (DESIGN §8) ------------------------------------------------------------------
+
+  /**
+   * Pre-seed contacts as if their adverts had been heard (flood, unknown out-path): type from the node kind,
+   * name, location, `lastAdvertTimestamp` = node RTC now, `lastmod` = radio RTC now, `advertPacket` = the node's
+   * self advert. Already-known nodes are updated. No frames are emitted. Throws when the table is full.
+   */
+  knows(...nodes: NodeRef[]): this {
+    for (const ref of nodes) {
+      const node = this.world.node(ref);
+      if (!node) throw new Error(`MockRadio.knows: unknown node ${typeof ref === 'string' ? ref : ref.id}`);
+      if (node === (this as unknown)) throw new Error('MockRadio.knows: a radio cannot know itself');
+      const advType = advTypeOfKind(node.kind);
+      const timestamp = node.rtc.now();
+      const advert = createSelfAdvert(node.identity, {
+        advType,
+        name: node.name,
+        location: node.location,
+        timestamp,
+      });
+      // fw: helpers-BaseChatMesh.cpp:140-147 — the stored copy is re-encoded with ROUTE_TYPE_FLOOD
+      const advertPacket = advert ? encodePacket(advert) : undefined;
+      let c = this.state.findContact(node.publicKey);
+      if (!c) {
+        if (this.state.contactsFull)
+          throw new Error(`MockRadio.knows: contacts table full (${this.state.limits.maxContacts})`);
+        c = RadioState.newContact(node.publicKey.slice());
+        this.state.contacts.push(c);
+      }
+      c.name = node.name;
+      c.type = advType;
+      if (node.location) {
+        // AdvertDataBuilder stores int32 lat * 1e6 (fw: helpers-AdvertDataHelpers.cpp)
+        c.gpsLatE6 = Math.trunc(node.location.lat * 1_000_000);
+        c.gpsLonE6 = Math.trunc(node.location.lon * 1_000_000);
+      }
+      c.lastAdvertTimestamp = timestamp;
+      c.lastmod = this.rtc.now();
+      if (advertPacket) c.advertPacket = advertPacket;
+    }
+    return this;
+  }
+
+  /** New in-process client connection (meshcore-ts `Ports.Transport`-compatible). */
+  connectInProcess(opts?: InProcessOptions): InProcessTransport {
+    return connectInProcess(this, opts);
+  }
+
+  /** Start network listeners. `ws` rejects with `Error('WebSocket transport lands in M3')`. */
+  async listen(opts: ListenOptions): Promise<ListenHandle> {
+    if (this.stoppedFlag) throw new Error('MockRadio.listen: radio is stopped');
+    if (opts.ws !== undefined) throw new Error('WebSocket transport lands in M3');
+    let tcp: TcpServerHandle | undefined;
+    if (opts.tcp !== undefined) {
+      tcp = await listenTcp(this, typeof opts.tcp === 'number' ? { port: opts.tcp } : opts.tcp);
+    }
+    const handle: ListenHandle = {
+      tcp,
+      close: async () => {
+        const i = this.listenHandles.indexOf(handle);
+        if (i >= 0) this.listenHandles.splice(i, 1);
+        await tcp?.close();
+      },
+    };
+    this.listenHandles.push(handle);
+    return handle;
+  }
+
+  /** Currently connected clients. */
+  get connections(): readonly ClientConnection[] {
+    return [...this.conns];
+  }
+
+  /** True while ≥ 1 client is connected (firmware `_serial->isConnected()`). */
+  isConnected(): boolean {
+    return this.conns.length > 0;
+  }
+
+  /**
+   * Resolve with the first logged command of `type` (aliases allowed) matching `match` — see
+   * `ExpectOptions.since` for history semantics. Rejects with a descriptive Error (listing the commands seen)
+   * after `timeout` on the world clock.
+   */
+  expectCommand<N extends CommandName>(
+    type: N,
+    match?: Matcher<CommandOfName<N>>,
+    opts?: ExpectOptions,
+  ): Promise<CommandOfName<N>> {
+    return this.expectations.expectCommand(type, match, opts) as Promise<CommandOfName<N>>;
+  }
+
+  /** Like `expectCommand`, for pushes (radio → client, code ≥ 0x80). */
+  waitForPush<K extends PushType>(type: K, match?: Matcher<FrameOf<K>>, opts?: ExpectOptions): Promise<FrameOf<K>> {
+    return this.expectations.waitForPush(type, match, opts) as Promise<FrameOf<K>>;
+  }
+
+  /** Like `waitForPush`, for any outbound frame type (responses included). */
+  waitForFrame<K extends FrameType>(type: K, match?: Matcher<FrameOf<K>>, opts?: ExpectOptions): Promise<FrameOf<K>> {
+    return this.expectations.waitForFrame(type, match, opts) as Promise<FrameOf<K>>;
+  }
+
+  /**
+   * Close transports/listeners and stop processing. Called by `world.stop()`. Idempotent. Every connection,
+   * listener and pending expectation is torn down even when a `'disconnect'` listener throws; the first such
+   * error is rethrown afterwards.
+   */
+  async stop(): Promise<void> {
+    if (this.stoppedFlag) return;
+    this.stoppedFlag = true;
+    const errors: unknown[] = [];
+    for (const c of [...this.conns]) {
+      try {
+        this.dropConnection(c, 'stop');
+      } catch (err) {
+        errors.push(err);
+      }
+    }
+    const ls = this.listenHandles.splice(0);
+    const closed = await Promise.allSettled(ls.map((l) => l.close()));
+    for (const r of closed) if (r.status === 'rejected') errors.push(r.reason);
+    this.expectations.close('radio stopped');
+    if (errors.length > 0) throw errors[0];
+  }
+
+  // ---- RadioLink (transports) ------------------------------------------------------------------
+
+  allocConnectionId(kind: ConnectionKind): string {
+    const n = (this.connCounters.get(kind) ?? 0) + 1;
+    this.connCounters.set(kind, n);
+    return `${kind}-${n}`;
+  }
+
+  attach(conn: ClientConnection): void {
+    if (this.stoppedFlag) {
+      conn.close('radio stopped');
+      return;
+    }
+    if (this.conns.includes(conn)) return;
+    this.conns.push(conn);
+    this.emit('connect', conn);
+  }
+
+  detach(conn: ClientConnection, reason?: string): void {
+    const i = this.conns.indexOf(conn);
+    if (i < 0) return;
+    this.conns.splice(i, 1);
+    this.emit('disconnect', conn, reason);
+  }
+
+  /**
+   * One complete command frame. Frames are processed strictly in arrival order across connections. Frames from a
+   * connection that is not attached (closed, dropped by a reboot) or arriving after `stop()` are ignored.
+   */
+  handleFrame(bytes: Uint8Array, conn: ClientConnection): Promise<void> {
+    const run = this.queue.then(() => this.processFrame(bytes.slice(), conn));
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
+  // ---- node model ------------------------------------------------------------------------------
+
+  /** SELF_INFO / adverts say ADV_TYPE_CHAT (fw: companion_radio-MyMesh.cpp:1086, helpers-BaseChatMesh.cpp:25). */
+  protected advertType(): number {
+    return ADV_TYPE.CHAT;
+  }
+
+  /** fw: companion_radio-MyMesh.cpp:493 `path_hash_mode + 1`. */
+  protected override floodPathHashSize(): 1 | 2 | 3 {
+    return (this.state.prefs.pathHashMode + 1) as PathHashSize;
+  }
+
+  // ---- Mesh hooks (radio-core wiring; payload semantics delegate to src/radio/receive) ---------
+
+  /** LOG_RX_DATA push when connected and `raw.length + 3 <= MAX_FRAME_SIZE` (fw: companion_radio-MyMesh.cpp:291-302). */
+  protected override logRxRaw(raw: Uint8Array, rx: RxInfo): void {
+    if (!this.isConnected() || raw.length + 3 > COMPANION_LIMITS.MAX_FRAME_SIZE) return;
+    this.writeFrame({ type: 'LOG_RX_DATA', snr: rx.snr, rssi: rx.rssi, raw }, this.conns);
+  }
+
+  /** Dispatcher `rx_air_time += getEstAirtimeFor(len)` for every parsed copy (fw: Dispatcher.cpp:205-209). */
+  protected override logRx(inbound: InboundPacket): void {
+    this.state.rxAirMs += this.core.airtimeMs(inbound.raw.length);
+  }
+
+  /** Dispatcher `total_air_time` (fw: Dispatcher.cpp:86-89); the mock uses the estimated airtime of the bytes. */
+  protected override logTx(_packet: Packet, raw: Uint8Array): void {
+    this.state.txAirMs += this.core.airtimeMs(raw.length);
+  }
+
+  /** `prefs.clientRepeat` (fw: companion_radio-MyMesh.cpp:487-489). */
+  protected override allowPacketForward(_packet: Packet): boolean {
+    return this.state.prefs.clientRepeat;
+  }
+
+  /** Anon slots then contacts, pubkey[0] == hash, ≤ 24 (fw: helpers-BaseChatMesh.cpp:203-220). */
+  protected override searchPeersByHash(hash: number): readonly PeerMatch<ContactEntry>[] {
+    const out: PeerMatch<ContactEntry>[] = [];
+    for (const c of [...this.state.anonContacts, ...this.state.contacts]) {
+      if (out.length >= MAX_SEARCH_RESULTS) break;
+      if (c.publicKey[0] === hash) out.push({ publicKey: c.publicKey, secret: this.core.sharedSecret(c), ref: c });
+    }
+    return out;
+  }
+
+  /** Named slots with matching hash, ≤ max (fw: helpers-BaseChatMesh.cpp:393-406). */
+  protected override searchChannelsByHash(hash: number, max: number): readonly ChannelMatch<ChannelEntry>[] {
+    const out: ChannelMatch<ChannelEntry>[] = [];
+    for (const ch of this.state.channels) {
+      if (out.length >= max) break;
+      if (ch.name === '') continue; // fw: :400 skip empty slots
+      if (ch.hash === hash) out.push({ hash: ch.hash, secret: ch.secret, ref: ch });
+    }
+    return out;
+  }
+
+  protected override onPeerDataRecv(
+    inbound: InboundPacket,
+    payloadType: number,
+    peer: PeerMatch<ContactEntry>,
+    data: Uint8Array,
+  ): void {
+    const name = peerDataName(payloadType);
+    const fn = name ? this.receivers.peerData?.[name] : undefined;
+    if (fn) this.runReceiver(`peerData.${name}`, () => fn(this.core, inbound, peer.ref, peer.secret, data));
+  }
+
+  protected override onPeerPathRecv(inbound: InboundPacket, peer: PeerMatch<ContactEntry>, path: PathRecv): boolean {
+    const fn = this.receivers.peerPath;
+    if (!fn) return false;
+    return this.runReceiver('peerPath', () => fn(this.core, inbound, peer.ref, peer.secret, path)) ?? false;
+  }
+
+  protected override onAnonDataRecv(
+    inbound: InboundPacket,
+    secret: Uint8Array,
+    senderPublicKey: Uint8Array,
+    data: Uint8Array,
+  ): void {
+    const fn = this.receivers.anonData;
+    if (fn) this.runReceiver('anonData', () => fn(this.core, inbound, secret, senderPublicKey, data));
+  }
+
+  protected override onGroupDataRecv(
+    inbound: InboundPacket,
+    payloadType: number,
+    channel: ChannelMatch<ChannelEntry>,
+    data: Uint8Array,
+  ): void {
+    const name = groupDataName(payloadType);
+    const fn = name ? this.receivers.groupData?.[name] : undefined;
+    if (fn) this.runReceiver(`groupData.${name}`, () => fn(this.core, inbound, channel.ref, data));
+  }
+
+  protected override onAdvertRecv(inbound: InboundPacket, advert: AdvertRecv): void {
+    const fn = this.receivers.advert;
+    if (fn) this.runReceiver('advert', () => fn(this.core, inbound, advert));
+  }
+
+  protected override onAckRecv(inbound: InboundPacket, ackCrc: number): void {
+    const fn = this.receivers.ack;
+    if (fn) this.runReceiver('ack', () => fn(this.core, inbound, ackCrc));
+  }
+
+  protected override onTraceRecv(inbound: InboundPacket, trace: TraceRecv): void {
+    const fn = this.receivers.trace;
+    if (fn) this.runReceiver('trace', () => fn(this.core, inbound, trace));
+  }
+
+  protected override onControlDataRecv(inbound: InboundPacket): void {
+    const fn = this.receivers.control;
+    if (fn) this.runReceiver('control', () => fn(this.core, inbound));
+  }
+
+  protected override onRawDataRecv(inbound: InboundPacket): void {
+    const fn = this.receivers.rawData;
+    if (fn) this.runReceiver('rawData', () => fn(this.core, inbound));
+  }
+
+  /** `prefs.multi_acks` (fw: companion_radio-MyMesh.cpp:287-289). */
+  protected override getExtraAckTransmitCount(): number {
+    return this.state.prefs.multiAcks;
+  }
+
+  // ---- internals -------------------------------------------------------------------------------
+
+  /** Live codec context (fw ver from the profile, app target version from the last DEVICE_QUERY). */
+  private codecContext(): CodecContext {
+    return {
+      fwVerCode: this.world.profile.fwVerCode,
+      appTargetVer: this.state.appTargetVer,
+      maxFrameSize: COMPANION_LIMITS.MAX_FRAME_SIZE,
+    };
+  }
+
+  /** Record a warning (`'warning'` event + `world.warn`; strict mode throws). Also `RadioLink.warn` for transports. */
+  warn(message: string, details?: unknown): void {
+    this.emit('warning', message, details);
+    this.world.warn(this.id, message, details);
+  }
+
+  /** Receivers run inside world delivery: a non-strict exception becomes a warning instead of breaking the clock. */
+  private runReceiver<T>(name: string, fn: () => T): T | undefined {
+    try {
+      return fn();
+    } catch (err) {
+      if (isStrictModeError(err)) throw err;
+      this.warn(`receiver ${name} threw: ${err instanceof Error ? err.message : String(err)}`, err);
+      return undefined;
+    }
+  }
+
+  /**
+   * Encode (if needed), drop with a warning when > MAX_FRAME_SIZE (fw: helpers-ArduinoSerialInterface.cpp:25-28),
+   * log, then write to every open target.
+   */
+  private writeFrame(frame: Frame | Uint8Array, targets: readonly ClientConnection[]): void {
+    const codec = this.codecContext();
+    const bytes = frame instanceof Uint8Array ? frame : encodeFrame(frame, codec);
+    let decoded: Frame | undefined;
+    try {
+      decoded = decodeFrame(bytes, codec);
+    } catch {
+      decoded = frame instanceof Uint8Array ? undefined : frame;
+    }
+    const type = decoded?.type ?? frameTypeOf(bytes[0] ?? -1) ?? 'UNKNOWN';
+    if (bytes.length > COMPANION_LIMITS.MAX_FRAME_SIZE) {
+      this.warn(`frame ${type} dropped: ${bytes.length} bytes > MAX_FRAME_SIZE ${COMPANION_LIMITS.MAX_FRAME_SIZE}`, {
+        bytes,
+      });
+      return;
+    }
+    const open = targets.filter((c) => c.open);
+    this.frameLog.append({
+      dir: 'out',
+      kind: isPushCode(bytes[0] ?? 0) ? 'push' : 'response',
+      type,
+      frame: decoded,
+      bytes,
+      conns: open.map((c) => c.id),
+    });
+    for (const c of open) c.write(bytes);
+  }
+
+  private async processFrame(bytes: Uint8Array, conn: ClientConnection): Promise<void> {
+    if (this.stoppedFlag || !this.conns.includes(conn)) return;
+    await dispatchCommand(bytes, {
+      codec: this.codecContext(),
+      profile: this.world.profile,
+      handlers: this.handlers,
+      logIn: (command: Command | undefined, error?: string) => {
+        this.frameLog.append({
+          dir: 'in',
+          kind: 'command',
+          type: command?.type ?? 'UNKNOWN',
+          frame: command,
+          bytes,
+          conns: [conn.id],
+          ...(error !== undefined ? { error } : {}),
+        });
+      },
+      replyErr: (errCode) => this.writeFrame({ type: 'ERR', errCode }, [conn]),
+      warn: (message, details) => this.warn(message, details),
+      context: (command) => this.commandContext(conn, command),
+    });
+    this.syncFromPrefs();
+  }
+
+  /** Keep the node-level name/location (used by node adverts and logs) in step with the firmware prefs. */
+  private syncFromPrefs(): void {
+    const p = this.state.prefs;
+    this.name = p.nodeName;
+    this.location = p.nodeLat === 0 && p.nodeLon === 0 ? undefined : { lat: p.nodeLat, lon: p.nodeLon };
+  }
+
+  /** Close a connection from the radio side and make sure it is detached (transports normally detach on close). */
+  private dropConnection(conn: ClientConnection, reason: string): void {
+    conn.close(reason);
+    this.detach(conn, reason);
+  }
+
+  /** REBOOT / FACTORY_RESET: clients drop, RAM state is lost, counters restart. */
+  private rebootNow(reason: 'reboot' | 'factory-reset'): void {
+    for (const c of [...this.conns]) this.dropConnection(c, reason);
+    this.state.resetVolatile(this.world.clock.now());
+    // Dispatcher counters, the SimpleMeshTables seen ring and the packet pool / outbound queue live in RAM:
+    // queued ACKs, paths and relays are lost (fw: companion_radio-MyMesh.cpp:1512-1516 board.reboot()).
+    this.mesh.reset();
+    this.syncFromPrefs();
+    this.emit('reboot', reason);
+  }
+
+  private floodScopeKey(scope: 'auto' | 'default' | 'none'): Uint8Array | undefined {
+    if (scope === 'none') return undefined;
+    const def = this.state.prefs.defaultScope?.key;
+    const defaultKey = isZeroKey(def) ? undefined : def;
+    if (scope === 'default') return defaultKey; // fw: companion_radio-MyMesh.cpp:1307-1309
+    if (this.state.sendUnscoped) return undefined; // fw: :504-505
+    return this.state.sendScope ?? defaultKey; // fw: :507-511 (null send_scope → default scope)
+  }
+
+  private transmitPacket(packet: Packet, route: TransmitRoute): void {
+    switch (route.route) {
+      case 'flood': {
+        // fw: companion_radio-MyMesh.cpp:491-500 sendFloodScoped(TransportKey, ...)
+        const opts: SendFloodOptions = {
+          pathHashSize: route.pathHashSize ?? ((this.state.prefs.pathHashMode + 1) as PathHashSize),
+        };
+        if (route.delayMs !== undefined) opts.delayMs = route.delayMs;
+        const key = this.floodScopeKey(route.scope ?? 'auto');
+        if (key) opts.transportCodes = [calcTransportCode(key, packet.payloadType, packet.payload), 0];
+        this.mesh.sendFlood(packet, opts);
+        return;
+      }
+      case 'direct':
+        this.mesh.sendDirect(
+          packet,
+          route.outPath,
+          route.outPathLen,
+          route.delayMs !== undefined ? { delayMs: route.delayMs } : {},
+        );
+        return;
+      case 'zero-hop':
+        this.mesh.sendZeroHop(packet, route.delayMs !== undefined ? { delayMs: route.delayMs } : {});
+        return;
+    }
+  }
+
+  private createCoreContext(): RadioCoreContext {
+    const radio = this;
+    return {
+      get state() {
+        return radio.state;
+      },
+      get clock() {
+        return radio.world.clock;
+      },
+      get timers() {
+        return radio.world.timers;
+      },
+      get rtc() {
+        return radio.rtc;
+      },
+      get prng() {
+        return radio.prng;
+      },
+      get profile() {
+        return radio.world.profile;
+      },
+      get codec() {
+        return radio.codecContext();
+      },
+      get mesh() {
+        return radio.mesh;
+      },
+      get world() {
+        return radio.world;
+      },
+      get identity() {
+        return radio.identity;
+      },
+      setIdentity(id: Identity) {
+        radio.setIdentity(id);
+        for (const c of radio.state.contacts) c.sharedSecret = undefined;
+        for (const c of radio.state.anonContacts) c.sharedSecret = undefined;
+      },
+      isConnected: () => radio.isConnected(),
+      push: (frame) => radio.writeFrame(frame, radio.conns),
+      queueOffline: (frame) => {
+        // fw: companion_radio-MyMesh.cpp:466-472 — byte copy into the queue, then the MSG_WAITING tickle
+        radio.state.addToOfflineQueue(encodeFrame(frame, radio.codecContext()));
+        if (radio.isConnected()) radio.writeFrame({ type: 'MSG_WAITING' }, radio.conns);
+      },
+      transmit: (packet, route) => radio.transmitPacket(packet, route),
+      transmitTo: (contact, packet, opts) => {
+        // fw: helpers-BaseChatMesh.cpp:473-490 — direct along a known out-path, else scoped flood
+        if (contact.outPathLen === OUT_PATH_UNKNOWN) {
+          radio.transmitPacket(packet, { route: 'flood', scope: 'auto', delayMs: opts?.delayMs });
+        } else {
+          radio.transmitPacket(packet, {
+            route: 'direct',
+            outPath: contact.outPath,
+            outPathLen: contact.outPathLen,
+            delayMs: opts?.delayMs,
+          });
+        }
+      },
+      sharedSecret: (contact) => {
+        // fw: helpers-ContactInfo.h:21-27 — lazily computed, cached on the contact
+        contact.sharedSecret ??= radio.sharedSecretWith(contact.publicKey);
+        return contact.sharedSecret;
+      },
+      airtimeMs: (len) => {
+        const p = radio.state.prefs;
+        return estAirtimeMs(len, { sf: p.sf, bwKhz: p.bwKhz, cr: p.cr });
+      },
+      warn: (message, details) => radio.warn(message, details),
+      reboot: (reason) => radio.rebootNow(reason ?? 'reboot'),
+    };
+  }
+
+  private commandContext(conn: ClientConnection, command: Command): RadioContext {
+    const ctx = Object.create(this.core) as RadioContext;
+    const reply = (frame: Frame | Uint8Array) => this.writeFrame(frame, [conn]);
+    Object.defineProperties(ctx, {
+      conn: { value: conn, enumerable: true },
+      command: { value: command, enumerable: true },
+      reply: { value: reply, enumerable: true },
+      ok: { value: () => reply({ type: 'OK' }), enumerable: true }, // fw: companion_radio-MyMesh.cpp:153-156
+      err: { value: (errCode: number) => reply({ type: 'ERR', errCode }), enumerable: true }, // fw: :158-162
+      disabled: { value: () => reply({ type: 'DISABLED' }), enumerable: true }, // fw: :165-169
+    });
+    return ctx;
+  }
+}

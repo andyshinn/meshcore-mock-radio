@@ -612,6 +612,31 @@ describe('response frames', () => {
     expect(decodeFrame(encodeFrame({ type: 'CHANNEL_MSG_RECV', ...base })).text.length).toBe(168);
   });
 
+  it('MSG_RECV textBytes are written verbatim (invalid UTF-8 kept) and truncated bytewise (L461-466, L577-582)', () => {
+    const raw = Uint8Array.of(0x41, 0xc3);
+    const ch = encodeFrame({
+      type: 'CHANNEL_MSG_RECV',
+      channelIdx: 0,
+      pathLen: 0,
+      txtType: 0,
+      timestamp: TS,
+      text: 'A\ufffd',
+      textBytes: raw,
+    });
+    expect(ch).toBe(`08000000${TS_HEX}41c3`);
+    const dm = encodeFrame({
+      type: 'CONTACT_MSG_RECV',
+      pubKeyPrefix: fromHex('010203040506'),
+      pathLen: 0,
+      txtType: 0,
+      senderTimestamp: TS,
+      text: '',
+      textBytes: new Uint8Array(300).fill(0xc3),
+    });
+    expect(dm.length / 2).toBe(176);
+    expect(dm.endsWith('c3c3')).toBe(true);
+  });
+
   it('NO_MORE_MESSAGES: empty (L1421-1422)', () => goldenFrame('0a', { type: 'NO_MORE_MESSAGES' }));
 
   it('EXPORT_CONTACT: raw advert packet bytes (L1391-1394, L1402-1404)', () => {
