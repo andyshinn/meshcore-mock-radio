@@ -1,0 +1,36 @@
+@andyshinn/meshcore-mock-radio
+Copyright (c) 2026 Andy Shinn
+Licensed under the MIT License (see LICENSE).
+
+This package is an independent TypeScript reimplementation. It contains no code
+compiled from, or linked against, the projects below, but it was written with
+reference to them and their authors are gratefully credited.
+
+--------------------------------------------------------------------------------
+MeshCore firmware
+https://github.com/meshcore-dev/MeshCore
+Copyright (c) 2025 Scott Powell / rippleradios.com
+MIT License
+
+The authority for every byte layout, constant, reply string and message flow the
+mock reproduces. Excerpts of the firmware source (tag v1.18.0) are vendored,
+unmodified, under docs/firmware/ for reference only; they are not part of the
+published package. See docs/firmware/PROVENANCE.md.
+
+The vendored docs/firmware/lib-ed25519-*.c files come from MeshCore's copy of
+orlp/ed25519 (https://github.com/orlp/ed25519), Copyright (c) 2015 Orson Peters,
+zlib License.
+
+--------------------------------------------------------------------------------
+MeshKeep — packages/server/src/radio/mock/mock-radio.ts
+https://github.com/TMASoft/meshkeep
+MIT License
+
+Prior art for a scriptable mock companion radio.
+
+--------------------------------------------------------------------------------
+@dpup/meshcore-sim
+https://github.com/dpup/meshcore-sim
+MIT License
+
+Ideas for the simulated-world and scenario API ergonomics.

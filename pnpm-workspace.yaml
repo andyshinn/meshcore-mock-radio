@@ -1,0 +1,4 @@
+# Dependencies allowed to run install/build scripts (pnpm approve-builds).
+allowBuilds:
+  esbuild: true
+  '@serialport/bindings-cpp': false

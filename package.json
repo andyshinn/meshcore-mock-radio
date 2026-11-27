@@ -1,0 +1,97 @@
+{
+  "name": "@andyshinn/meshcore-mock-radio",
+  "version": "0.0.0-dev.0",
+  "description": "Scriptable fake MeshCore companion radio with a simulated mesh, for TypeScript tests",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/andyshinn/meshcore-mock-radio.git"
+  },
+  "bugs": "https://github.com/andyshinn/meshcore-mock-radio/issues",
+  "keywords": [
+    "meshcore",
+    "mock",
+    "radio",
+    "testing",
+    "lora",
+    "mesh"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "schema",
+    "NOTICE"
+  ],
+  "bin": {
+    "meshcore-mock-radio": "./dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./vitest": {
+      "types": "./dist/types/integrations/vitest.d.ts",
+      "default": "./dist/vitest.js"
+    },
+    "./playwright": {
+      "types": "./dist/types/integrations/playwright.d.ts",
+      "default": "./dist/playwright.js"
+    },
+    "./scenario.schema.json": "./schema/scenario.schema.json",
+    "./package.json": "./package.json"
+  },
+  "types": "./dist/types/index.d.ts",
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "vite build && tsc -p tsconfig.build.json",
+    "prepublishOnly": "pnpm build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "lint": "biome check",
+    "format": "biome format --write .",
+    "schema": "tsx scripts/generate-schema.ts",
+    "pack:smoke": "bash scripts/pack-smoke.sh"
+  },
+  "packageManager": "pnpm@12.18.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@noble/curves": "^2.4.0",
+    "@noble/hashes": "^2.4.0",
+    "ws": "^8.23.0",
+    "yaml": "^2.9.1"
+  },
+  "peerDependencies": {
+    "@playwright/test": "^1.50.0",
+    "vitest": "^4.0.0 || ^5.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@playwright/test": {
+      "optional": true
+    },
+    "vitest": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@andyshinn/meshcore-ts": "^0.9.0",
+    "@biomejs/biome": "2.5.12",
+    "@liamcottle/meshcore.js": "^1.15.1",
+    "@michaelhart/meshcore-decoder": "^0.3.0",
+    "@playwright/test": "^1.65.1",
+    "@types/node": "25.9.3",
+    "@types/ws": "^8.18.2",
+    "@vitest/coverage-v8": "5.0.0",
+    "tsx": "^4.23.13",
+    "typescript": "7.0.2",
+    "vite": "^8.4.0",
+    "vitest": "5.0.0"
+  }
+}
