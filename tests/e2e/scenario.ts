@@ -171,3 +171,129 @@ export function transcript(run: ScenarioRun): { frames: string[]; onAir: string[
 /** Channel secrets (hex) the scenario uses, for decoder key stores. */
 export const scenarioChannelSecrets = (): string[] =>
   ['Public', TEST_CHANNEL, '#elsewhere'].map((c) => toHex(resolveChannel(c).secret));
+
+/** `runExtrasScenario` result: the M2/M3 run above leaves these on-air types out (its snapshot pins nine types). */
+export interface ExtrasRun extends ScenarioRun {
+  /** A second MockRadio ("Other", behind Hilltop) that receives the GRP_DATA through the world. */
+  other: MockRadio;
+  /** Frames Other's client decoded, in arrival order. */
+  otherReceived: Frame[];
+  /** Tags of the NODE_DISCOVER_REQs: the radio's SEND_CONTROL_DATA, then Hilltop's `discover.neighbors`. */
+  discoverTags: { radio: number; hilltop?: number };
+}
+
+/** Tag of the radio's NODE_DISCOVER_REQ (SEND_CONTROL_DATA). */
+export const EXTRAS_DISCOVER_TAG = 0x11223344;
+
+/**
+ * The on-air types the busy scenario never emits, for the decoder oracle (DESIGN §12: "parses and decrypts every
+ * emitted on-air packet"):
+ *  - GRP_DATA: SEND_CHANNEL_DATA flood and direct via Hilltop (received by Other → CHANNEL_DATA_RECV);
+ *  - RAW_CUSTOM: SEND_RAW_DATA direct via Hilltop;
+ *  - CONTROL: SEND_CONTROL_DATA NODE_DISCOVER_REQ (Hilltop answers) and Hilltop's CLI `discover.neighbors` (Ridge
+ *    answers);
+ *  - MULTIPART: a DM from Alice received with `prefs.multiAcks = 1` once her out-path is known.
+ *
+ *   radio ── Hilltop ── Alice
+ *               ├── Ridge
+ *               └── Other (a second MockRadio)
+ */
+export async function runExtrasScenario(seed: number): Promise<ExtrasRun> {
+  const world = createWorld({ seed, clock: 'virtual', hopLatency: '250ms', strict: true });
+  const radio = world.radio({ name: 'Base', channels: ['Public'] });
+  const rpt = world.repeater({ name: 'Hilltop' });
+  const ridge = world.repeater({ name: 'Ridge' });
+  const alice = world.companion({ name: 'Alice' });
+  const other = world.radio({ id: 'other', name: 'Other', channels: ['Public'] });
+  world.link(radio, rpt, { snr: 9.5, rssi: -72 });
+  world.link(rpt, alice, { snr: 4, rssi: -101 });
+  world.link(rpt, ridge, { snr: 7, rssi: -88 });
+  world.link(rpt, other, { snr: 5.5, rssi: -95 });
+  radio.knows(alice, rpt);
+
+  const ctx = (r: MockRadio) => ({ fwVerCode: 14, appTargetVer: r.state.appTargetVer });
+  const t = radio.connectInProcess();
+  const received: Frame[] = [];
+  t.onData((b) => received.push(decodeFrame(b, ctx(radio))));
+  const send = (cmd: Parameters<typeof encodeCommand>[0]) => t.send(encodeCommand(cmd));
+  const t2 = other.connectInProcess();
+  const otherReceived: Frame[] = [];
+  t2.onData((b) => otherReceived.push(decodeFrame(b, ctx(other))));
+  const sendOther = (cmd: Parameters<typeof encodeCommand>[0]) => t2.send(encodeCommand(cmd));
+  for (const s of [send, sendOther]) {
+    await s({ type: 'DEVICE_QUERY', appTargetVer: 3 });
+    await s({ type: 'APP_START', reserved: new Uint8Array(7), appName: 'e2e' });
+  }
+  const h = rpt.publicKey[0] as number;
+
+  // GRP_DATA on Public: flood, then direct along [Hilltop] (fw: companion_radio-MyMesh.cpp:1198-1237)
+  await send({
+    type: 'SEND_CHANNEL_DATA',
+    channelIdx: 0,
+    pathLen: 0xff,
+    path: new Uint8Array(0),
+    dataType: 0x1234,
+    payload: Uint8Array.of(1, 2, 3),
+  });
+  await world.advance('3s');
+  await send({
+    type: 'SEND_CHANNEL_DATA',
+    channelIdx: 0,
+    pathLen: 1,
+    path: Uint8Array.of(h),
+    dataType: 0x4321,
+    payload: Uint8Array.of(4, 5),
+  });
+  await world.advance('3s');
+  // Other queued both (MSG_WAITING); its client fetches them as CHANNEL_DATA_RECV
+  for (let i = 0; i < 3; i++) await sendOther({ type: 'SYNC_NEXT_MESSAGE' });
+  // RAW_CUSTOM direct along [Hilltop] (fw: companion_radio-MyMesh.cpp:1557-1576)
+  await send({
+    type: 'SEND_RAW_DATA',
+    pathLen: 1,
+    path: Uint8Array.of(h),
+    payload: Uint8Array.of(0xde, 0xad, 0xbe, 0xef, 1),
+  });
+  await world.advance('3s');
+  // CONTROL: NODE_DISCOVER_REQ for repeaters (filter bit 1 << ADV_TYPE_REPEATER), zero hop; Hilltop answers
+  const tag = EXTRAS_DISCOVER_TAG;
+  await send({
+    type: 'SEND_CONTROL_DATA',
+    payload: Uint8Array.of(0x80, 0x04, tag & 0xff, (tag >>> 8) & 0xff, (tag >>> 16) & 0xff, tag >>> 24),
+  });
+  await world.advance('3s');
+  // Hilltop's own discovery (fw: simple_repeater-MyMesh.cpp:846-862): Ridge answers
+  rpt.cli('discover.neighbors');
+  await world.advance('3s');
+  const hilltopReq = world.onAir.find(
+    (o) => o.from === 'hilltop' && o.payloadType === 'CONTROL' && ((o.packet.payload[0] as number) & 0xf0) === 0x80,
+  );
+  const p = hilltopReq?.packet.payload;
+  const hilltopTag = p ? new DataView(p.buffer, p.byteOffset + 2, 4).getUint32(0, true) : undefined;
+
+  // MULTIPART: learn Alice's out-path (flood DM → her PATH reply), then receive her DM with multi_acks on
+  const expectedAcks: number[] = [];
+  await send({
+    type: 'SEND_TXT_MSG',
+    txtType: 0,
+    attempt: 0,
+    timestamp: radio.rtc.now(),
+    pubKeyPrefix: alice.publicKey.slice(0, 6),
+    text: 'ping alice',
+  });
+  await world.advance('4s');
+  radio.state.prefs.multiAcks = 1;
+  expectedAcks.push(alice.dm(radio, 'multi please').expectedAck);
+  await world.advance('4s');
+
+  return {
+    world,
+    radio,
+    nodes: [...world.nodes],
+    received,
+    expectedAcks,
+    other,
+    otherReceived,
+    discoverTags: { radio: tag, ...(hilltopTag !== undefined ? { hilltop: hilltopTag } : {}) },
+  };
+}

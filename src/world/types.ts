@@ -328,6 +328,12 @@ export interface CompanionOptions extends NodeOptions {
    * adverts were heard); false = only nodes passed to `knows()`.
    */
   knowsAll?: boolean;
+  /**
+   * Keep at most this many entries in each of `messages` and `channelMessages` (the oldest are dropped). Default
+   * `Infinity` (keep everything). Mock-only: firmware companions keep no inbox. (`serve` bounds the inboxes by its
+   * `retain` itself.)
+   */
+  inboxLimit?: number;
 }
 
 export type RepeaterEvents = BaseNodeEvents & {

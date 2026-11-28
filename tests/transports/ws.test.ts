@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { type RawData, WebSocket } from 'ws';
 import { VirtualClock } from '../../src/clock/virtual.js';
 import { encodeClientSerialFrame } from '../../src/transports/tcp.js';
-import type { WsListenOptions, WsServerHandle } from '../../src/transports/types.js';
+import type { ClientConnection, WsListenOptions, WsServerHandle } from '../../src/transports/types.js';
 import { connectWsClient, listenWs } from '../../src/transports/ws.js';
 import { fromHex, toHex } from '../../src/util/bytes.js';
 import { FakeLink, u8, waitFor } from './helpers.js';
@@ -267,6 +267,63 @@ describe('listenWs (frame framing)', () => {
     expect(at).toBeGreaterThan(0);
     expect(rx.readUInt16BE(at + 2)).toBe(1001);
     expect(link.detached.map((d) => d.reason)).toEqual(['listener closed']);
+  });
+
+  /** Raw TCP client that completes the upgrade and then stops reading (paused): its unread frames back up. */
+  async function pausedPeer(handle: WsServerHandle, link: FakeLink) {
+    const sock = createConnection({ host: '127.0.0.1', port: handle.port });
+    cleanups.push(() => sock.destroy());
+    let rx = Buffer.alloc(0);
+    const onData = (d: Buffer) => {
+      rx = Buffer.concat([rx, d]);
+    };
+    sock.on('data', onData);
+    sock.on('error', () => {});
+    await new Promise<void>((resolve) => sock.once('connect', () => resolve()));
+    sock.write(
+      'GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' +
+        'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n',
+    );
+    await waitFor(() => rx.includes('101 Switching Protocols') && link.attached.length === 1);
+    sock.off('data', onData);
+    sock.pause();
+    return link.attached[0] as ClientConnection;
+  }
+
+  /** Flood `conn` with max-size frames until `stop()` holds (yielding so the kernel buffers fill). */
+  async function flood(conn: ClientConnection, stop: () => boolean): Promise<void> {
+    const frame = new Uint8Array(170).fill(0x5a);
+    for (let batch = 0; batch < 2000 && !stop(); batch++) {
+      for (let i = 0; i < 500 && conn.open; i++) conn.write(frame);
+      await new Promise((r) => setImmediate(r));
+    }
+  }
+
+  it('close() is prompt even when a peer that stopped reading leaves a write backlog (no 30 s ws close timeout)', async () => {
+    const { link, handle } = await server({ maxBufferedBytes: 1 << 30 });
+    const conn = await pausedPeer(handle, link);
+    // The server-side net.Socket under ws: flood until Node itself holds a backlog the kernel will not take.
+    const raw = (handle.connections[0] as unknown as { socket: { _socket: import('node:net').Socket } }).socket._socket;
+    await flood(conn, () => raw.writableNeedDrain && raw.writableLength > 256 * 1024);
+    expect(raw.writableNeedDrain).toBe(true);
+    const t0 = performance.now();
+    await handle.close(); // socket.end() never reached 'finish' here: ws destroyed it only after its 30 s timeout
+    expect(performance.now() - t0).toBeLessThan(2000);
+    expect(link.detached.map((d) => d.reason)).toEqual(['listener closed']);
+  });
+
+  it('drops a connection whose unread backlog exceeds maxBufferedBytes', async () => {
+    const { link, handle } = await server({ maxBufferedBytes: 64 * 1024 });
+    const conn = await pausedPeer(handle, link);
+    await flood(conn, () => !conn.open);
+    expect(conn.open).toBe(false);
+    expect(link.detached).toHaveLength(1);
+    expect(link.detached[0]?.reason).toMatch(/^write buffer overflow \(\d+ bytes queued > 65536; client not reading\)$/);
+    expect(handle.connections).toHaveLength(0);
+  });
+
+  it('rejects a non-positive maxBufferedBytes', async () => {
+    await expect(listenWs(new FakeLink(), { port: 0, maxBufferedBytes: 0 })).rejects.toThrow(RangeError);
   });
 
   it('path: only that path upgrades (404 otherwise); plain HTTP gets 426', async () => {

@@ -15,7 +15,15 @@ import { encodeCommand } from '../../src/codec/index.js';
 import { toHex } from '../../src/util/bytes.js';
 import { decodeLpp } from '../../src/world/lpp.js';
 import { decodeRepeaterStats } from '../../src/world/repeater/requests.js';
-import { connectE2e, type E2e, type E2eOptions, outcome, TRANSPORT_KINDS, type TransportKind } from './helpers.js';
+import {
+  connectE2e,
+  E2E_TIMEOUT_MS,
+  type E2e,
+  type E2eOptions,
+  outcome,
+  TRANSPORT_KINDS,
+  type TransportKind,
+} from './helpers.js';
 
 type FrameOf<K extends Frame['type']> = Extract<Frame, { type: K }>;
 
@@ -56,7 +64,7 @@ const GUEST = 0;
 /** meshcore-ts defaults (Models.ADMIN_REPLY_TIMEOUT_MS, CLI_REPLY_TIMEOUT_MS). */
 const ADMIN_REPLY_TIMEOUT_MS = 20_000;
 
-describe.each(TRANSPORT_KINDS)('repeater admin via meshcore-ts over %s', (kind) => {
+describe.each(TRANSPORT_KINDS)('repeater admin via meshcore-ts over %s', { timeout: E2E_TIMEOUT_MS }, (kind) => {
   describe('login', () => {
     it('admin password: flooded ANON_REQ, PATH return, LOGIN_SUCCESS with the 13-byte reply fields (rpt:90-145)', async () => {
       const e = await setup(kind);
@@ -448,7 +456,7 @@ describe.each(TRANSPORT_KINDS)('repeater admin via meshcore-ts over %s', (kind) 
   });
 });
 
-describe.each(TRANSPORT_KINDS)('sensor via meshcore-ts over %s', (kind) => {
+describe.each(TRANSPORT_KINDS)('sensor via meshcore-ts over %s', { timeout: E2E_TIMEOUT_MS }, (kind) => {
   it('login (fw level 1, ALERTS_HI|LO|ADMIN), telemetry LPP, avg/min/max series and ACL (snr:143-253, :367-414)', async () => {
     const e = await setup(kind, {
       sensor: {
@@ -492,7 +500,7 @@ describe.each(TRANSPORT_KINDS)('sensor via meshcore-ts over %s', (kind) => {
   });
 });
 
-describe('fw-1.17 profile', () => {
+describe('fw-1.17 profile', { timeout: E2E_TIMEOUT_MS }, () => {
   it('meshcore-ts sees v1.17.1; repeater login and CLI_DATA admin still work (1.17 repeater uses the 1.18 CLI text)', async () => {
     const e = await setup('in-process', { profile: 'fw-1.17' });
     expect(e.session.state.getDeviceInfo()).toMatchObject({ firmwareVerCode: 13, firmwareVersion: 'v1.17.1' });

@@ -178,13 +178,15 @@ Login decision (in order): `node.loginHook` (if set, decides); blank password �
 guest password → GUEST (default guest password is `""` so a blank password from an unknown key logs in as **guest** —
 firmware quirk, rpt:100-107); else **no reply** (firmware never sends a failure — clients time out; LOGIN_FAIL is
 only produced by the companion for an unrecognised response shape). Replay (`senderTimestamp <= lastTimestamp`) → no
-reply. Flood login resets the client out-path. `loginResponse: 'legacy-ok'` (option/profile) sends the pre-1.7
-`"OK"` body instead. Typed anon requests are rate-limited by `anonLimiter` (4 / 180 s, RTC seconds).
+reply. Flood login resets the client out-path. `loginResponse: 'legacy-ok'` (option/profile) sends an `"OK"` body
+instead — a test-only shape for the companion's legacy parse branch (companion_radio-MyMesh.cpp:699-703); no tagged
+repeater sent it (the `"OK"` memcpy is under `#if 0` in every repeater-v* tag). Typed anon requests are rate-limited by `anonLimiter` (4 / 180 s, RTC seconds).
 Reply route: `chooseReplyRoute(isFlood, suppliedPath, clientHasOutPath)` (routing.ts, implemented): `path-return` =
 `createPathReturn(…, PAYLOAD_TYPE.RESPONSE, reply)` + `sendFloodReply(…, 300 ms)`; `direct-supplied` /
 `direct-out-path` = RESPONSE datagram `sendDirect(…, 300 ms)`; `flood` = RESPONSE `sendFloodReply`.
 `sendFloodReply` (rpt:413-432) = `chooseReplyScope(requestScopeKnown, requestWasUnscopedFlood, defaultScopeKnown)`:
-request region key / unscoped / default region key. Emits `'login'` / `'anonRequest'`.
+request region key / unscoped / default region key — from `recv_pkt_region` as saved when the request was received
+(rpt:556-568, before any handler runs), so a remote `region …` command does not change its own reply's scope. Emits `'login'` / `'anonRequest'`.
 
 ### 2.5 Requests and the CLI transport (requests.ts, text.ts)
 
@@ -521,7 +523,8 @@ in both. Login response shape is `RESP_SERVER_LOGIN_OK` in both (`'legacy-ok'` e
 
 ```ts
 type WsFraming = 'frame' | 'serial';
-interface WsListenOptions { port: number; host?: string; path?: string; framing?: WsFraming; faults?: FaultSettings }
+interface WsListenOptions { port: number; host?: string; path?: string; framing?: WsFraming; faults?: FaultSettings;
+  maxBufferedBytes?: number }
 interface WsServerHandle { kind: 'ws'; host; port; url; framing; faults; connections: WsConnectionInfo[]; errors; close() }
 function listenWs(link: RadioLink, opts: WsListenOptions): Promise<WsServerHandle>;
 function connectWsClient(url: string, opts?: { framing?; timeoutMs? }): Promise<Transport>;   // test helper
@@ -531,6 +534,10 @@ Same contract as TCP (M2 §4.4): `ClientConnection` kind `'ws'`, per-connection 
 all, rejection closes the connection and is kept in `errors`. `'frame'`: one binary message per frame (text messages,
 empty and > 176-byte frames dropped with `link.warn`). `'serial'`: messages feed `RadioSerialDeframer`; radio frames
 are `encodeRadioSerialFrame`d (`splitWrites` splits them over messages). `refuse` → HTTP 503 on upgrade.
+`close()` is bounded: sockets whose peer stopped reading (`writableNeedDrain`) are destroyed at once (no 1001 frame for
+them) and ws's close timeout is 1 s instead of 30 s. Both TCP and WS drop a connection whose unread radio→client
+backlog exceeds `maxBufferedBytes` (default `DEFAULT_MAX_BUFFERED_BYTES`, 1 MiB; close reason `write buffer overflow
+…`) — deviation: firmware's Wi-Fi interface drops frames from a 4-deep queue instead; we never drop frames silently.
 `radio.listen({ ws })` (serve edits only `MockRadio.listen`) and tests/radio/radio.test.ts's stub assertion.
 
 ### 7.2 `serve` (src/serve/index.ts) — serve
@@ -549,9 +556,16 @@ otherwise time stands still. Logs: frames (`FrameLog` formatting), warnings, ste
 `loop` needs the real clock (a virtual loop would spin at 100% CPU) and a `wait` step > 0 (`ScenarioValidationError`
 at `/steps` before listening). On the real clock, errors thrown by world timer callbacks (e.g. a `StrictModeError`
 from a delivery or a repeater reply) are caught, logged as `error: …` and kept in `handle.errors` — nothing awaits a
-real timer, so they would otherwise crash the process. Memory is bounded: `frameLog`, `world.onAir` and
-`world.warnings` keep the newest `retain` entries. Stdin: the end of a TTY stdin (Ctrl-D) closes serve; the end of a
-piped / redirected / already-ended stdin only stops command input; a stdin read error is logged and stops input.
+real timer, so they would otherwise crash the process. Memory is bounded: `frameLog`, `world.onAir`,
+`world.warnings`, `handle.errors` and every companion's `messages` / `channelMessages` (also for nodes added later)
+keep the newest `retain` entries (each trimmed in batches, at most `retain` + slack). Stdin: lines run in order. On a
+TTY, Ctrl-D closes serve, and `quit` / Ctrl-D typed while a `wait` runs close at once (the wait reports `cut short`);
+the end of a piped / redirected / already-ended stdin only stops command input (the notice is printed after the queued
+lines ran); a stdin read error is logged and stops input. The CLI does not read a terminal stdin when it is a
+background job (`serve … &`; checked with `ps -o pgid=,tpgid=`), since job control would stop it on SIGTTIN (ignoring
+SIGTTIN instead makes the read spin at 100% CPU); a closed stdout (EPIPE) stops the log, not serve. Human-readable step
+numbers are 1-based everywhere (`step 2/5 dm`, `scenario step 2 (dm): …`, `formatIssue` "(step 2, line …)");
+`ScenarioStepError.index`, `ValidationIssue.stepIndex` and JSON pointers stay 0-based.
 CLI (`src/cli.ts`, serve owner): `meshcore-mock-radio serve <scenario> [--tcp <port>] [--ws <port>] [--host <h>]
 [--clock real|virtual] [--loop] [--ws-framing frame|serial] [--seed <n>] [--profile <p>] [--quiet] [--on-air]
 [--no-stdin]`; at least one of `--tcp`/`--ws` (exit 2 otherwise; `--loop` with `--clock virtual` too); prints
@@ -688,3 +702,13 @@ repeater uses 1.18 CLI text. (Vitest 4 matcher typings are not a gap: the parame
 13. The vitest adapter targets Vitest 5 typings (installed); typings and runtime were verified on 4.1 as well. Integrations import their
     optional peer at top level; tests/meta/source-rules allows exactly those two imports.
 14. Default `guestPassword` is `""` like firmware, so a blank-password login from an unknown key succeeds as guest.
+15. Final-review fix pass (recorded at green-up): `MockRadio.stop()` is memoised like `world.stop()` (concurrent
+    calls share one teardown promise, so `world.stop()` resolves only after it); `CompanionOptions.inboxLimit` /
+    mutable `CompanionNode.inboxLimit` (default unbounded) keep the newest DMs and channel posts, and serve trims
+    companion inboxes to `retain` (§7.2); TCP / WS take `maxBufferedBytes` (`DEFAULT_MAX_BUFFERED_BYTES`, exported,
+    §7.1); the repeater saves `recv_pkt_region` per received packet (§2.4); the companion telemetry permission logic is
+    the internal pure `telemetryPermissions(modes, contactFlags, inverseMask)` in receive/remote.ts (cmp:642-664, not
+    exported from the package). Build: `VERSION` is package.json's version (`__PKG_VERSION__`, inlined by
+    vite.config.ts / vitest.config.ts; tsx falls back to reading package.json), the library is one `dist/index.js`
+    that the other entries import (the only shared chunk is `chunks/server.js`), and no declaration maps are shipped
+    (`declarationMap: false`; they pointed at the unpublished src/).

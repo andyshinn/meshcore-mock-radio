@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { decodeCommand, decodeFrame, type Frame } from '../../src/codec/index.js';
 import { COMPANION_LIMITS, ERR_CODE, PUSH, TELEM_MODE } from '../../src/constants/companion.js';
-import { ADV_TYPE, OUT_PATH_UNKNOWN, PAYLOAD_TYPE, REQ_TYPE, ROUTE_TYPE } from '../../src/constants/packet.js';
+import { ADV_TYPE, OUT_PATH_UNKNOWN, PAYLOAD_TYPE, REQ_TYPE, ROUTE_TYPE, TELEM_PERM } from '../../src/constants/packet.js';
 import { channelHash, groupDecrypt, PUBLIC_CHANNEL } from '../../src/crypto/channel.js';
 import { macThenDecrypt } from '../../src/crypto/cipher.js';
 import { sharedSecret } from '../../src/crypto/ecdh.js';
@@ -19,6 +19,7 @@ import { decodePathPlain } from '../../src/packet/plain/path.js';
 import { FW_1_17_PROFILE } from '../../src/profiles/index.js';
 import { handlers } from '../../src/radio/handlers/remote.js';
 import { receivers } from '../../src/radio/receive/index.js';
+import { telemetryPermissions } from '../../src/radio/receive/remote.js';
 import { calcDirectTimeoutMillis, calcFloodTimeoutMillis, RETURN_PATH_RETRY_DELAY } from '../../src/radio/receive/shared.js';
 import { RadioState } from '../../src/radio/state.js';
 import type { ContactEntry } from '../../src/radio/types.js';
@@ -570,6 +571,42 @@ describe('onContactRequest (fw: companion_radio-MyMesh.cpp:639-688, helpers-Base
     const c = withRpt(h, { flags: 0x02 });
     receivers.peerData?.REQ?.(h.ctx, inbound({ payloadType: PAYLOAD_TYPE.REQ }), c, h.ctx.sharedSecret(c), req(1));
     expect(h.transmits).toHaveLength(1);
+  });
+
+  it('permissions for every base/loc/env mode × contact flags, then the inverse mask (fw: companion_radio-MyMesh.cpp:642-664)', () => {
+    const { DENY, ALLOW_FLAGS, ALLOW_ALL } = TELEM_MODE;
+    const { BASE, LOCATION, ENVIRONMENT } = TELEM_PERM;
+    const ALL = BASE | LOCATION | ENVIRONMENT;
+    // contact flags: bit 0 = favourite (ignored, cp = flags >> 1), bits 1..3 = BASE/LOCATION/ENVIRONMENT
+    const favOnly = 0x01;
+    const locFlag = LOCATION << 1;
+    const envFlag = ENVIRONMENT << 1;
+    const allFlags = (ALL << 1) | 0x01;
+    const cases: [{ base: number; loc: number; env: number }, number, number, number][] = [
+      [{ base: DENY, loc: DENY, env: DENY }, allFlags, 0, 0],
+      [{ base: ALLOW_ALL, loc: ALLOW_ALL, env: ALLOW_ALL }, 0, 0, ALL],
+      [{ base: ALLOW_ALL, loc: ALLOW_FLAGS, env: DENY }, locFlag, 0, BASE | LOCATION],
+      [{ base: ALLOW_ALL, loc: ALLOW_FLAGS, env: DENY }, favOnly, 0, BASE], // favourite bit is not LOCATION
+      [{ base: ALLOW_ALL, loc: DENY, env: ALLOW_FLAGS }, envFlag, 0, BASE | ENVIRONMENT],
+      [{ base: ALLOW_ALL, loc: DENY, env: ALLOW_FLAGS }, locFlag, 0, BASE],
+      [{ base: DENY, loc: ALLOW_ALL, env: ALLOW_ALL }, 0, 0, LOCATION | ENVIRONMENT], // no BASE → no reply
+      [{ base: ALLOW_FLAGS, loc: ALLOW_FLAGS, env: ALLOW_FLAGS }, allFlags, 0, ALL],
+      [{ base: ALLOW_FLAGS, loc: ALLOW_FLAGS, env: ALLOW_FLAGS }, allFlags, LOCATION, BASE | ENVIRONMENT], // mask
+      [{ base: ALLOW_ALL, loc: ALLOW_ALL, env: ALLOW_ALL }, 0, 0xff, 0],
+    ];
+    for (const [modes, flags, mask, want] of cases) {
+      expect(telemetryPermissions(modes, flags, mask), JSON.stringify({ modes, flags, mask })).toBe(want);
+    }
+    // loc/env without BASE never answer; with BASE they still answer (the mock board has no sensors to add).
+    for (const [base, transmits] of [
+      [DENY, 0],
+      [ALLOW_ALL, 1],
+    ] as const) {
+      const h = makeTestContext({ prefs: { telemetryModes: { base, loc: ALLOW_ALL, env: ALLOW_FLAGS } } });
+      const c = withRpt(h, { flags: envFlag });
+      receivers.peerData?.REQ?.(h.ctx, inbound({ payloadType: PAYLOAD_TYPE.REQ }), c, h.ctx.sharedSecret(c), req(1));
+      expect(h.transmits).toHaveLength(transmits);
+    }
   });
 });
 

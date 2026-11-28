@@ -518,4 +518,8 @@ behaviour cited `// fw: file:line`, deviations noted in code comments and in you
 9. Post-review additions (M2 fix pass): text frames carry raw `textBytes` alongside decoded `text`; `Mesh.reset()`;
    `world.transmit` returns the transmitted packet; `Expectations.close(reason)` / `closed` and a push-only
    `Expectations.waitForPush`; the in-process transport ignores empty frames and drops frames over 176 bytes
-   (BLE behaviour), while TCP keeps serial truncation.
+   (BLE behaviour), while TCP keeps serial truncation. Final-review fix: `SEND_TXT_MSG` / `SEND_CHANNEL_TXT_MSG` carry an
+   optional raw `textBytes` (set by decode when the bytes do not survive a UTF-8 round trip, like
+   `SendLoginCommand.passwordBytes`); the handlers send those bytes unchanged and check MAX_TEXT_LEN on them, as firmware
+   memcpy's the frame bytes (MyMesh.cpp:1143-1146, :1185-1192; bcm:452-459, :527-528). `ComposeTextInput.textBytes`
+   / `TxtMsgPlain.textBytes` (encode) carry them into the plaintext.

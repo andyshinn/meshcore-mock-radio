@@ -176,14 +176,14 @@ describe('errors', () => {
     expect(err).toMatchObject({
       index: 1,
       kind: 'reboot',
-      message: 'scenario step 1 (reboot): reboot target "a" must be a repeater (it is a companion)',
+      message: 'scenario step 2 (reboot): reboot target "a" must be a repeater (it is a companion)',
     });
     expect(ran).toEqual([0]);
   });
 
   it('unknown node ids reject at run time', async () => {
     const w = world();
-    await expect(w.play([{ online: 'ghost' }])).rejects.toThrow('scenario step 0 (online): unknown node "ghost"');
+    await expect(w.play([{ online: 'ghost' }])).rejects.toThrow('scenario step 1 (online): unknown node "ghost"');
     await expect(w.play([{ dm: { from: 'ghost', text: 'x' } }])).rejects.toThrow(/unknown node "ghost"/);
     w.companion({ id: 'a' });
     await expect(w.play([{ dm: { from: 'a', text: 'x' } }])).rejects.toThrow(/needs a radio/);

@@ -73,7 +73,10 @@ export function createSelfAdvert(
 export function composeTextMessage(input: ComposeTextInput): ComposedText | undefined {
   const txtType = input.txtType ?? TXT_TYPE.PLAIN;
   const text = cText(input.text);
-  const textLen = utf8(text).length; // fw: helpers-BaseChatMesh.cpp:452 strlen
+  const textBytes = input.textBytes
+    ? input.textBytes.subarray(0, cStrLen(input.textBytes, 0)) // C string, fw: companion_radio-MyMesh.cpp:1146
+    : utf8(text);
+  const textLen = textBytes.length; // fw: helpers-BaseChatMesh.cpp:452 strlen
   const timestamp = input.timestamp >>> 0;
   if (textLen > MAX_TEXT_LEN) return undefined; // fw: helpers-BaseChatMesh.cpp:453, 494
   let plain: Uint8Array;
@@ -81,7 +84,7 @@ export function composeTextMessage(input: ComposeTextInput): ComposedText | unde
   if (txtType === TXT_TYPE.PLAIN) {
     if (input.attempt > 3 && textLen > MAX_TEXT_LEN - 2) return undefined; // fw: helpers-BaseChatMesh.cpp:454
     // fw: helpers-BaseChatMesh.cpp:457-468 — flags = attempt & 3, extended attempt tail when > 3.
-    plain = encodeTxtMsgPlain({ timestamp, txtType, attempt: input.attempt, text });
+    plain = encodeTxtMsgPlain({ timestamp, txtType, attempt: input.attempt, text, textBytes });
     // fw: helpers-BaseChatMesh.cpp:462 — sha256(temp[0 .. 5+text_len] ‖ self pub)[0..4]
     expectedAck = ackHashU32(plain.subarray(0, 5 + textLen), input.self.publicKey);
   } else if (txtType === TXT_TYPE.SIGNED_PLAIN) {
@@ -92,12 +95,13 @@ export function composeTextMessage(input: ComposeTextInput): ComposedText | unde
       attempt: input.attempt & 3, // fw: simple_room_server-MyMesh.cpp:75
       senderPubKeyPrefix: author.subarray(0, SIGNED_PREFIX_SIZE), // fw: simple_room_server-MyMesh.cpp:78-79
       text,
+      textBytes,
     });
     // fw: simple_room_server-MyMesh.cpp:86 — sha256(reply_data ‖ client pub)[0..4]
     expectedAck = ackHashU32(plain, input.recipientPublicKey);
   } else {
     // fw: helpers-BaseChatMesh.cpp:497-499 — CLI_DATA / CLI_COMMAND: attempt & 3, no ACK expected.
-    plain = encodeTxtMsgPlain({ timestamp, txtType, attempt: input.attempt & 3, text });
+    plain = encodeTxtMsgPlain({ timestamp, txtType, attempt: input.attempt & 3, text, textBytes });
   }
   const packet = createDatagram(PAYLOAD_TYPE.TXT_MSG, input.self, input.recipientPublicKey, input.secret, plain); // fw: helpers-BaseChatMesh.cpp:470, 501
   return packet ? { packet, expectedAck } : undefined;

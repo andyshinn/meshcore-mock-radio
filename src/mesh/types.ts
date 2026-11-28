@@ -278,6 +278,12 @@ export interface ComposeTextInput {
   /** 0..255 for PLAIN (extended tail when > 3), 0..3 otherwise. */
   attempt: number;
   text: string;
+  /**
+   * Raw text bytes, used instead of `text` when set (C string: cut at the first NUL). Firmware memcpy's the
+   * client's bytes and checks `strlen` against MAX_TEXT_LEN on them (fw: helpers-BaseChatMesh.cpp:452-459), so
+   * bytes that are not valid UTF-8 must not be decoded and re-encoded.
+   */
+  textBytes?: Uint8Array;
   /** TXT_TYPE; default PLAIN. CLI_DATA/CLI_COMMAND produce no expected ACK (fw: :492-501). */
   txtType?: number;
   /**

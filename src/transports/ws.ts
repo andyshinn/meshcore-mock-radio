@@ -24,7 +24,14 @@ import type { Duplex } from 'node:stream';
 import { type RawData, WebSocket, WebSocketServer } from 'ws';
 import { COMPANION_LIMITS } from '../constants/companion.js';
 import { connectionSettings, createFaults, delayMs, OrderedDelivery, takeDrop } from './faults.js';
-import { encodeClientSerialFrame, encodeRadioSerialFrame, RadioSerialDeframer, SERIAL_FRAME_OUT } from './tcp.js';
+import {
+  encodeClientSerialFrame,
+  encodeRadioSerialFrame,
+  maxBufferedBytesOption,
+  overflowReason,
+  RadioSerialDeframer,
+  SERIAL_FRAME_OUT,
+} from './tcp.js';
 import type {
   ClientConnection,
   Faults,
@@ -40,6 +47,11 @@ import type {
 const MAX_FRAME_SIZE = COMPANION_LIMITS.MAX_FRAME_SIZE;
 /** Largest WebSocket message accepted (bytes). Frame mode drops anything over 176 anyway. */
 const MAX_PAYLOAD = 64 * 1024;
+/**
+ * How long ws waits for a peer's close reply before destroying the socket (ws's own default is 30 s). Bounds
+ * `handle.close()` and per-connection closes when the peer has stopped reading.
+ */
+const CLOSE_TIMEOUT_MS = 1000;
 
 /** RFC 6455 close codes used by the server. */
 export const WS_CLOSE = {
@@ -98,6 +110,7 @@ class WsConnection implements WsConnectionInfo {
     listenerFaults: Faults,
     private readonly onError: (err: unknown) => void,
     private readonly onClosed: (c: WsConnection) => void,
+    private readonly maxBuffered: number,
   ) {
     this.remoteAddress = req.socket.remoteAddress;
     this.remotePort = req.socket.remotePort;
@@ -190,6 +203,12 @@ class WsConnection implements WsConnectionInfo {
 
   private send(bytes: Uint8Array): void {
     if (!this.isOpen || this.socket.readyState !== WebSocket.OPEN) return;
+    const buffered = this.socket.bufferedAmount;
+    if (buffered > this.maxBuffered) {
+      // A close frame would only queue behind the backlog: drop the TCP socket.
+      this.shutdown(overflowReason(buffered, this.maxBuffered), 'abort');
+      return;
+    }
     const n = this.framing === 'serial' ? this.faults.splitWrites : 0;
     if (n > 0 && bytes.length > n) {
       for (let i = 0; i < bytes.length; i += n) this.socket.send(bytes.subarray(i, i + n), { binary: true });
@@ -245,14 +264,22 @@ function hostForUrl(host: string): string {
  * `link.attach`; frames → `link.handleFrame` sequenced per connection; a rejected `handleFrame` is appended to
  * `handle.errors` and closes that connection (code 1011). Client close → `link.detach` once. `faults.refuse` →
  * HTTP 503; a `path` mismatch → HTTP 404; plain HTTP requests → 426. `handle.close()` stops listening, sends every
- * connection a 1001 close frame and then ends and destroys its socket without waiting for the peer's close reply (so
- * an unresponsive client cannot hold `close()` open). No timers: `delay` uses `link.clock`.
+ * connection a 1001 close frame and then ends and destroys its socket without waiting for the peer's close reply; a
+ * socket with a backlog the peer is not reading (`writableNeedDrain`) is destroyed at once (that peer loses the 1001
+ * frame), and ws's close timeout is cut to 1 s, so an unresponsive client cannot hold `close()` open. A connection
+ * whose unread backlog exceeds `maxBufferedBytes` is dropped. No timers of our own: `delay` uses `link.clock`.
  */
 export function listenWs(link: RadioLink, opts: WsListenOptions): Promise<WsServerHandle> {
   const host = opts.host ?? '127.0.0.1';
   const framing: WsFraming = opts.framing ?? 'frame';
   if (framing !== 'frame' && framing !== 'serial') {
     return Promise.reject(new TypeError(`listenWs: unknown framing "${String(framing)}" (expected 'frame' or 'serial')`));
+  }
+  let maxBuffered: number;
+  try {
+    maxBuffered = maxBufferedBytesOption('listenWs', opts.maxBufferedBytes);
+  } catch (err) {
+    return Promise.reject(err);
   }
   const path = normalisePath(opts.path);
   const conns: WsConnection[] = [];
@@ -263,6 +290,8 @@ export function listenWs(link: RadioLink, opts: WsListenOptions): Promise<WsServ
     clientTracking: false,
     maxPayload: MAX_PAYLOAD,
     perMessageDeflate: false,
+    // ws ≥ 8.23 passes it on to every accepted socket (lib/websocket-server.js:82, :401); @types/ws lacks it.
+    ...{ closeTimeout: CLOSE_TIMEOUT_MS },
   });
   let closing: Promise<void> | undefined;
   /** Every upgraded TCP socket until it closes (also ones whose WS is mid close handshake). */
@@ -306,6 +335,7 @@ export function listenWs(link: RadioLink, opts: WsListenOptions): Promise<WsServ
           const i = conns.indexOf(c);
           if (i >= 0) conns.splice(i, 1);
         },
+        maxBuffered,
       );
       if (conn.connection.open) conns.push(conn);
     });
@@ -336,12 +366,13 @@ export function listenWs(link: RadioLink, opts: WsListenOptions): Promise<WsServ
             closing = new Promise<void>((done) => {
               server.close(() => done());
               closeAll('listener closed', WS_CLOSE.GOING_AWAY);
-              // server.close() waits for every upgraded socket, and ws would wait up to 30 s for a peer that never
-              // answers the close frame (frozen tab, paused debugger): flush what was written (the 1001 close
-              // frame), send FIN, then destroy — like listenTcp destroying its sockets.
+              // server.close() waits for every upgraded socket, and ws would wait up to its close timeout for a peer
+              // that never answers the close frame (frozen tab, paused debugger): flush what was written (the 1001
+              // close frame), send FIN, then destroy — like listenTcp destroying its sockets. 'finish' never comes
+              // while a peer that stopped reading leaves a backlog, so such a socket is destroyed right away.
               for (const socket of upgraded) {
                 if (socket.destroyed) continue;
-                if (socket.writableFinished) socket.destroy();
+                if (socket.writableFinished || socket.writableNeedDrain) socket.destroy();
                 else socket.end(() => socket.destroy());
               }
               wss.close();

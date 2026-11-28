@@ -89,7 +89,7 @@ describe('parseScenario', () => {
       },
     ]);
     expect(err.message).toBe(
-      `s.yaml: invalid scenario (2 issues): /steps/1/dm/route (step 1, line 5:41): ${err.issues[0]?.message}`,
+      `s.yaml: invalid scenario (2 issues): /steps/1/dm/route (step 2, line 5:41): ${err.issues[0]?.message}`,
     );
   });
 

@@ -189,3 +189,26 @@ describe('CompanionNode channels and adverts', () => {
     expect(w.onAir.map((x) => x.routeType)).toEqual(['FLOOD', 'DIRECT', 'FLOOD']);
   });
 });
+
+describe('CompanionNode inboxLimit (mock-only bound)', () => {
+  it('messages / channelMessages keep the newest inboxLimit entries; events still fire for every one', async () => {
+    const { w, alice, bob } = setup({}, { inboxLimit: 3 });
+    expect(bob.inboxLimit).toBe(3);
+    expect(alice.inboxLimit).toBe(Number.POSITIVE_INFINITY); // default: keep everything
+    let posts = 0;
+    bob.on('channelMessage', () => posts++);
+    for (let i = 0; i < 5; i++) {
+      alice.channelPost('Public', `post ${i}`);
+      alice.dm(bob, `dm ${i}`);
+      await w.advance('5s');
+    }
+    expect(posts).toBe(5);
+    expect(bob.channelMessages.map((m) => m.message)).toEqual(['post 2', 'post 3', 'post 4']);
+    expect(bob.messages.map((m) => m.text)).toEqual(['dm 2', 'dm 3', 'dm 4']);
+
+    bob.inboxLimit = 1; // mutable: applied on the next receive
+    alice.dm(bob, 'dm 5');
+    await w.advance('5s');
+    expect(bob.messages.map((m) => m.text)).toEqual(['dm 5']);
+  });
+});

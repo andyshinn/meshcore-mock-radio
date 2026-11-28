@@ -1,6 +1,7 @@
 /** Transports barrel (docs/M2-CONTRACTS.md §4). */
 export { connectInProcess, InProcessTransport } from './inProcess.js';
 export {
+  DEFAULT_MAX_BUFFERED_BYTES,
   encodeClientSerialFrame,
   encodeRadioSerialFrame,
   listenTcp,

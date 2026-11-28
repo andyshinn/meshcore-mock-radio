@@ -65,17 +65,22 @@ export interface ServeOptions {
   /** Log sink. Default: nothing (the CLI passes stdout). */
   out?: ServeOutput;
   log?: ServeLogOptions;
-  /** Read commands from this stream (the CLI passes `process.stdin`). Default: none. */
+  /**
+   * Read commands from this stream (the CLI passes `process.stdin`). Default: none. Lines run one at a time, in
+   * order (a script's `wait` holds the lines after it). On a TTY, `quit` / `exit` and Ctrl-D typed while a `wait`
+   * runs close serve at once; on a piped / redirected stdin they wait their turn like every other line.
+   */
   stdin?: NodeJS.ReadableStream;
   /**
    * Whether the end of `stdin` closes serve. Default: only when `stdin` is a TTY (Ctrl-D). A piped / redirected /
-   * already-ended stdin (`serve … &`, CI, `docker run` without `-i`, systemd) just stops command input and serve keeps
-   * running until `quit`, `close()` or a signal. A stdin read error never closes serve.
+   * already-ended stdin (CI, `docker run` without `-i`, systemd, `serve … &` in a non-interactive script) just stops
+   * command input and serve keeps running until `quit`, `close()` or a signal. A stdin read error never closes serve.
    */
   closeOnStdinEnd?: boolean;
   /**
-   * Keep at most this many entries in each of `radio.frameLog`, `world.onAir` and `world.warnings` (the oldest are
-   * dropped) so a long-running server has bounded memory. Default 10000; `Infinity` keeps everything.
+   * Keep at most this many entries in each of `radio.frameLog`, `world.onAir`, `world.warnings` and every companion's
+   * `messages` / `channelMessages` (the oldest are dropped) so a long-running server has bounded memory. Default
+   * 10000; `Infinity` keeps everything.
    */
   retain?: number;
 }
@@ -292,6 +297,19 @@ export async function serve(opts: ServeOptions): Promise<ServeHandle> {
   world.on('warning', () => {
     if (over(world.warnings.length)) world.warnings.splice(0, world.warnings.length - retain);
   });
+  // Companion inboxes keep the newest `retain` too, nodes added later included. Trimmed from the node's events
+  // (not `inboxLimit`): the world's 'node' event fires inside BaseNode's constructor, before CompanionNode's fields.
+  const boundInbox = (n: BaseNode) => {
+    if (!(n instanceof CompanionNode)) return;
+    n.on('message', () => {
+      if (over(n.messages.length)) n.messages.splice(0, n.messages.length - retain);
+    });
+    n.on('channelMessage', () => {
+      if (over(n.channelMessages.length)) n.channelMessages.splice(0, n.channelMessages.length - retain);
+    });
+  };
+  for (const n of world.nodes) boundInbox(n);
+  world.on('node', boundInbox);
 
   reportError = (err) => {
     errors.push(err);
@@ -330,8 +348,16 @@ export async function serve(opts: ServeOptions): Promise<ServeHandle> {
   let rl: Interface | undefined;
   let run: ScenarioRun;
 
-  /** A promise that settles when serve closes (so waits never outlive it). */
-  const untilClosed = <T>(p: Promise<T>): Promise<T | undefined> => Promise.race([p, closed.then(() => undefined)]);
+  let resolveCloseStarted: () => void = () => {};
+  const closeStarted = new Promise<void>((resolve) => {
+    resolveCloseStarted = resolve;
+  });
+
+  /**
+   * `p`, or undefined as soon as serve starts closing (so waits never outlive it, and an interrupted `wait` reports
+   * before the CLI prints `closed`).
+   */
+  const untilClosed = <T>(p: Promise<T>): Promise<T | undefined> => Promise.race([p, closeStarted.then(() => undefined)]);
 
   // ---- scenario run -----------------------------------------------------------------------------
   // A loop only runs on the real clock with a `wait` > 0 (checked above): every iteration sleeps on a real timer,
@@ -456,9 +482,14 @@ export async function serve(opts: ServeOptions): Promise<ServeHandle> {
         return `ok: ${r.id} cli ${JSON.stringify(c.key)} -> ${c.reply === null ? 'no reply' : JSON.stringify(c.reply)}`;
       }
       case 'wait': {
-        if (clockKind === 'virtual') await untilClosed(world.advance(c.duration));
-        else await untilClosed(world.timers.sleep(c.duration));
-        return `ok: waited ${c.duration}`;
+        waits++;
+        try {
+          if (clockKind === 'virtual') await untilClosed(world.advance(c.duration));
+          else await untilClosed(world.timers.sleep(c.duration));
+        } finally {
+          waits--;
+        }
+        return closing ? `ok: wait ${c.duration} cut short (serve closing)` : `ok: waited ${c.duration}`;
       }
       case 'nodes':
         return world.nodes
@@ -480,6 +511,9 @@ export async function serve(opts: ServeOptions): Promise<ServeHandle> {
         return 'bye';
     }
   };
+
+  /** `wait` commands in progress (an interactive `quit` / Ctrl-D does not queue behind them). */
+  let waits = 0;
 
   const exec = async (line: string): Promise<string> => {
     const parsed = parseServeCommand(line);
@@ -506,6 +540,7 @@ export async function serve(opts: ServeOptions): Promise<ServeHandle> {
 
   const close = (): Promise<void> => {
     closing ??= (async () => {
+      resolveCloseStarted();
       try {
         run.stop();
         rl?.close();
@@ -522,13 +557,19 @@ export async function serve(opts: ServeOptions): Promise<ServeHandle> {
   // ---- stdin ------------------------------------------------------------------------------------
   if (opts.stdin) {
     const input = opts.stdin;
-    const closeOnEnd = opts.closeOnStdinEnd ?? (input as { isTTY?: boolean }).isTTY === true;
+    const interactive = (input as { isTTY?: boolean }).isTTY === true;
+    const closeOnEnd = opts.closeOnStdinEnd ?? interactive;
     let failed = false;
     const reader = createInterface({ input, crlfDelay: Number.POSITIVE_INFINITY, terminal: false });
     rl = reader;
     let chain: Promise<unknown> = Promise.resolve();
     reader.on('line', (line) => {
       chain = chain.then(() => exec(line));
+      // Someone typing `quit` at a terminal means now, not after a `wait 10m` still running ahead of it (SERVE_HELP
+      // "close and exit"): close at once; the wait resolves through untilClosed and the queued `quit` prints `bye`.
+      // Without a running wait (or from a piped script) lines simply keep their order.
+      const parsed = interactive && waits > 0 ? parseServeCommand(line) : undefined;
+      if (parsed !== undefined && 'cmd' in parsed && parsed.cmd === 'quit') void close();
     });
     // readline re-emits input errors (EIO when the terminal goes away, …) on the interface: without a listener
     // they would be an uncaughtException. Stop reading commands; keep serving.
@@ -539,9 +580,17 @@ export async function serve(opts: ServeOptions): Promise<ServeHandle> {
       reader.close();
     });
     reader.on('close', () => {
-      if (closing) return;
-      if (closeOnEnd && !failed) void chain.then(() => close());
-      else if (!failed) safeOut("stdin closed; still serving ('quit' was not given — stop with SIGINT / SIGTERM)");
+      if (closing || failed) return;
+      // Ctrl-D on a terminal closes at once behind a running wait (like `quit` above); otherwise after the queued lines.
+      if (closeOnEnd && interactive && waits > 0) void close();
+      else if (closeOnEnd) void chain.then(() => close());
+      // readline emits 'close' at EOF before the queued lines ran: report only once they did and none was `quit`.
+      else
+        void chain.then(() => {
+          if (!closing && !failed) {
+            safeOut("stdin closed; still serving ('quit' was not given — stop with SIGINT / SIGTERM)");
+          }
+        });
     });
   }
 
@@ -642,9 +691,11 @@ Options:
   --on-air                     Also print one line per on-air transmission
   --no-stdin                   Do not read commands from stdin
 At least one of --tcp / --ws is required. --loop needs the real clock and a wait step > 0.
-Stdin: type 'help' for the command list. Ctrl-D on a terminal closes serve; when stdin is piped, redirected or
-already at EOF (background job, CI, docker without -i), its end only stops command input and serve keeps
-running until 'quit', SIGINT or SIGTERM. A second SIGINT / SIGTERM exits at once.`;
+Stdin: type 'help' for the command list. Ctrl-D or 'quit' on a terminal closes serve, at once even behind a
+running 'wait'. When stdin is piped, redirected or already at EOF (CI, docker without -i), lines run in order
+and its end only stops command input: serve keeps running until 'quit', SIGINT or SIGTERM. A second SIGINT /
+SIGTERM exits at once. A background job ('serve … &' from an interactive shell) does not read the terminal
+(job control would stop it); --no-stdin or </dev/null make that explicit.`;
 
 const VALUE_FLAGS = new Set(['--tcp', '--ws', '--host', '--clock', '--ws-framing', '--seed', '--profile']);
 const BOOL_FLAGS = new Set(['--loop', '--quiet', '--on-air', '--no-stdin']);

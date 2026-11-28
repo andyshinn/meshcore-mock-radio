@@ -6,7 +6,7 @@ import { createConnection, Socket } from 'node:net';
 import { Transports } from '@andyshinn/meshcore-ts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { VirtualClock } from '../../src/clock/virtual.js';
-import { encodeClientSerialFrame, listenTcp } from '../../src/transports/tcp.js';
+import { DEFAULT_MAX_BUFFERED_BYTES, encodeClientSerialFrame, listenTcp } from '../../src/transports/tcp.js';
 import type { TcpListenOptions, TcpServerHandle } from '../../src/transports/types.js';
 import { fromHex, toHex } from '../../src/util/bytes.js';
 import { FakeLink, u8, waitFor } from './helpers.js';
@@ -198,6 +198,40 @@ describe('listenTcp', () => {
         s.once('error', reject);
       }),
     ).rejects.toThrow(/ECONNREFUSED/);
+  });
+});
+
+describe('listenTcp write back-pressure', () => {
+  it('drops a connection whose unread backlog exceeds maxBufferedBytes (a stalled client cannot grow serve forever)', async () => {
+    const { link, handle } = await server({ maxBufferedBytes: 64 * 1024 });
+    const c = await rawClient(handle);
+    c.socket.pause(); // stops reading: the kernel buffers fill, then Node's
+    const conn = link.attached[0] as (typeof link.attached)[number];
+    const frame = new Uint8Array(170).fill(0x5a);
+    for (let batch = 0; batch < 2000 && conn.open; batch++) {
+      for (let i = 0; i < 500 && conn.open; i++) conn.write(frame);
+      await new Promise((r) => setImmediate(r));
+    }
+    expect(conn.open).toBe(false);
+    expect(link.detached).toHaveLength(1);
+    expect(link.detached[0]?.reason).toMatch(/^write buffer overflow \(\d+ bytes queued > 65536; client not reading\)$/);
+    expect(handle.connections).toHaveLength(0);
+  });
+
+  it('a client that keeps reading is never dropped', async () => {
+    const { link, handle } = await server({ maxBufferedBytes: 64 * 1024 });
+    const c = await rawClient(handle);
+    const frame = new Uint8Array(170).fill(0x5a);
+    for (let batch = 0; batch < 20; batch++) {
+      for (let i = 0; i < 100; i++) link.push(frame);
+      await waitFor(() => c.bytes.length >= (batch + 1) * 100 * 173);
+    }
+    expect(link.detached).toEqual([]);
+  });
+
+  it('rejects a non-positive maxBufferedBytes; the default is DEFAULT_MAX_BUFFERED_BYTES', async () => {
+    await expect(listenTcp(new FakeLink(), { port: 0, maxBufferedBytes: -1 })).rejects.toThrow(RangeError);
+    expect(DEFAULT_MAX_BUFFERED_BYTES).toBe(1024 * 1024);
   });
 });
 

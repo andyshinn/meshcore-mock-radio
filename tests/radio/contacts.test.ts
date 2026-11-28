@@ -3,7 +3,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { CommandOf, CommandType } from '../../src/codec/index.js';
-import { ADVERT_LOC, AUTO_ADD, ERR_CODE } from '../../src/constants/companion.js';
+import { ADVERT_LOC, AUTO_ADD, COMPANION_LIMITS, ERR_CODE } from '../../src/constants/companion.js';
 import { ADV_TYPE, OUT_PATH_UNKNOWN, PAYLOAD_TYPE, ROUTE_TYPE } from '../../src/constants/packet.js';
 import { signAdvert, verifyAdvert } from '../../src/crypto/advert.js';
 import { createIdentity, type Identity } from '../../src/crypto/identity.js';
@@ -11,6 +11,7 @@ import { decodePacket, encodePacket, type Packet } from '../../src/packet/packet
 import { decodeAdvert, encodeAdvert } from '../../src/packet/payloads/advert.js';
 import { decodeAdvertData, encodeAdvertData } from '../../src/packet/payloads/advertData.js';
 import { handlers } from '../../src/radio/handlers/contacts.js';
+import { allocateContactSlot } from '../../src/radio/receive/shared.js';
 import { RadioState } from '../../src/radio/state.js';
 import type { ContactEntry } from '../../src/radio/types.js';
 import { createPrng } from '../../src/util/prng.js';
@@ -219,6 +220,40 @@ describe('ADD_UPDATE_CONTACT (fw: companion_radio-MyMesh.cpp:1328-1348, :194-217
     // still found by key lookups (firmware scans the anon slots too)
     run(h, { type: 'GET_CONTACT_BY_KEY', publicKey: alice.publicKey });
     expect(h.replies[1]).toMatchObject({ type: 'CONTACT', advType: ADV_TYPE.NONE });
+  });
+
+  it('all 8 anon slots in use: the type-NONE slot with the oldest lastmod is reused (first on ties), no CONTACT_DELETED; none → NULL (fw: helpers-BaseChatMesh.cpp:75-86)', () => {
+    const h = makeTestContext();
+    const anon = (i: number, lastmod: number, type: number = ADV_TYPE.NONE): ContactEntry => ({
+      ...RadioState.newContact(createIdentity(createPrng(100 + i)).publicKey, { name: `anon${i}`, type }),
+      lastmod,
+    });
+    const lastmods = [50, 20, 70, 10, 10, 90, 30, 5];
+    for (const [i, lm] of lastmods.entries()) expect(allocateContactSlot(h.ctx, anon(i, lm), true)).toBeDefined();
+    expect(h.state.anonContacts).toHaveLength(COMPANION_LIMITS.MAX_ANON_CONTACTS);
+    // slot 7 (lastmod 5) holds a non-NONE type and is skipped (`contacts[i].type == ADV_TYPE_NONE`, fw: :78)
+    (h.state.anonContacts[7] as ContactEntry).type = ADV_TYPE.CHAT;
+    const ninth = anon(8, 100);
+    expect(allocateContactSlot(h.ctx, ninth, true)).toBe(ninth);
+    expect(h.state.anonContacts).toHaveLength(COMPANION_LIMITS.MAX_ANON_CONTACTS);
+    expect(h.state.anonContacts.map((c) => c.name)).toEqual([
+      'anon0',
+      'anon1',
+      'anon2',
+      'anon8', // slot 3: lastmod 10, the first of the tie
+      'anon4',
+      'anon5',
+      'anon6',
+      'anon7',
+    ]);
+    const tenth = anon(9, 100);
+    allocateContactSlot(h.ctx, tenth, true);
+    expect(h.state.anonContacts[4]).toBe(tenth); // the other lastmod-10 slot
+    expect(h.state.contacts).toEqual([]);
+    expect(h.pushes).toEqual([]); // fw: :84 NOTE: do NOT call onContactOverwrite()
+    // every anon slot holds a non-NONE type → NULL (fw: :105)
+    for (const c of h.state.anonContacts) c.type = ADV_TYPE.CHAT;
+    expect(allocateContactSlot(h.ctx, anon(10, 0), true)).toBeUndefined();
   });
 });
 

@@ -3,6 +3,7 @@ import { builtinModules } from 'node:module';
 import { defineConfig } from 'vite';
 
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as {
+  version: string;
   dependencies?: Record<string, string>;
   peerDependencies?: Record<string, string>;
 };
@@ -17,6 +18,8 @@ const external = [
 ];
 
 export default defineConfig({
+  // src/index.ts VERSION. Read here at build time, so the release job's `pnpm version <tag>` reaches the bundle.
+  define: { __PKG_VERSION__: JSON.stringify(pkg.version) },
   build: {
     target: 'node22',
     outDir: 'dist',
@@ -36,7 +39,22 @@ export default defineConfig({
     },
     rolldownOptions: {
       external: (id) => external.some((e) => id === e || id.startsWith(`${e}/`)),
-      output: { chunkFileNames: 'chunks/[name].js' },
+      output: {
+        chunkFileNames: 'chunks/[name].js',
+        // One explicit group for the library itself (everything but the adapters and the bin). Without it the shared
+        // chunk took the name of an arbitrary member module (`chunks/serve.js`), which misled stack traces and
+        // source maps. Rolldown folds the group into the root entry, so `./vitest`, `./playwright` and the bin
+        // import `./index.js`.
+        codeSplitting: {
+          groups: [
+            {
+              name: 'core',
+              test: (id: string) =>
+                id.includes('/src/') && !id.includes('/src/integrations/') && !id.endsWith('/src/cli.ts'),
+            },
+          ],
+        },
+      },
     },
   },
 });

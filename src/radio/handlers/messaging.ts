@@ -64,6 +64,7 @@ export const handlers: HandlerMap = {
       timestamp,
       attempt: cmd.attempt,
       text,
+      textBytes: cmd.textBytes, // raw client bytes when not valid UTF-8 (fw: helpers-BaseChatMesh.cpp:452-459)
       txtType,
     });
     if (!composed) {
@@ -100,7 +101,7 @@ export const handlers: HandlerMap = {
       ? createGroupDatagram(
           PAYLOAD_TYPE.GRP_TXT,
           channel,
-          groupMessagePlaintext(cmd.timestamp, ctx.state.prefs.nodeName, enc.encode(cmd.text)),
+          groupMessagePlaintext(cmd.timestamp, ctx.state.prefs.nodeName, cmd.textBytes ?? enc.encode(cmd.text)), // raw, fw: :527-528
         )
       : undefined;
     if (!pkt) {

@@ -38,21 +38,17 @@ export function selfTelemetry(ctx: RadioCoreContext, permissions: number, order:
 }
 
 /**
- * `MyMesh::onContactRequest` (fw: companion_radio-MyMesh.cpp:639-688). Only GET_TELEMETRY_DATA is answered (the
- * listener hook `onUnhandledRequest` does not exist in the mock → 0 = no reply). Permissions per telemetry mode:
- * ALLOW_ALL grants the bit, ALLOW_FLAGS takes it from the contact flags (`flags >> 1`, LSB = favourite), DENY none;
- * then `&= ~data[1]` (the requester's inverse mask). Without BASE nothing is sent. Reply = `sender_timestamp` ‖ LPP.
- * `data` starts at the request type (plaintext byte 4).
+ * The TELEM_PERM bits `MyMesh::onContactRequest` grants a requester (fw: companion_radio-MyMesh.cpp:642-664): per
+ * mode ALLOW_ALL grants the bit, ALLOW_FLAGS takes it from `contactFlags >> 1` (LSB = favourite), DENY none; then
+ * `&= ~inverseMask` (the request's first reserved byte). Only BASE gates a reply; LOCATION/ENVIRONMENT go to the
+ * sensor query.
  */
-export function onContactRequest(
-  ctx: RadioCoreContext,
-  contact: ContactEntry,
-  senderTimestamp: number,
-  data: Uint8Array,
-): Uint8Array | undefined {
-  if (data[0] !== REQ_TYPE.GET_TELEMETRY_DATA) return undefined; // fw: :641, :684-687
-  const modes = ctx.state.prefs.telemetryModes;
-  const cp = (contact.flags >> 1) & 0xff; // fw: :643
+export function telemetryPermissions(
+  modes: { base: number; loc: number; env: number },
+  contactFlags: number,
+  inverseMask: number,
+): number {
+  const cp = (contactFlags >> 1) & 0xff; // fw: :643
   let permissions = 0;
   if (modes.base === TELEM_MODE.ALLOW_ALL)
     permissions = TELEM_PERM.BASE; // fw: :645-646
@@ -63,8 +59,23 @@ export function onContactRequest(
   if (modes.env === TELEM_MODE.ALLOW_ALL)
     permissions |= TELEM_PERM.ENVIRONMENT; // fw: :657-658
   else if (modes.env === TELEM_MODE.ALLOW_FLAGS) permissions |= cp & TELEM_PERM.ENVIRONMENT; // fw: :659-660
-  const permMask = ~(data[1] ?? 0) & 0xff; // fw: :663
-  permissions &= permMask; // fw: :664
+  return permissions & ~inverseMask & 0xff; // fw: :663-664
+}
+
+/**
+ * `MyMesh::onContactRequest` (fw: companion_radio-MyMesh.cpp:639-688). Only GET_TELEMETRY_DATA is answered (the
+ * listener hook `onUnhandledRequest` does not exist in the mock → 0 = no reply). Permissions come from
+ * `telemetryPermissions` (`data[1]` is the inverse mask). Without BASE nothing is sent. Reply = `sender_timestamp` ‖ LPP.
+ * `data` starts at the request type (plaintext byte 4).
+ */
+export function onContactRequest(
+  ctx: RadioCoreContext,
+  contact: ContactEntry,
+  senderTimestamp: number,
+  data: Uint8Array,
+): Uint8Array | undefined {
+  if (data[0] !== REQ_TYPE.GET_TELEMETRY_DATA) return undefined; // fw: :641, :684-687
+  const permissions = telemetryPermissions(ctx.state.prefs.telemetryModes, contact.flags, data[1] ?? 0);
   if ((permissions & TELEM_PERM.BASE) === 0) return undefined; // fw: :666 only respond with BASE permission
   const lpp = selfTelemetry(ctx, permissions, 'request'); // fw: :667-676
   const reply = new Uint8Array(4 + lpp.length);

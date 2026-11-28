@@ -23,7 +23,12 @@ export interface LoginRequest {
 
 /** Length of the `RESP_SERVER_LOGIN_OK` reply (fw: simple_repeater-MyMesh.cpp:144). */
 export const LOGIN_REPLY_SIZE = 13;
-/** Length of the legacy "OK" reply (upstream examples/simple_repeater/main.cpp:360-375 @ repeater-v1.6.2). */
+/**
+ * Length of the test-only `'legacy-ok'` reply. No tagged repeater sent it: the `"OK"` memcpy is under `#if 0` in every
+ * repeater-v* tag (e.g. upstream examples/simple_repeater/main.cpp:361-369 @ repeater-v1.6.2, where the compiled branch
+ * is RESP_SERVER_LOGIN_OK). It exists to drive the companion's legacy `"OK"` parse branch
+ * (fw: companion_radio-MyMesh.cpp:699-703).
+ */
 export const LEGACY_LOGIN_REPLY_SIZE = 12;
 
 /** fw: :113-124 — the success bookkeeping on a (new or existing) ACL entry. */
@@ -47,8 +52,9 @@ function admit(ctx: RepeaterContext, req: LoginRequest, client: ClientInfo, perm
  * 5. flood → outPathLen = OUT_PATH_UNKNOWN (fw: :131-133);
  * 6. reply (fw: :135-144): `rtc.nowUnique()` u32 LE, RESP_SERVER_LOGIN_OK, 0 (legacy keep-alive), isAdmin ? 1 : 0,
  *    permissions, 4 random bytes (`ctx.prng`), FIRMWARE_VER_LEVEL (`state.profile.fwLevel`) — 13 bytes. With
- *    `profile.loginResponse === 'legacy-ok'`: timestamp, ASCII "OK", 2 zero bytes, 4 random bytes (12 bytes; pre-v1.7
- *    firmware, upstream examples/simple_repeater/main.cpp:360-375 @ repeater-v1.6.2).
+ *    `profile.loginResponse === 'legacy-ok'`: timestamp, ASCII "OK", 2 zero bytes, 4 random bytes (12 bytes) — a
+ *    test-only shape for the companion's legacy "OK" branch (fw: companion_radio-MyMesh.cpp:699-703), not a firmware
+ *    release (see `LEGACY_LOGIN_REPLY_SIZE`).
  * Emits the node's `'login'` event either way.
  */
 export function handleLoginReq(ctx: RepeaterContext, req: LoginRequest): Uint8Array | undefined {

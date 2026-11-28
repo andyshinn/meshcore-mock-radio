@@ -131,6 +131,7 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
   private readonly listenHandles: ListenHandle[] = [];
   private queue: Promise<void> = Promise.resolve();
   private stoppedFlag = false;
+  private stopPromise: Promise<void> | undefined;
 
   constructor(world: WorldPort, opts: RadioOptions = {}) {
     super(world, 'radio', { ...opts, id: opts.id ?? 'radio' }, { name: (id) => defaultRadioPrefs(id.publicKey).nodeName });
@@ -290,10 +291,15 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
   /**
    * Close transports/listeners and stop processing. Called by `world.stop()`. Idempotent. Every connection,
    * listener and pending expectation is torn down even when a `'disconnect'` listener throws; the first such
-   * error is rethrown afterwards.
+   * error is rethrown afterwards. Memoised: every caller (`world.stop()` included) awaits the same teardown, so a
+   * second concurrent call does not resolve while listeners are still closing.
    */
-  async stop(): Promise<void> {
-    if (this.stoppedFlag) return;
+  stop(): Promise<void> {
+    this.stopPromise ??= this.teardown();
+    return this.stopPromise;
+  }
+
+  private async teardown(): Promise<void> {
     this.stoppedFlag = true;
     const errors: unknown[] = [];
     for (const c of [...this.conns]) {

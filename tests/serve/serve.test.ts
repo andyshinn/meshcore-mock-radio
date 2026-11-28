@@ -8,6 +8,7 @@ import { ScenarioValidationError } from '../../src/scenario/loader.js';
 import type { ScenarioFile } from '../../src/scenario/types.js';
 import { type ServeHandle, type ServeOptions, serve } from '../../src/serve/index.js';
 import { connectWsClient } from '../../src/transports/ws.js';
+import type { CompanionNode } from '../../src/world/nodes/companion.js';
 import { fixture, tcpClient, u8, waitFor } from './helpers.js';
 
 const cleanups: (() => unknown)[] = [];
@@ -232,6 +233,22 @@ describe('serve', () => {
   });
 });
 
+describe('serve: step numbering', () => {
+  it("a failing step's error names the same 1-based step number as the step log", async () => {
+    const file: ScenarioFile = {
+      strict: true,
+      nodes: [{ id: 'alice', type: 'companion' }],
+      links: [['radio', 'alice']],
+      steps: [{ wait: '1ms' }, { dm: { from: 'alice', text: 'x'.repeat(400) } }],
+    };
+    const { lines } = await start({ scenario: file, ws: undefined });
+    await waitFor(() => lines.some((l) => l.startsWith('scenario error:')), 3000, 'scenario error');
+    expect(lines.some((l) => l.startsWith('step 2/2 dm '))).toBe(true);
+    const err = lines.find((l) => l.startsWith('scenario error:'));
+    expect(err).toMatch(/^scenario error: scenario step 2 \(dm\): /);
+  });
+});
+
 describe('serve: stdin end and errors', () => {
   it('a piped stdin ending (not a TTY) stops command input but keeps serving', async () => {
     const stdin = new PassThrough();
@@ -262,6 +279,58 @@ describe('serve: stdin end and errors', () => {
     stdin.end();
     await h.closed;
     expect(h.world.stopped).toBe(true);
+  });
+
+  it("TTY: 'quit' closes at once, even behind a running real-clock `wait 1h`", async () => {
+    const stdin = Object.assign(new PassThrough(), { isTTY: true });
+    const { h, lines } = await start({ stdin, ws: undefined, clock: 'real' });
+    stdin.write('wait 1h\n');
+    await new Promise((r) => setImmediate(r));
+    stdin.write('quit\n');
+    await h.closed; // before: queued behind the wait for an hour
+    expect(h.world.stopped).toBe(true);
+    expect(lines).toContain('ok: wait 1h cut short (serve closing)');
+    expect(lines).toContain('bye');
+  });
+
+  it("TTY: without a running wait, a pasted 'status' + 'quit' keep their order", async () => {
+    const stdin = Object.assign(new PassThrough(), { isTTY: true });
+    const { h, lines } = await start({ stdin, ws: undefined, clock: 'real' });
+    stdin.write('status\nquit\n');
+    await h.closed;
+    expect(lines.some((l) => l.startsWith('tcp: tcp://'))).toBe(true);
+    expect(lines).not.toContain('error: serve is closed');
+    expect(lines.at(-1)).toBe('bye');
+  });
+
+  it('TTY: Ctrl-D closes at once, even behind a running real-clock `wait 1h`', async () => {
+    const stdin = Object.assign(new PassThrough(), { isTTY: true });
+    const { h } = await start({ stdin, ws: undefined, clock: 'real' });
+    stdin.write('wait 1h\n');
+    await new Promise((r) => setImmediate(r));
+    stdin.end();
+    await h.closed;
+    expect(h.world.stopped).toBe(true);
+  });
+
+  it("piped: lines keep their order — a queued 'quit' runs after the wait, with no 'stdin closed' notice", async () => {
+    const stdin = new PassThrough();
+    const { h, lines } = await start({ stdin, ws: undefined, clock: 'real' });
+    stdin.end('status\nwait 30ms\nquit\n');
+    await h.closed;
+    const waited = lines.indexOf('ok: waited 30ms');
+    expect(waited).toBeGreaterThanOrEqual(0);
+    expect(lines.indexOf('bye')).toBeGreaterThan(waited);
+    expect(lines.some((l) => l.startsWith('stdin closed'))).toBe(false);
+  });
+
+  it("piped: the 'stdin closed; still serving' notice comes after the queued lines' output", async () => {
+    const stdin = new PassThrough();
+    const { h, lines } = await start({ stdin, ws: undefined, clock: 'real' });
+    stdin.end('wait 30ms\n');
+    await waitFor(() => lines.some((l) => l.startsWith('stdin closed; still serving')), 3000, 'stdin end');
+    expect(lines.findIndex((l) => l.startsWith('stdin closed'))).toBeGreaterThan(lines.indexOf('ok: waited 30ms'));
+    expect(h.world.stopped).toBe(false);
   });
 
   it('a stdin read error (EIO) is logged and stops input; serve keeps running', async () => {
@@ -350,6 +419,26 @@ describe('serve: stdin end and errors', () => {
     expect(h.radio.frameLog.entries.length).toBeLessThanOrEqual(5 + 64);
     expect(h.radio.frames).toBe(h.radio.frameLog.entries); // trimmed in place
     expect(h.radio.frameLog.lastSeq).toBe(80);
+  });
+
+  it('retain bounds companion inboxes (messages / channelMessages), nodes added later included', async () => {
+    const { h } = await start({ ws: undefined, retain: 5, log: { warnings: false } });
+    await h.run.done;
+    const alice = h.nodes.alice as CompanionNode;
+    const late = h.world.companion({ name: 'Late' }); // registered after serve started
+    h.world.link(late, alice, { snr: 5, rssi: -80 });
+    for (let i = 0; i < 80; i++) {
+      await h.exec(`post alice Public p${i}`);
+      await h.exec(`dm late m${i} to alice`);
+      await h.exec('wait 3s');
+    }
+    for (const n of [alice, late]) {
+      expect(n.channelMessages.length, n.id).toBeLessThanOrEqual(5 + 64);
+    }
+    expect(late.channelMessages.at(-1)?.message).toBe('p79');
+    expect(alice.messages.length).toBeLessThanOrEqual(5 + 64);
+    expect(alice.messages.length).toBeGreaterThanOrEqual(5);
+    expect(alice.messages.at(-1)?.text).toBe('m79');
   });
 });
 

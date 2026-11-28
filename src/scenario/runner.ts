@@ -34,10 +34,13 @@ import { ScenarioValidationError, validateSteps } from './validate.js';
 /** Link defaults of a `link` step / file link without snr / rssi (DESIGN §9). */
 export const DEFAULT_LINK = { snr: 10, rssi: -70 } as const;
 
-/** A step threw (or the clock rethrew an error from a delivery during a `wait`). `cause` is the original error. */
+/**
+ * A step threw (or the clock rethrew an error from a delivery during a `wait`). `cause` is the original error. The
+ * message numbers steps from 1 ("scenario step 2 (dm): …", as serve's step log "step 2/5 dm" does); `index` is 0-based.
+ */
 export class ScenarioStepError extends Error {
   override readonly name = 'ScenarioStepError';
-  /** Index of the failing step in the step list. */
+  /** 0-based index of the failing step in the step list (the message shows `index + 1`). */
   readonly index: number;
   /** Its kind (`'do'` for builder functions, `'settle'` when the error surfaced while settling). */
   readonly kind: ScenarioStepKind | 'do' | 'settle';
@@ -45,7 +48,7 @@ export class ScenarioStepError extends Error {
 
   constructor(index: number, kind: ScenarioStepKind | 'do' | 'settle', step: RunnableStep | undefined, cause: unknown) {
     const msg = cause instanceof Error ? cause.message : String(cause);
-    super(kind === 'settle' ? `scenario settle: ${msg}` : `scenario step ${index} (${kind}): ${msg}`, { cause });
+    super(kind === 'settle' ? `scenario settle: ${msg}` : `scenario step ${index + 1} (${kind}): ${msg}`, { cause });
     this.index = index;
     this.kind = kind;
     this.step = step;

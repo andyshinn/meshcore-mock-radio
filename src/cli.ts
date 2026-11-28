@@ -7,8 +7,15 @@
  *
  * Exit codes: 0 = ok (help, version, serve closed by SIGINT / SIGTERM / `quit` / Ctrl-D on a terminal); 1 = runtime
  * failure (invalid or unreadable scenario, port in use) or no command; 2 = bad arguments. The end of a non-TTY stdin
- * (piped, redirected, a background job's /dev/null) does not close serve; a second SIGINT / SIGTERM exits at once.
+ * (piped, redirected, `</dev/null`) does not close serve; a second SIGINT / SIGTERM exits at once.
+ *
+ * Backgrounding from an interactive shell (`serve … &`): a background job that reads its terminal is stopped by job
+ * control (SIGTTIN), so serve checks at start whether its terminal stdin belongs to the foreground job and, if not,
+ * does not read commands (as `--no-stdin`). `--no-stdin` / `</dev/null` say so explicitly. (Ignoring SIGTTIN is no
+ * fix: the terminal read then fails and is retried in a busy loop that starves the event loop.) If the stdout reader
+ * goes away (`serve … | head`), the frame log stops and serve keeps serving.
  */
+import { execFileSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -58,12 +65,56 @@ export interface CliIo {
   signal?: AbortSignal;
   /** Called once `serve` is listening (tests read the ports from here). */
   onServe?: (handle: ServeHandle) => void;
+  /**
+   * Whether this process is a background job of the terminal `stdin` is (then `serve` does not read it). Default:
+   * `isBackgroundJob()` when `stdin` is the real `process.stdin` and a TTY, otherwise false.
+   */
+  isBackgroundJob?: () => boolean;
 }
 
+/** Set once process.stdout reports an error (EPIPE: the reader went away); `defaultIo.out` then writes nothing. */
+let stdoutBroken = false;
+
 const defaultIo: CliIo = {
-  out: (text) => process.stdout.write(text),
+  out: (text) => {
+    if (!stdoutBroken) process.stdout.write(text);
+  },
   err: (text) => process.stderr.write(text),
 };
+
+/**
+ * A closed stdout pipe is reported asynchronously as an 'error' event (EPIPE), which without a listener crashes the
+ * process; a long-running serve stops logging instead. Installed once, for the life of the process.
+ */
+let watchingStdout = false;
+function watchStdout(): void {
+  if (watchingStdout) return;
+  watchingStdout = true;
+  process.stdout.on('error', () => {
+    stdoutBroken = true;
+  });
+}
+
+/**
+ * True when this process's group is not the foreground process group of its controlling terminal (`cmd &` from an
+ * interactive shell). Reading the terminal there would stop the whole process (SIGTTIN). Unix only, via `ps`
+ * (`pgid`, `tpgid`: both macOS and procps); false when that cannot be told (Windows, no `ps`, no terminal).
+ */
+export function isBackgroundJob(pid: number = process.pid): boolean {
+  if (process.platform === 'win32') return false;
+  try {
+    const out = execFileSync('ps', ['-o', 'pgid=,tpgid=', '-p', String(pid)], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 2000,
+    });
+    const [pgid, tpgid] = out.trim().split(/\s+/).map(Number);
+    // tpgid is 0 / -1 without a controlling terminal.
+    return Number.isInteger(pgid) && Number.isInteger(tpgid) && (tpgid as number) > 0 && pgid !== tpgid;
+  } catch {
+    return false;
+  }
+}
 
 /** Runs the CLI against `argv` (without the node and script paths) and resolves with the exit code. */
 export async function main(argv: readonly string[], io: CliIo = defaultIo): Promise<number> {
@@ -116,7 +167,14 @@ async function serveCommand(argv: readonly string[], io: CliIo): Promise<number>
     return 2;
   }
 
-  const stdin = args.stdin ? (io.stdin ?? process.stdin) : undefined;
+  if (io.out === defaultIo.out) watchStdout();
+  let stdin = args.stdin ? (io.stdin ?? process.stdin) : undefined;
+  let background = false;
+  if (stdin !== undefined && (stdin as { isTTY?: boolean }).isTTY === true) {
+    const check = io.isBackgroundJob ?? (stdin === process.stdin ? isBackgroundJob : undefined);
+    background = check?.() === true;
+    if (background) stdin = undefined;
+  }
   let handle: ServeHandle;
   try {
     handle = await serve({
@@ -137,6 +195,9 @@ async function serveCommand(argv: readonly string[], io: CliIo): Promise<number>
   const listening = [handle.urls.tcp, handle.urls.ws].filter((u) => u !== undefined).join(' ');
   io.out(`listening ${listening}\n`);
   if (stdin) io.out(`type 'help' for commands, 'quit' to exit\n`);
+  else if (background) {
+    io.out('background job: not reading commands from the terminal (stop with SIGINT / SIGTERM; pass --no-stdin)\n');
+  }
   io.onServe?.(handle);
 
   const signals: NodeJS.Signals[] = ['SIGINT', 'SIGTERM'];

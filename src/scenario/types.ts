@@ -364,7 +364,7 @@ export interface ValidationIssue {
   /** JSON pointer into the document, e.g. `/steps/3/dm/text`. */
   path: string;
   message: string;
-  /** Index into `steps` when the issue is inside a step. */
+  /** 0-based index into `steps` when the issue is inside a step (`formatIssue` shows it 1-based: "step N"). */
   stepIndex?: number;
   /** 1-based source line / column of the offending value (`parseScenario` / `loadScenario` only). */
   line?: number;

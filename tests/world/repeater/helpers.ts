@@ -167,13 +167,17 @@ export class TestClient {
     return tag;
   }
 
-  text(text: string, txtType: number = TXT_TYPE.CLI_DATA, a: Arrival = {}, timestamp = this.nextTs()): number {
+  /**
+   * TXT_MSG to the repeater. `attempt` goes into the flags' low bits (a client retry bumps it, so the retry's packet
+   * hash differs and it is not dropped as already seen, fw: Mesh.cpp:141).
+   */
+  text(text: string, txtType: number = TXT_TYPE.CLI_DATA, a: Arrival = {}, timestamp = this.nextTs(), attempt = 0): number {
     const composed = composeTextMessage({
       self: this.identity,
       recipientPublicKey: this.h.rpt.publicKey,
       secret: this.secret,
       timestamp,
-      attempt: 0,
+      attempt,
       text,
       txtType,
     });

@@ -66,7 +66,8 @@ export type LoginResponseShape =
   /** `RESP_SERVER_LOGIN_OK` 13-byte reply (fw: simple_repeater-MyMesh.cpp:134-144; upstream
    * repeater-v1.17.1 examples/simple_repeater/MyMesh.cpp:134-144 identical) — every 1.17/1.18 build. */
   | 'server-login-ok'
-  /** Pre-v1.7 repeaters: the ASCII "OK" at byte 4 (fw: companion_radio-MyMesh.cpp:699-703 legacy branch). */
+  /** Test-only: the ASCII "OK" at byte 4 that the companion's legacy branch parses (fw: companion_radio-MyMesh.cpp:699-703).
+   * No tagged repeater sent it (the "OK" memcpy is under `#if 0` in every repeater-v* tag). */
   | 'legacy-ok';
 
 /** What a simple_repeater build of this release reports (fw: simple_repeater-MyMesh.h:69-77, MyMesh.cpp:44). */

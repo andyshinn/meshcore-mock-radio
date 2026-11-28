@@ -132,6 +132,11 @@ export interface TcpListenOptions {
   host?: string;
   /** Listener faults: `refuse`, plus defaults copied to each new connection's `faults`. */
   faults?: FaultSettings;
+  /**
+   * Radio→client bytes Node may buffer for one connection whose peer stopped reading; past it the connection is
+   * dropped (close reason 'write buffer overflow …'). Default DEFAULT_MAX_BUFFERED_BYTES (1 MiB).
+   */
+  maxBufferedBytes?: number;
 }
 
 /** A running TCP listener. */
@@ -178,6 +183,11 @@ export interface WsListenOptions {
   framing?: WsFraming;
   /** Listener faults: `refuse` (upgrade rejected with HTTP 503), plus defaults for each new connection. `splitWrites` applies to `'serial'` framing only. */
   faults?: FaultSettings;
+  /**
+   * Radio→client bytes Node may buffer for one connection whose peer stopped reading; past it the connection is
+   * dropped (close reason 'write buffer overflow …'). Default DEFAULT_MAX_BUFFERED_BYTES (1 MiB).
+   */
+  maxBufferedBytes?: number;
 }
 
 /** A running WebSocket listener. */

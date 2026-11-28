@@ -26,6 +26,11 @@ export interface TxtMsgPlain {
   /** SIGNED_PLAIN only: first 4 bytes of the original author's pub key (fw: helpers-BaseChatMesh.cpp:295). */
   senderPubKeyPrefix?: Uint8Array;
   text: string;
+  /**
+   * Encode only: raw text bytes written instead of `utf8(text)` — firmware memcpy's the client's bytes, valid
+   * UTF-8 or not (fw: helpers-BaseChatMesh.cpp:459). Same NUL / MAX_TEXT_LEN rules apply.
+   */
+  textBytes?: Uint8Array;
 }
 
 export const SIGNED_PREFIX_SIZE = 4; // fw: helpers-BaseChatMesh.cpp:295 (&data[5] .. &data[9])
@@ -37,7 +42,7 @@ export function encodeTxtMsgPlain(m: TxtMsgPlain): Uint8Array {
   // fw: helpers-BaseChatMesh.cpp:465-468 — only composeMsgPacket (PLAIN) can carry attempt > 3;
   // sendCommandData (:498) and room SIGNED_PLAIN (simple_room_server-MyMesh.cpp:77) keep attempt & 3 only.
   check(!extended || m.txtType === TXT_TYPE.PLAIN, `attempt ${m.attempt} > 3 only possible for PLAIN`);
-  const text = utf8(m.text);
+  const text = m.textBytes ?? utf8(m.text);
   check(text.indexOf(0) < 0, 'text must not contain NUL');
   check(text.length <= MAX_TEXT_LEN, `text is ${text.length} bytes, max ${MAX_TEXT_LEN}`); // fw: helpers-BaseChatMesh.cpp:453, 494
   check(

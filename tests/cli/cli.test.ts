@@ -1,8 +1,9 @@
 import { type ChildProcessWithoutNullStreams, spawn, spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { type CliIo, main } from '../../src/cli.js';
+import { type CliIo, isBackgroundJob, main } from '../../src/cli.js';
 import type { ServeHandle } from '../../src/serve/index.js';
 import { parseServeArgs } from '../../src/serve/index.js';
 import { connectWsClient } from '../../src/transports/ws.js';
@@ -38,11 +39,13 @@ describe('meshcore-mock-radio CLI', () => {
     expect(r.stdout).toContain('--ws-framing <frame|serial>');
   });
 
-  it('--version prints the package VERSION', async () => {
+  it('--version prints the package.json version (not a hard-coded constant)', async () => {
     const { VERSION } = await import('../../src/index.js');
+    const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { version: string };
     const r = run('--version');
     expect(r.code).toBe(0);
-    expect(r.stdout.trim()).toBe(VERSION);
+    expect(r.stdout.trim()).toBe(pkg.version);
+    expect(VERSION).toBe(pkg.version);
   });
 
   it('no command prints usage and exits 1', () => {
@@ -150,7 +153,7 @@ describe('serve arguments', () => {
     expect(lines.length).toBeGreaterThanOrEqual(3);
     // formatIssue: pointer, then (step N, line L:C) — YAML users get the position, not just the JSON pointer.
     expect(lines.slice(1).every((l) => /^ {2}\/\S* \((step \d+, )?line \d+:\d+\): /.test(l))).toBe(true);
-    expect(c.err()).toMatch(/\/steps\/0\/dm\/from \(step 0, line 5:\d+\): unknown node "nobody"/);
+    expect(c.err()).toMatch(/\/steps\/0\/dm\/from \(step 1, line 5:\d+\): unknown node "nobody"/);
   });
 
   it('a YAML syntax error and a missing file exit 1', async () => {
@@ -216,6 +219,73 @@ describe('serve (in-process main)', () => {
     expect(text).not.toContain('log: hello from the scenario');
   });
 
+  it('a background job (`serve … &` from an interactive shell) does not read its terminal stdin, and keeps serving', async () => {
+    // Reading the terminal from a background job gets SIGTTIN, which would stop the whole server.
+    const stdin = Object.assign(new PassThrough(), { isTTY: true });
+    let handle: ServeHandle | undefined;
+    const ac = new AbortController();
+    const c = io({ stdin, signal: ac.signal, onServe: (h) => (handle = h), isBackgroundJob: () => true });
+    const done = main(['serve', fixture('basic.yaml'), '--tcp', '0', '--clock', 'virtual', '--quiet'], c.io);
+    await waitFor(() => handle !== undefined, 5000, 'serve listening');
+    expect(c.out()).toContain('background job: not reading commands from the terminal');
+    expect(c.out()).not.toContain("type 'help'");
+    stdin.write('status\n');
+    stdin.end(); // a TTY EOF would close serve if it were read
+    const tcp = await tcpClient((handle as ServeHandle).ports.tcp as number);
+    cleanups.push(() => tcp.close());
+    await tcp.send(u8(0x16, 0x03));
+    await waitFor(() => tcp.frames().length === 1);
+    expect((handle as ServeHandle).world.stopped).toBe(false);
+    expect(c.out()).not.toContain('tcp: tcp://'); // `status` never ran
+    ac.abort();
+    await expect(done).resolves.toBe(0);
+  });
+
+  it('a foreground TTY stdin is read as usual (the background check is only consulted for a TTY)', async () => {
+    const stdin = Object.assign(new PassThrough(), { isTTY: true });
+    let checked = 0;
+    let handle: ServeHandle | undefined;
+    const c = io({
+      stdin,
+      onServe: (h) => (handle = h),
+      isBackgroundJob: () => {
+        checked++;
+        return false;
+      },
+    });
+    const done = main(['serve', fixture('basic.yaml'), '--tcp', '0', '--clock', 'virtual', '--quiet'], c.io);
+    await waitFor(() => handle !== undefined, 5000, 'serve listening');
+    expect(checked).toBe(1);
+    stdin.write('nodes\n');
+    stdin.end(); // Ctrl-D closes
+    await expect(done).resolves.toBe(0);
+    expect(c.out()).toContain('alice  companion');
+
+    let pipedChecked = 0;
+    const ac = new AbortController();
+    let h2: ServeHandle | undefined;
+    const piped = io({
+      stdin: new PassThrough(),
+      signal: ac.signal,
+      onServe: (h) => (h2 = h),
+      isBackgroundJob: () => ++pipedChecked > 0,
+    });
+    const done2 = main(['serve', fixture('basic.yaml'), '--tcp', '0', '--clock', 'virtual', '--quiet'], piped.io);
+    await waitFor(() => h2 !== undefined, 5000, 'serve listening');
+    expect(pipedChecked).toBe(0);
+    ac.abort();
+    await expect(done2).resolves.toBe(0);
+  });
+
+  it('isBackgroundJob: false for a process without a controlling terminal, and for an unknown pid (never throws)', async () => {
+    // detached → a new session: no controlling terminal, so no foreground job to compare with (tpgid 0 / -1).
+    const child = spawn('sleep', ['5'], { detached: true, stdio: 'ignore' });
+    cleanups.push(() => child.kill('SIGKILL'));
+    await new Promise<void>((resolve) => child.once('spawn', () => resolve()));
+    expect(isBackgroundJob(child.pid as number)).toBe(false);
+    expect(isBackgroundJob(2 ** 31 - 2)).toBe(false); // no such pid: ps fails
+  });
+
   it('port in use exits 1', async () => {
     let handle: ServeHandle | undefined;
     const ac = new AbortController();
@@ -235,6 +305,7 @@ describe('serve (child process)', () => {
   function spawnServe(...args: string[]): {
     child: ChildProcessWithoutNullStreams;
     stdout: () => string;
+    stderr: () => string;
     exit: Promise<number | null>;
   } {
     const child = spawn(TSX, ['src/cli.ts', 'serve', ...args], { cwd: ROOT });
@@ -242,11 +313,15 @@ describe('serve (child process)', () => {
       if (child.exitCode === null) child.kill('SIGKILL');
     });
     let stdout = '';
+    let stderr = '';
     child.stdout.on('data', (d: Buffer) => {
       stdout += d.toString();
     });
+    child.stderr.on('data', (d: Buffer) => {
+      stderr += d.toString();
+    });
     const exit = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)));
-    return { child, stdout: () => stdout, exit };
+    return { child, stdout: () => stdout, stderr: () => stderr, exit };
   }
 
   it('real process: prints listening, serves a TCP client, `quit` on stdin exits 0', async () => {
@@ -272,7 +347,7 @@ describe('serve (child process)', () => {
     expect(p.stdout()).toMatch(/closed\n$/);
   }, 30_000);
 
-  it('real process: stdin already at EOF (background job, CI, docker without -i) keeps serving; SIGTERM exits 0', async () => {
+  it('real process: stdin already at EOF (</dev/null, CI, docker without -i) keeps serving; SIGTERM exits 0', async () => {
     const p = spawnServe(fixture('basic.yaml'), '--tcp', '0', '--clock', 'virtual', '--quiet');
     p.child.stdin.end(); // like `< /dev/null`
     await waitFor(() => p.stdout().includes('stdin closed; still serving'), 15_000, 'stdin end');
@@ -285,6 +360,24 @@ describe('serve (child process)', () => {
     p.child.kill('SIGTERM');
     expect(await p.exit).toBe(0);
     expect(p.stdout()).toMatch(/closed\n$/);
+  }, 30_000);
+
+  it('real process: the stdout reader going away (`serve … | head`) stops the log, not the server (no EPIPE crash)', async () => {
+    const p = spawnServe(fixture('basic.yaml'), '--tcp', '0', '--clock', 'virtual');
+    await waitFor(() => /listening tcp:\/\/127\.0\.0\.1:\d+/.test(p.stdout()), 15_000, 'listening line');
+    const port = Number(/listening tcp:\/\/127\.0\.0\.1:(\d+)/.exec(p.stdout())?.[1]);
+    p.child.stdout.destroy(); // like `head` exiting
+    for (let i = 0; i < 20; i++) p.child.stdin.write('nodes\nstatus\n'); // log lines into the closed pipe → EPIPE
+    const tcp = await tcpClient(port);
+    cleanups.push(() => tcp.close());
+    for (let i = 1; i <= 3; i++) {
+      await tcp.send(u8(0x16, 0x03)); // each one logs a frame-log line too
+      await waitFor(() => tcp.frames().length === i, 5000);
+    }
+    expect(p.child.exitCode).toBeNull();
+    p.child.stdin.write('quit\n');
+    expect(await p.exit).toBe(0);
+    expect(p.stderr()).not.toMatch(/EPIPE|Unhandled 'error'/);
   }, 30_000);
 
   it('real process: invalid scenario exits 1, bad args exit 2', () => {

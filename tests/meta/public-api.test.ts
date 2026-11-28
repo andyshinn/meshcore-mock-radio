@@ -38,8 +38,9 @@ const modules = {
 };
 
 describe('package root', () => {
-  it('exports VERSION', () => {
-    expect(typeof root.VERSION).toBe('string');
+  it('exports VERSION = package.json version (the build and vitest.config inline it)', () => {
+    const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { version: string };
+    expect(root.VERSION).toBe(pkg.version);
   });
 
   // An ambiguous `export *` name is silently dropped from the namespace at runtime (and is a TS2308

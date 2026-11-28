@@ -12,7 +12,9 @@
  *   contract requires: resync on '<', over-long frames truncated to MAX_FRAME_SIZE. Well-formed client traffic
  *   (meshcore-ts, meshcore.js, the official apps) behaves identically under both.
  * - Wi-Fi firmware drops radio→client frames when its send queue is full (:27-31; FRAME_QUEUE_SIZE 4,
- *   SerialWifiInterface.h:27); we never drop for back-pressure (Node buffers the socket).
+ *   SerialWifiInterface.h:27); we let Node buffer the socket instead, up to `maxBufferedBytes` (default
+ *   DEFAULT_MAX_BUFFERED_BYTES, ~6000 max-size frames). A client that stops reading for longer than that is
+ *   disconnected (reason 'write buffer overflow …') rather than growing the process without bound in a long serve.
  */
 import { createServer, type Server, type Socket } from 'node:net';
 import { COMPANION_LIMITS } from '../constants/companion.js';
@@ -27,6 +29,24 @@ export const SERIAL_FRAME_OUT = 0x3e;
 export const SERIAL_HEADER_LENGTH = 3;
 
 const MAX_FRAME_SIZE = COMPANION_LIMITS.MAX_FRAME_SIZE;
+
+/**
+ * Default `maxBufferedBytes` for `listenTcp` / `listenWs`: radio→client bytes Node may hold for one connection whose
+ * peer is not reading before that connection is dropped (1 MiB).
+ */
+export const DEFAULT_MAX_BUFFERED_BYTES = 1024 * 1024;
+
+/** Validated `maxBufferedBytes` option. */
+export function maxBufferedBytesOption(fn: string, v: number | undefined): number {
+  if (v === undefined) return DEFAULT_MAX_BUFFERED_BYTES;
+  if (!(v > 0) || !Number.isFinite(v)) throw new RangeError(`${fn}: maxBufferedBytes must be a positive number`);
+  return v;
+}
+
+/** `ClientConnection` close reason for a peer that stopped reading. */
+export function overflowReason(buffered: number, max: number): string {
+  return `write buffer overflow (${buffered} bytes queued > ${max}; client not reading)`;
+}
 
 function frameWithHeader(marker: number, frame: Uint8Array): Uint8Array {
   const out = new Uint8Array(SERIAL_HEADER_LENGTH + frame.length);
@@ -150,6 +170,7 @@ class TcpConnection implements TcpConnectionInfo {
     listenerFaults: Faults,
     private readonly onError: (err: unknown) => void,
     private readonly onClosed: (c: TcpConnection) => void,
+    private readonly maxBuffered: number,
   ) {
     this.remoteAddress = socket.remoteAddress;
     this.remotePort = socket.remotePort;
@@ -203,6 +224,11 @@ class TcpConnection implements TcpConnectionInfo {
 
   private writeSerial(framed: Uint8Array): void {
     if (!this.isOpen) return;
+    const buffered = this.socket.writableLength;
+    if (buffered > this.maxBuffered) {
+      this.shutdown(overflowReason(buffered, this.maxBuffered));
+      return;
+    }
     const n = this.faults.splitWrites;
     if (n > 0 && framed.length > n) {
       for (let i = 0; i < framed.length; i += n) this.outQueue.push({ bytes: framed.slice(i, i + n), waitDrain: true });
@@ -265,6 +291,12 @@ class TcpConnection implements TcpConnectionInfo {
  */
 export function listenTcp(link: RadioLink, opts: TcpListenOptions): Promise<TcpServerHandle> {
   const host = opts.host ?? '127.0.0.1';
+  let maxBuffered: number;
+  try {
+    maxBuffered = maxBufferedBytesOption('listenTcp', opts.maxBufferedBytes);
+  } catch (err) {
+    return Promise.reject(err);
+  }
   const conns: TcpConnection[] = [];
   const errors: unknown[] = [];
   const server: Server = createServer();
@@ -290,6 +322,7 @@ export function listenTcp(link: RadioLink, opts: TcpListenOptions): Promise<TcpS
         const i = conns.indexOf(c);
         if (i >= 0) conns.splice(i, 1);
       },
+      maxBuffered,
     );
     conns.push(conn);
   });

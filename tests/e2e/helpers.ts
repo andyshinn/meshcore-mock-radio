@@ -87,6 +87,13 @@ export interface E2e {
 const STEP_MS = 10;
 
 /**
+ * Per-test wall-clock budget for the meshcore-ts e2e suites. `until` moves fake time 10 ms per step, so a test that
+ * sits out a client timeout (20 s ADMIN_REPLY_TIMEOUT → ~2000 steps, plus the 40×GET_CHANNEL handshake) takes
+ * ~40-400 ms alone; Vitest's 5 s default left only ~12× headroom for a loaded CI runner or coverage.
+ */
+export const E2E_TIMEOUT_MS = 30_000;
+
+/**
  * radio — Hilltop (repeater) — Alice (companion); the radio knows both. Connects a meshcore-ts session over
  * `kind` and runs it through the handshake (DEVICE_QUERY → APP_START → GET_CONTACTS → 40 × GET_CHANNEL →
  * GET_BATT_AND_STORAGE → drain).

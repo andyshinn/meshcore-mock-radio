@@ -6,8 +6,20 @@
  * (src/crypto/constants.ts re-exports src/constants/packet.ts).
  */
 
-/** Package version. A plain constant: nothing is read at runtime. */
-export const VERSION = '0.0.0';
+import { createRequire } from 'node:module';
+
+/** Replaced with package.json `version` by the build (vite.config.ts) and by vitest.config.ts. */
+declare const __PKG_VERSION__: string | undefined;
+
+/**
+ * Package version: package.json `version`. The build inlines it (`__PKG_VERSION__`, re-read after the release job's
+ * `pnpm version`), so the published bundle reads nothing at runtime; running the TypeScript sources directly (tsx)
+ * falls back to reading ../package.json.
+ */
+export const VERSION: string =
+  typeof __PKG_VERSION__ === 'string'
+    ? __PKG_VERSION__
+    : (createRequire(import.meta.url)('../package.json') as { version: string }).version;
 
 export * from './clock/index.js';
 export * from './codec/index.js';

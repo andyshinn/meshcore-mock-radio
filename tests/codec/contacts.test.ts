@@ -241,6 +241,24 @@ describe('SEND_TXT_MSG (fw: L1132-1146)', () => {
     expect(errCodeOf(() => decodeCmd('02'))).toBe(ERR_CODE.UNSUPPORTED_CMD);
     expect(decodeCmd(`020000${TS_HEX}00010203040541`).text).toBe('A'); // exactly 14
   });
+  it('raw C-string bytes kept as textBytes when they are not valid UTF-8 (L1143-1146 raw char*, bcm:459 memcpy)', () => {
+    const cmd = decodeCmd(`020000${TS_HEX}000102030405${hexOf('hi')}e282007a`);
+    expect(cmd.text).toBe('hi\ufffd');
+    expect(cmd.textBytes).toEqual(fromHex('6869e282')); // cut at the NUL (L1146)
+    expect(decodeCmd(`020000${TS_HEX}000102030405efbbbf78`).textBytes).toEqual(fromHex('efbbbf78')); // BOM kept
+    expect(decodeCmd(`020000${TS_HEX}000102030405${hexOf('hi')}`).textBytes).toBeUndefined(); // valid → text only
+    expect(
+      encodeCmd({
+        type: 'SEND_TXT_MSG',
+        txtType: 0,
+        attempt: 0,
+        timestamp: TS,
+        pubKeyPrefix: PK,
+        text: 'x',
+        textBytes: fromHex('61ff'),
+      }),
+    ).toBe(`020000${TS_HEX}00010203040561ff`);
+  });
 });
 
 describe('SEND_CHANNEL_TXT_MSG (fw: L1178-1197)', () => {
@@ -259,6 +277,22 @@ describe('SEND_CHANNEL_TXT_MSG (fw: L1178-1197)', () => {
   });
   it('txt_type ≠ PLAIN → UNSUPPORTED_CMD (L1187-1188)', () => {
     expect(errCodeOf(() => decodeCmd(`030102${TS_HEX}${hexOf('x')}`))).toBe(ERR_CODE.UNSUPPORTED_CMD);
+  });
+  it('raw text bytes (explicit length) kept as textBytes when they are not valid UTF-8 (L1185, L1192; bcm:527-528)', () => {
+    const cmd = decodeCmd(`030000${TS_HEX}${hexOf('hi')}e282`);
+    expect(cmd.text).toBe('hi\ufffd');
+    expect(cmd.textBytes).toEqual(fromHex('6869e282'));
+    expect(decodeCmd(`030000${TS_HEX}${hexOf('hi')}007a`).textBytes).toBeUndefined(); // NUL round-trips
+    expect(
+      encodeCmd({
+        type: 'SEND_CHANNEL_TXT_MSG',
+        txtType: 0,
+        channelIdx: 1,
+        timestamp: TS,
+        text: 'x',
+        textBytes: fromHex('61ff'),
+      }),
+    ).toBe(`030001${TS_HEX}61ff`);
   });
 });
 

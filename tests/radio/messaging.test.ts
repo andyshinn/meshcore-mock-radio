@@ -84,7 +84,14 @@ function decryptFromRadio(h: TestHarness, packet: Packet): Uint8Array {
 
 function sendTxt(
   h: TestHarness,
-  o: { text?: string; attempt?: number; txtType?: number; timestamp?: number; prefix?: Uint8Array } = {},
+  o: {
+    text?: string;
+    textBytes?: Uint8Array;
+    attempt?: number;
+    txtType?: number;
+    timestamp?: number;
+    prefix?: Uint8Array;
+  } = {},
 ) {
   handlers.SEND_TXT_MSG?.(
     {
@@ -94,6 +101,7 @@ function sendTxt(
       timestamp: o.timestamp ?? 1_700_000_100,
       pubKeyPrefix: o.prefix ?? alice.publicKey.slice(0, 6),
       text: o.text ?? 'hello',
+      ...(o.textBytes ? { textBytes: o.textBytes } : {}),
     },
     h.ctx,
   );
@@ -169,6 +177,23 @@ describe('SEND_TXT_MSG (fw: companion_radio-MyMesh.cpp:1132-1177)', () => {
     expect(h.replies).toEqual([{ type: 'ERR', errCode: ERR_CODE.TABLE_FULL }]);
   });
 
+  it('raw textBytes go on the air unchanged; MAX_TEXT_LEN is checked on their strlen (fw: MyMesh.cpp:1143-1146, helpers-BaseChatMesh.cpp:452-459)', () => {
+    const h = makeTestContext();
+    withAlice(h);
+    // "hi" + a 3-byte character cut after 2 bytes: firmware memcpy's 4 bytes, not U+FFFD.
+    sendTxt(h, { text: 'hi\ufffd', textBytes: Uint8Array.of(0x68, 0x69, 0xe2, 0x82), timestamp: 9 });
+    const plain = decryptFromRadio(h, h.transmits[0]?.packet as Packet);
+    expect(plain.subarray(5, 10)).toEqual(Uint8Array.of(0x68, 0x69, 0xe2, 0x82, 0));
+    const ack = u32(sha256Truncated(4, plain.subarray(0, 9), h.identity.publicKey));
+    expect(h.replies[0]).toMatchObject({ type: 'SENT', expectedAck: ack });
+    // 159 'a' + a lone lead byte: strlen 160 ≤ MAX_TEXT_LEN, so firmware sends it (the U+FFFD re-encode would be 162).
+    const long = new Uint8Array(160).fill(0x61);
+    long[159] = 0xc3;
+    sendTxt(h, { text: `${'a'.repeat(159)}\ufffd`, textBytes: long });
+    expect(h.replies[1]).toMatchObject({ type: 'SENT' });
+    expect(decryptFromRadio(h, h.transmits[1]?.packet as Packet).subarray(5, 165)).toEqual(long);
+  });
+
   it('CLI_DATA uses the radio RTC (unique) and expects no ACK (fw: :1149-1152)', () => {
     const h = makeTestContext();
     withAlice(h);
@@ -212,6 +237,27 @@ describe('SEND_CHANNEL_TXT_MSG (fw: companion_radio-MyMesh.cpp:1178-1197, helper
     const text = plain.slice(5);
     const nul = text.indexOf(0);
     expect(nul < 0 ? text.length : nul).toBe(160);
+  });
+
+  it('raw textBytes are copied into the plaintext unchanged (fw: helpers-BaseChatMesh.cpp:527-528 memcpy)', () => {
+    const h = makeTestContext({ channels: [PUBLIC], prefs: { nodeName: 'Base' } });
+    handlers.SEND_CHANNEL_TXT_MSG?.(
+      {
+        type: 'SEND_CHANNEL_TXT_MSG',
+        txtType: 0,
+        channelIdx: 0,
+        timestamp: 1,
+        text: 'hi\ufffd',
+        textBytes: Uint8Array.of(0x68, 0x69, 0xe2, 0x82),
+      },
+      h.ctx,
+    );
+    const plain = groupDecrypt(
+      PUBLIC.secret,
+      (h.transmits[0] as TestHarness['transmits'][0]).packet.payload.slice(1),
+    ) as Uint8Array;
+    const prefix = new TextEncoder().encode('Base: ');
+    expect(plain.subarray(5, 5 + prefix.length + 5)).toEqual(Uint8Array.of(...prefix, 0x68, 0x69, 0xe2, 0x82, 0));
   });
 
   it('non-PLAIN → ERR UNSUPPORTED_CMD; bad index → ERR NOT_FOUND; an empty slot still sends (zero key, like getChannel)', () => {

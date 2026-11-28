@@ -18,7 +18,7 @@
 import { CMD, COMPANION_LIMITS, PUSH, RESP } from '../constants/companion.js';
 import { MAX_PATH_SIZE, TXT_TYPE } from '../constants/packet.js';
 import { isValidPathLen } from '../packet/path.js';
-import { ByteReader, type ByteWriter } from '../util/bytes.js';
+import { ByteReader, type ByteWriter, bytesEqual } from '../util/bytes.js';
 import {
   cmdFrameLen,
   emptyFrame,
@@ -70,6 +70,16 @@ function zeroFilled(r: ByteReader, n: number): ByteReader {
 /** Remaining bytes as UTF-8 without stopping at NUL (firmware copies an explicit length). */
 function utf8All(r: ByteReader): string {
   return new TextDecoder().decode(r.rest());
+}
+
+/**
+ * Decoded text plus the raw bytes when they do not survive a UTF-8 round trip (invalid sequences such as a
+ * character cut at a byte limit, or a leading BOM that TextDecoder strips). Firmware memcpy's the frame bytes
+ * onto the air unchanged, so handlers must send `textBytes` when present (same scheme as SEND_LOGIN passwordBytes).
+ */
+function rawText(raw: Uint8Array): { text: string; textBytes?: Uint8Array } {
+  const text = new TextDecoder().decode(raw);
+  return bytesEqual(new TextEncoder().encode(text), raw) ? { text } : { text, textBytes: raw.slice() };
 }
 
 function commandCodec<T extends { type: string }>(c: CommandCodec<T>): CommandCodec<T> {
@@ -153,6 +163,13 @@ export interface SendTxtMsgCommand {
   pubKeyPrefix: Uint8Array;
   /** Message text; firmware NUL-terminates at frame end, so decoding stops at the first NUL (L1146). */
   text: string;
+  /**
+   * The raw C-string bytes of the text (up to the first NUL). Firmware memcpy's them unchanged into the TXT_MSG
+   * (fw: companion_radio-MyMesh.cpp:1143-1146, helpers-BaseChatMesh.cpp:452-459), valid UTF-8 or not, and checks
+   * MAX_TEXT_LEN against their strlen. Decode sets it only when the bytes do not survive a UTF-8 round trip
+   * through `text`; encode writes it instead of `text`.
+   */
+  textBytes?: Uint8Array;
 }
 
 /** CMD_SEND_CHANNEL_TXT_MSG (3). No length guard. fw: companion_radio-MyMesh.cpp:1178-1197 */
@@ -164,6 +181,12 @@ export interface SendChannelTxtMsgCommand {
   timestamp: number;
   /** Text, `len - 7` raw bytes passed with explicit length (fw: companion_radio-MyMesh.cpp:1192). */
   text: string;
+  /**
+   * The raw text bytes (explicit length, NULs included). Firmware memcpy's them into the GRP_TXT plaintext
+   * (fw: helpers-BaseChatMesh.cpp:527-528). Decode sets it only when the bytes do not survive a UTF-8 round trip
+   * through `text`; encode writes it instead of `text`.
+   */
+  textBytes?: Uint8Array;
 }
 
 /** CMD_GET_CONTACTS (4). fw: companion_radio-MyMesh.cpp:1238-1258 */
@@ -320,8 +343,11 @@ export const sendTxtMsgCodec = commandCodec<SendTxtMsgCommand>({
     const attempt = r.u8(); // fw: companion_radio-MyMesh.cpp:1135
     const timestamp = r.u32(); // fw: companion_radio-MyMesh.cpp:1136-1138
     const pubKeyPrefix = r.bytes(PREFIX_SIZE); // fw: companion_radio-MyMesh.cpp:1139-1140
-    const text = r.utf8Rest(); // text[tlen] = 0, then used as a C string. fw: companion_radio-MyMesh.cpp:1143-1146
-    return { type: 'SEND_TXT_MSG', txtType, attempt, timestamp, pubKeyPrefix, text };
+    const rest = r.rest();
+    const nul = rest.indexOf(0);
+    // text[tlen] = 0, then used as a C string (raw bytes). fw: companion_radio-MyMesh.cpp:1143-1146
+    const body = rawText(nul >= 0 ? rest.subarray(0, nul) : rest);
+    return { type: 'SEND_TXT_MSG', txtType, attempt, timestamp, pubKeyPrefix, ...body };
   },
   encode(cmd, w) {
     if (!(cmd.pubKeyPrefix instanceof Uint8Array) || cmd.pubKeyPrefix.length < PREFIX_SIZE) {
@@ -329,7 +355,8 @@ export const sendTxtMsgCodec = commandCodec<SendTxtMsgCommand>({
     }
     w.u8(cmd.txtType).u8(cmd.attempt).u32(cmd.timestamp);
     w.bytes(cmd.pubKeyPrefix.subarray(0, PREFIX_SIZE));
-    w.utf8(cmd.text);
+    if (cmd.textBytes) w.bytes(cmd.textBytes);
+    else w.utf8(cmd.text);
   },
 });
 
@@ -345,11 +372,13 @@ export const sendChannelTxtMsgCodec = commandCodec<SendChannelTxtMsgCommand>({
     if (txtType !== TXT_TYPE.PLAIN) {
       throw CodecError.unsupported(`SEND_CHANNEL_TXT_MSG: txt_type ${txtType} is not PLAIN`); // fw: companion_radio-MyMesh.cpp:1187-1188
     }
-    const text = utf8All(z); // explicit length len - i. fw: companion_radio-MyMesh.cpp:1185, :1192
-    return { type: 'SEND_CHANNEL_TXT_MSG', txtType, channelIdx, timestamp, text };
+    const body = rawText(z.rest()); // explicit length len - i, raw bytes. fw: companion_radio-MyMesh.cpp:1185, :1192
+    return { type: 'SEND_CHANNEL_TXT_MSG', txtType, channelIdx, timestamp, ...body };
   },
   encode(cmd, w) {
-    w.u8(cmd.txtType).u8(cmd.channelIdx).u32(cmd.timestamp).utf8(cmd.text);
+    w.u8(cmd.txtType).u8(cmd.channelIdx).u32(cmd.timestamp);
+    if (cmd.textBytes) w.bytes(cmd.textBytes);
+    else w.utf8(cmd.text);
   },
 });
 

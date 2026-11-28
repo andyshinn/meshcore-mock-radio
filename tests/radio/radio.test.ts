@@ -2,10 +2,11 @@
  * MockRadio end to end on a real World + VirtualClock: dispatch rules (docs/M2-CONTRACTS.md §3.6), frame log,
  * connections/pushes, reboot, RX log, self advert scoping, knows(), strict mode and stop().
  */
+import net from 'node:net';
 import { describe, expect, it } from 'vitest';
 import { VirtualClock } from '../../src/clock/virtual.js';
 import { CodecError, type Command, decodeFrame, encodeCommand, type Frame } from '../../src/codec/index.js';
-import { ERR_CODE, PUSH } from '../../src/constants/companion.js';
+import { ERR_CODE, PUSH, RESP } from '../../src/constants/companion.js';
 import { ADV_TYPE, PAYLOAD_TYPE, ROUTE_TYPE } from '../../src/constants/packet.js';
 import { calcTransportCode } from '../../src/crypto/hash.js';
 import { createIdentity } from '../../src/crypto/identity.js';
@@ -499,6 +500,25 @@ describe('transports', () => {
     ]);
   });
 
+  it('stop() is memoised: a concurrent second call and world.stop() wait for the listeners to close', async () => {
+    const world = makeWorld();
+    const radio = world.radio();
+    const h = await radio.listen({ tcp: 0 });
+    const sock = net.connect(h.tcp?.port as number, '127.0.0.1');
+    sock.on('error', () => {});
+    await new Promise((r) => sock.once('connect', r));
+    let firstDone = false;
+    const first = radio.stop().then(() => {
+      firstDone = true;
+    });
+    const second = radio.stop();
+    expect(radio.stop()).toBe(second);
+    await world.stop();
+    expect(firstDone).toBe(true); // closing a TCP listener needs I/O turns; an early return would beat it
+    await Promise.all([first, second]);
+    sock.destroy();
+  });
+
   it('tcp: listen and close through the handle', async () => {
     const world = makeWorld();
     const radio = world.radio();
@@ -506,5 +526,32 @@ describe('transports', () => {
     expect(h.tcp?.port).toBeGreaterThan(0);
     await radio.stop();
     expect(h.tcp?.connections).toEqual([]);
+  });
+});
+
+describe('raw client text bytes (fw: companion_radio-MyMesh.cpp:1143-1146, :1185-1192)', () => {
+  it('SEND_TXT_MSG / SEND_CHANNEL_TXT_MSG that are not valid UTF-8 reach the peer radio byte for byte', async () => {
+    const world = makeWorld();
+    const base = world.radio({ name: 'Base' });
+    const bob = world.radio({ id: 'bob', name: 'Bob' });
+    world.link(base, bob, { snr: 5, rssi: -80 });
+    base.knows(bob);
+    bob.knows(base);
+    const conn = fakeConn(base);
+    const cut = Uint8Array.of(0x68, 0x69, 0xe2, 0x82); // "hi" + a 3-byte character cut after 2 bytes
+    const ts = Uint8Array.of(0, 0, 0, 0x69);
+    // SEND_TXT_MSG: code, txt_type, attempt, timestamp, pubkey prefix[6], text (fw: :1134-1146)
+    await base.handleFrame(concatBytes(Uint8Array.of(2, 0, 0), ts, bob.publicKey.subarray(0, 6), cut), conn);
+    // SEND_CHANNEL_TXT_MSG on the default Public channel 0 (fw: :1180-1192)
+    await base.handleFrame(concatBytes(Uint8Array.of(3, 0, 0), ts, cut), conn);
+    expect(conn.frames.map((f) => f.type)).toEqual(['SENT', 'OK']);
+    await world.advance('5s');
+    // queued frames are stored encoded: CONTACT_MSG_RECV (7) and CHANNEL_MSG_RECV (8), text last (fw: :461-466, :577-582)
+    const [dm, ch] = bob.state.offlineQueue;
+    expect(dm?.[0]).toBe(RESP.CONTACT_MSG_RECV);
+    expect(dm?.subarray(dm.length - cut.length)).toEqual(cut);
+    const chText = concatBytes(new TextEncoder().encode('Base: '), cut);
+    expect(ch?.[0]).toBe(RESP.CHANNEL_MSG_RECV);
+    expect(ch?.subarray(ch.length - chText.length)).toEqual(chText);
   });
 });

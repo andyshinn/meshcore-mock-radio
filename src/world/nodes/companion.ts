@@ -83,10 +83,15 @@ export class CompanionNode extends BaseNode<CompanionEvents, CompanionPeer, Reso
   /** Channels this node can read/post, resolved (`resolveChannel`). */
   readonly channels: ResolvedChannel[] = [];
   readonly options: Readonly<CompanionOptions>;
-  /** Every DM received (all text types), in order. */
+  /** Every DM received (all text types), in order; the newest `inboxLimit` are kept. */
   readonly messages: ReceivedText[] = [];
-  /** Every channel post received, in order. */
+  /** Every channel post received, in order; the newest `inboxLimit` are kept. */
   readonly channelMessages: ReceivedChannelText[] = [];
+  /**
+   * Bound on `messages` and `channelMessages` (oldest dropped first, applied on the next receive). Default
+   * `opts.inboxLimit ?? Infinity`. Mutable.
+   */
+  inboxLimit: number;
 
   private readonly peers = new Map<string, CompanionPeer>();
   private readonly explicitPeers = new Set<string>();
@@ -95,7 +100,15 @@ export class CompanionNode extends BaseNode<CompanionEvents, CompanionPeer, Reso
   constructor(world: WorldPort, opts: CompanionOptions = {}) {
     super(world, 'companion', opts, { name: (_identity, id) => id });
     this.options = opts;
+    this.inboxLimit = opts.inboxLimit ?? Number.POSITIVE_INFINITY;
     for (const c of opts.channels ?? ['Public']) this.channels.push(resolveChannel(c));
+  }
+
+  /** Append to an inbox and drop the oldest entries beyond `inboxLimit`. */
+  private pushBounded<T>(inbox: T[], item: T): void {
+    inbox.push(item);
+    const limit = Math.max(0, Math.floor(this.inboxLimit));
+    if (inbox.length > limit) inbox.splice(0, inbox.length - limit);
   }
 
   /** Add explicit peers (used when `knowsAll` is false; harmless otherwise). */
@@ -351,7 +364,7 @@ export class CompanionNode extends BaseNode<CompanionEvents, CompanionPeer, Reso
   }
 
   private record(m: ReceivedText): void {
-    this.messages.push(m);
+    this.pushBounded(this.messages, m);
     this.emit('message', m);
   }
 
@@ -400,7 +413,7 @@ export class CompanionNode extends BaseNode<CompanionEvents, CompanionPeer, Reso
       rx: inbound.rx,
     };
     if (g.sender !== undefined) m.sender = g.sender;
-    this.channelMessages.push(m);
+    this.pushBounded(this.channelMessages, m);
     this.emit('channelMessage', m);
   }
 

@@ -31,10 +31,13 @@ export class ScenarioValidationError extends Error {
   }
 }
 
-/** `"/steps/2/dm/to (step 2, line 14:9): unknown node "bob""` */
+/**
+ * `"/steps/2/dm/to (step 3, line 14:9): unknown node "bob""`. The JSON pointer is 0-based; "step N" counts from 1, like
+ * serve's step log and `ScenarioStepError` messages.
+ */
 export function formatIssue(issue: ValidationIssue): string {
   const where: string[] = [];
-  if (issue.stepIndex !== undefined) where.push(`step ${issue.stepIndex}`);
+  if (issue.stepIndex !== undefined) where.push(`step ${issue.stepIndex + 1}`);
   if (issue.line !== undefined) where.push(`line ${issue.line}${issue.column !== undefined ? `:${issue.column}` : ''}`);
   return `${issue.path || '/'}${where.length ? ` (${where.join(', ')})` : ''}: ${issue.message}`;
 }

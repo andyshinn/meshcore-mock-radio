@@ -507,6 +507,26 @@ describe('SensorNode CLI text (fw: simple_sensor-SensorMesh.cpp:642-700, :416-52
     await w.advance('3s');
     expect(client.got).toHaveLength(1);
   });
+
+  it('replay guard: sender_timestamp must exceed last_timestamp — equal or older is dropped (fw: :647)', async () => {
+    const { w, client, sensor } = await loggedIn();
+    const runs: string[] = [];
+    sensor.cliHandler = (cmd) => {
+      runs.push(cmd);
+      return 'ok';
+    };
+    client.txt(sensor, T0 + 10, TXT_TYPE.CLI_DATA, 'a');
+    await w.advance('3s');
+    expect(client.got).toHaveLength(1);
+    // different text so the packet hash differs (not deduped by the router, fw: Mesh.cpp:141)
+    client.txt(sensor, T0 + 10, TXT_TYPE.CLI_DATA, 'b'); // equal: no retry notion on the sensor
+    client.txt(sensor, T0 + 9, TXT_TYPE.CLI_DATA, 'c');
+    client.txt(sensor, T0, TXT_TYPE.CLI_DATA, 'd'); // the login timestamp itself
+    await w.advance('3s');
+    expect(client.got).toHaveLength(1);
+    expect(runs).toEqual(['a']);
+    expect(sensor.clients[0]?.lastTimestamp).toBe(T0 + 10);
+  });
 });
 
 describe('SensorNode node discovery (fw: simple_sensor-SensorMesh.cpp:715-743)', () => {

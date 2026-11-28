@@ -174,6 +174,12 @@ export class RepeaterNode extends BaseNode<RepeaterEvents, ClientInfo> {
   pendingIdentity: Identity | undefined;
 
   private readonly heard = new Set<string>();
+  /**
+   * `recv_pkt_region` per received packet, fixed at receive time (fw: simple_repeater-MyMesh.cpp:556-568 sets it in
+   * `onRecvPacket` BEFORE `Mesh::onRecvPacket` dispatches), so a remote `region …` command does not change the scope
+   * of its own reply (fw: :413-419) or the forward decision (fw: :440-443).
+   */
+  private readonly recvPktRegion = new WeakMap<Packet, RegionEntry | undefined>();
   private contextValue: RepeaterContext | undefined;
   /** Bumped by every `reboot()` so a superseded reboot's "online" timer does nothing. */
   private rebootGeneration = 0;
@@ -424,7 +430,10 @@ export class RepeaterNode extends BaseNode<RepeaterEvents, ClientInfo> {
 
   // ---- firmware plumbing -------------------------------------------------------------------------
 
-  /** `recv_pkt_region` for a received packet (fw: simple_repeater-MyMesh.cpp:556-568). */
+  /**
+   * `recv_pkt_region` for a packet as the region map stands now (fw: simple_repeater-MyMesh.cpp:556-568). Replies and
+   * forwarding use the value saved when the packet was received (`receivedRegion`).
+   */
   regionOf(packet: Packet): RegionEntry | undefined {
     const map = this.state.regions;
     if (packet.routeType === ROUTE_TYPE.TRANSPORT_FLOOD) {
@@ -435,6 +444,11 @@ export class RepeaterNode extends BaseNode<RepeaterEvents, ClientInfo> {
       return map.wildcard.flags & REGION_DENY_FLOOD ? undefined : map.wildcard; // fw: :559-564
     }
     return undefined; // fw: :565-567
+  }
+
+  /** `recv_pkt_region` as saved by `logRx` when `packet` arrived (fw: :556-568); live `regionOf` for any other packet. */
+  private receivedRegion(packet: Packet): RegionEntry | undefined {
+    return this.recvPktRegion.has(packet) ? this.recvPktRegion.get(packet) : this.regionOf(packet);
   }
 
   /**
@@ -458,7 +472,7 @@ export class RepeaterNode extends BaseNode<RepeaterEvents, ClientInfo> {
   /** `sendFloodReply` (fw: simple_repeater-MyMesh.cpp:413-432). */
   private sendFloodReply(packet: Packet, delayMs: number, pathHashSize: PathHashSize, request: InboundPacket): void {
     const map = this.state.regions;
-    const region = this.regionOf(request.packet);
+    const region = this.receivedRegion(request.packet); // fw: :414-416 the saved recv_pkt_region
     const isWildcard = region !== undefined && region.id === 0; // fw: :415
     const reqKey = region !== undefined && !isWildcard ? map.transportKeyFor(region) : undefined; // fw: :416-417
     const defaultKey = this.defaultScopeKey();
@@ -517,7 +531,7 @@ export class RepeaterNode extends BaseNode<RepeaterEvents, ClientInfo> {
     if (isFloodHopLimitExceeded(packet, prefs.floodMax, prefs.floodMaxUnscoped, prefs.floodMaxAdvert)) {
       return false; // fw: :436-439
     }
-    if (this.regionOf(packet) === undefined) return false; // fw: :440-443 unknown transport code / wildcard denied
+    if (this.receivedRegion(packet) === undefined) return false; // fw: :440-443 unknown transport code / wildcard denied
     if (prefs.loopDetect !== 0) {
       const maximums = LOOP_DETECT_MAXIMUMS[prefs.loopDetect] ?? (LOOP_DETECT_MAXIMUMS[3] as readonly number[]); // fw: :445-452
       if (isLooped(packet, this.publicKey, maximums)) return false; // fw: :453-456
@@ -526,10 +540,13 @@ export class RepeaterNode extends BaseNode<RepeaterEvents, ClientInfo> {
   }
 
   /**
-   * Remember heard packet hashes (bounded) so `onTransmitted` can tell relays from own sends; Dispatcher
-   * `rx_air_time += getEstAirtimeFor(len)` (fw: Dispatcher.cpp:205-209) for GET_STATUS.
+   * Save `recv_pkt_region`; remember heard packet hashes (bounded) so `onTransmitted` can tell relays from own
+   * sends; Dispatcher `rx_air_time += getEstAirtimeFor(len)` (fw: Dispatcher.cpp:205-209) for GET_STATUS.
    */
   protected override logRx(inbound: InboundPacket): void {
+    // MyMesh::onRecvPacket runs right after Dispatcher logRx for every parsed copy (fw: Dispatcher.cpp:238-262,
+    // simple_repeater-MyMesh.cpp:556-568): save recv_pkt_region before any handler runs.
+    this.recvPktRegion.set(inbound.packet, this.regionOf(inbound.packet));
     const h = toHex(calculatePacketHash(inbound.packet));
     this.heard.delete(h);
     this.heard.add(h);

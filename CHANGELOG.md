@@ -15,11 +15,12 @@ First release. MeshCore firmware v1.18.0 is the reference (vendored under docs/f
   `SEND_STATUS_REQ`, `SEND_TELEMETRY_REQ` (remote and self), `SEND_BINARY_REQ`, `SEND_PATH_DISCOVERY_REQ`,
   `SEND_TRACE_PATH`, `LOGOUT`, `SEND_RAW_DATA`, `SEND_CONTROL_DATA`, `SEND_CHANNEL_DATA`, `SEND_RAW_PACKET`,
   `RUN_CLI_COMMAND` (the companion CLI), with LOGIN_SUCCESS / LOGIN_FAIL, STATUS / TELEMETRY / BINARY responses,
-  TRACE_DATA, CONTROL_DATA and RAW_DATA pushes; inbound remote CLI for REMOTE_CLI contacts.
+  TRACE_DATA, CONTROL_DATA and RAW_DATA pushes; inbound remote CLI for REMOTE_CLI contacts. Text commands send the
+  frame's text bytes unchanged, invalid UTF-8 included, like firmware.
 - **Firmware profiles**: `fw-1.18` (default) and `fw-1.17` (`createWorld({ profile })`), with the confirmed
   behaviour differences as named switches (`companionFeatures`, `repeaterProfile`, `sensorProfile`).
 - **World**: a simulated mesh medium (links with SNR / RSSI / jitter / loss / latency, virtual / real / Vitest
-  clocks, seeded determinism, `world.onAir` log, strict mode), companions, and repeaters that relay with
+  clocks, seeded determinism, `world.onAir` log, strict mode), companions (optional `inboxLimit`), and repeaters that relay with
   flood / direct routing, hop limits, regions and loop detection.
 - **Repeater remote admin** (simple_repeater): ACL, admin / guest / ACL logins (a wrong password gets silence),
   anonymous REGIONS / OWNER / BASIC requests (direct only), GET_STATUS, telemetry (CayenneLPP), ACL list,
@@ -32,9 +33,12 @@ First release. MeshCore firmware v1.18.0 is the reference (vendored under docs/f
   validated with line / column issues against a shipped draft-07 JSON Schema (`./scenario.schema.json`),
   `createWorldFromScenario`, `runScenario` (loop, stop, settle).
 - **Transports**: in-process, TCP (serial framing) and WebSocket (`radio.listen({ ws })`, frame or serial framing),
-  with fault injection.
+  with fault injection. A client that stops reading is dropped once its unread backlog passes `maxBufferedBytes`
+  (default `DEFAULT_MAX_BUFFERED_BYTES`, 1 MiB); WebSocket `close()` does not wait on such peers.
 - **`meshcore-mock-radio serve <scenario>`** (and `serve()`): the radio over TCP / WebSocket for a real app, with a
-  frame log and stdin commands (`dm`, `post`, `advert`, `reboot`, `cli`, `wait`, …).
+  frame log and stdin commands (`dm`, `post`, `advert`, `reboot`, `cli`, `wait`, …). Logs, warnings, errors and
+  companion inboxes are bounded by `retain`; `quit` / Ctrl-D on a terminal interrupt a running `wait`; a background
+  `serve … &` does not read the terminal; a closed stdout stops the log, not serve.
 - **`/vitest`**: `createMockRadioTest` fixtures (`world`, `radio`, `transport`, Vitest fake-timer clock),
   `toHaveReceivedCommand` / `toHavePushed` / `toHaveSentOnAir` matchers, failure transcripts, `createGlobalSetup` /
   `injectMockRadio`.
@@ -42,7 +46,8 @@ First release. MeshCore firmware v1.18.0 is the reference (vendored under docs/f
 - Interop tests with real clients: @andyshinn/meshcore-ts (in-process, TCP, WebSocket) and @liamcottle/meshcore.js
   (TCP); on-air bytes checked by @michaelhart/meshcore-decoder.
 - Project scaffolding: Vite library build (ESM-only, Node 22+) with tsc-emitted types, with `.`, `./vitest` and `./playwright` entry points.
-- `meshcore-mock-radio` CLI with `--help` / `--version`.
+- `meshcore-mock-radio` CLI with `--help` / `--version`; `VERSION` (and `--version`) is package.json's version,
+  inlined at build time.
 
 ### Not yet
 

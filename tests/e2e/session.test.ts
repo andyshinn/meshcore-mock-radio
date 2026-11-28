@@ -9,7 +9,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Frame } from '../../src/codec/index.js';
 import { toHex } from '../../src/util/bytes.js';
-import { connectE2e, type E2e, type E2eOptions, START_MS, type TransportKind } from './helpers.js';
+import { connectE2e, E2E_TIMEOUT_MS, type E2e, type E2eOptions, START_MS, type TransportKind } from './helpers.js';
 
 type FrameOf<K extends Frame['type']> = Extract<Frame, { type: K }>;
 
@@ -29,7 +29,7 @@ function out<K extends Frame['type']>(e: E2e, type: K): FrameOf<K>[] {
   return e.radio.frames.filter((f) => f.dir === 'out' && f.type === type).map((f) => f.frame as FrameOf<K>);
 }
 
-describe.each(['in-process', 'tcp'] as const)('meshcore-ts session over %s', (kind) => {
+describe.each(['in-process', 'tcp'] as const)('meshcore-ts session over %s', { timeout: E2E_TIMEOUT_MS }, (kind) => {
   it('handshake: DEVICE_QUERY → DEVICE_INFO, APP_START → SELF_INFO, contacts and channels synced', async () => {
     const e = await setup(kind);
     const { radio, session } = e;
@@ -251,7 +251,7 @@ describe.each(['in-process', 'tcp'] as const)('meshcore-ts session over %s', (ki
   });
 });
 
-describe.each(['in-process', 'tcp'] as const)('adverts and channel relays over %s', (kind) => {
+describe.each(['in-process', 'tcp'] as const)('adverts and channel relays over %s', { timeout: E2E_TIMEOUT_MS }, (kind) => {
   it('advert from an unknown node: auto-added (PUSH ADVERT) and fetched by meshcore-ts', async () => {
     const e = await setup(kind);
     const { world, radio, rpt, session } = e;

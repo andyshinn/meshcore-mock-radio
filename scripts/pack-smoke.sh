@@ -45,6 +45,17 @@ for f in package/schema/scenario.schema.json package/dist/index.js package/dist/
   tar -tzf "$TARBALL" | grep -qx "$f" || { echo "pack-smoke: $f missing from the tarball" >&2; exit 1; }
 done
 echo "ok   tarball has the schema and every entry point"
+# src/ does not ship, so declaration maps (../../src/*.ts) could never resolve for a consumer.
+if tar -tzf "$TARBALL" | grep -q '\.d\.ts\.map$'; then
+  echo "pack-smoke: the tarball ships .d.ts.map files pointing at src/, which is not published" >&2
+  exit 1
+fi
+# The shared library chunk is named for what it is (vite.config.ts), not after an arbitrary member module.
+if tar -tzf "$TARBALL" | grep -q '^package/dist/chunks/serve\.js$'; then
+  echo "pack-smoke: the shared chunk is still named after src/serve (dist/chunks/serve.js)" >&2
+  exit 1
+fi
+echo "ok   no unresolvable declaration maps; no misnamed shared chunk"
 
 step "Installing tarball into a fresh npm project"
 APP="$WORK/app"
@@ -69,12 +80,14 @@ const PEERS = { './vitest': 'vitest', './playwright': '@playwright/test' };
 let failed = false;
 
 const root = await import(PKG);
-if (typeof root.VERSION !== 'string') throw new Error('root export VERSION missing');
-console.log('ok   . (VERSION=' + root.VERSION + ', ' + Object.keys(root).length + ' exports)');
-
 const pkgJson = await import(PKG + '/package.json', { with: { type: 'json' } });
 if (pkgJson.default.name !== PKG) throw new Error('./package.json export mismatch');
 console.log('ok   ./package.json');
+// The build inlines package.json's version (vite.config.ts define), so a release's \`pnpm version <tag>\` reaches it.
+if (root.VERSION !== pkgJson.default.version) {
+  throw new Error('root VERSION ' + root.VERSION + ' != package.json version ' + pkgJson.default.version);
+}
+console.log('ok   . (VERSION=' + root.VERSION + ', ' + Object.keys(root).length + ' exports)');
 
 const schema = (await import(PKG + '/scenario.schema.json', { with: { type: 'json' } })).default;
 if (schema.\$id !== root.SCENARIO_SCHEMA_ID) throw new Error('./scenario.schema.json \$id mismatch: ' + schema.\$id);
@@ -177,7 +190,11 @@ HELP_OUT="$(npx --no-install "$BIN_NAME" --help)"
 sed 's/^/  /' <<<"$HELP_OUT"
 grep -q "Usage: $BIN_NAME" <<<"$HELP_OUT" || { echo "pack-smoke: --help output missing usage line" >&2; exit 1; }
 VERSION_OUT="$(npx --no-install "$BIN_NAME" --version)"
-[[ -n "$VERSION_OUT" ]] || { echo "pack-smoke: --version printed nothing" >&2; exit 1; }
+PKG_VERSION="$(node -p "require('./node_modules/$PKG_NAME/package.json').version")"
+[[ "$VERSION_OUT" == "$PKG_VERSION" ]] || {
+  echo "pack-smoke: --version printed '$VERSION_OUT', package.json says '$PKG_VERSION'" >&2
+  exit 1
+}
 echo "ok   $BIN_NAME --help / --version ($VERSION_OUT)"
 
 step "pack smoke test passed"
