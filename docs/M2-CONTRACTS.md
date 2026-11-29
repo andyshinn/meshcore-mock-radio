@@ -113,7 +113,7 @@ Every node (radio included) has: `id`, `kind`, `name` (mutable), `identity`, `pu
 `meshStats`, events `online | offline | rx | tx | error` (+ per-model events).
 
 `NodeRtc` (implemented): `now()` unix s, `nowMs()`, `nowUnique()` (fw: MeshCore.h:119-125), `set(secs)`,
-`offsetMs`, `skew`, `resolve(t)`. Options `{ offset?: Duration, skew?: number, epoch?: number }`.
+`resetUnique()` (reboot: `last_unique` is RAM, fw: MeshCore.h:99-101), `offsetMs`, `skew`, `resolve(t)`. Options `{ offset?: Duration, skew?: number, epoch?: number }`.
 **Timestamp convention** for `sentAt` / `timestamp` options: a number ≥ 1 000 000 000 is absolute unix seconds;
 any smaller number or a string is a `Duration` relative to the node RTC (`'-90s'`).
 
@@ -128,6 +128,7 @@ class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry> implem
   readonly state: RadioState;
   readonly frames: readonly FrameLogEntry[];
   knows(...nodes: NodeRef[]): this;
+  hears(node: NodeRef, opts?: HearsOptions): this;            // post-0.1: the node's advert via the on-air receive path
   connectInProcess(opts?: InProcessOptions): InProcessTransport;
   listen(opts: ListenOptions): Promise<ListenHandle>;         // { tcp?: number | TcpListenOptions; ws?: … (M3) }
   get connections(): readonly ClientConnection[]; isConnected(): boolean;
@@ -416,7 +417,8 @@ Until M3, the commands in the last row hit dispatch rule 3 (ERR UNSUPPORTED_CMD 
 
 ### 3.9 Expectations and frame log (radio-core: `src/testing/**`)
 
-`src/testing/frameLog.ts` (append-only log, `'frame'` event) and `src/testing/expect.ts` (`matchesPartial(value,
+`src/testing/frameLog.ts` (append-only log, `'frame'` event, `mark(label?)` "since" markers read by failure
+transcripts; `src/testing/frameRuns.ts` collapses repeated runs for them) and `src/testing/expect.ts` (`matchesPartial(value,
 matcher)` per `DeepPartial` rules — Uint8Array byte-wise, plain objects recursive, arrays element-wise with equal
 length, else `Object.is`; predicate functions allowed). Claim bookkeeping per radio and family (`commands`;
 `frames` shared by `waitForPush`/`waitForFrame`): `since: 'unclaimed'` (default) matches the earliest unclaimed

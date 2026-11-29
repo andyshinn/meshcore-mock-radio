@@ -7,10 +7,10 @@
  * modules in src/world/repeater/ with `this.context`.
  */
 import { parseDuration } from '../../clock/duration.js';
+import type { Duration } from '../../clock/types.js';
 import { ADV_TYPE, PAYLOAD_TYPE, PUB_KEY_SIZE, ROUTE_TYPE } from '../../constants/packet.js';
 import { calcTransportCode } from '../../crypto/hash.js';
 import type { Identity } from '../../crypto/identity.js';
-import { createSelfAdvert } from '../../mesh/chat.js';
 import type { AdvertRecv, InboundPacket, PathRecv, PeerMatch } from '../../mesh/types.js';
 import { calculatePacketHash, isRouteFlood, type Packet, pathHashCount } from '../../packet/packet.js';
 import type { PathHashSize } from '../../packet/path.js';
@@ -368,12 +368,15 @@ export class RepeaterNode extends BaseNode<RepeaterEvents, ClientInfo> {
   /**
    * `board.reboot()`: go offline now, emit `'reboot'`, `rebootRepeaterState` + `mesh.reset()` (queued replies are
    * lost, late `{ reply, delay }` / promise replies too), come back online after `delay` (default `rebootDelayMs`),
-   * then a zero-hop self advert after 16 s (fw: simple_repeater-main.cpp:119). `clockReset` sets the RTC to 1715770351 first (`clkreboot`,
-   * fw: helpers-CommonCLI.cpp:198-201). A staged `pendingIdentity` becomes the identity.
+   * then a zero-hop self advert after 16 s (fw: simple_repeater-main.cpp:119). `clockReset` sets the RTC to
+   * 1715770351 first (`clkreboot`, fw: helpers-CommonCLI.cpp:198-201). `getCurrentTimeUnique()`'s RAM `last_unique`
+   * restarts at 0, so login / CLI reply timestamps follow the RTC again (fw: MeshCore.h:99-101). A staged
+   * `pendingIdentity` becomes the identity.
    */
   reboot(opts: { delay?: number | string; clockReset?: boolean } = {}): void {
     const delay = opts.delay !== undefined ? Math.max(0, parseDuration(opts.delay)) : this.rebootDelayMs;
     if (opts.clockReset) this.rtc.set(REPEATER_DEFAULTS.clockResetEpoch);
+    this.rtc.resetUnique(); // RAM `last_unique` restarts at 0 (fw: MeshCore.h:99-101)
     this.offline();
     this.emit('reboot');
     this.deferred.cancelAll(); // late replies live in RAM, like the outbound queue `mesh.reset()` drops
@@ -403,6 +406,12 @@ export class RepeaterNode extends BaseNode<RepeaterEvents, ClientInfo> {
     return c;
   }
 
+  /** App data from the prefs (`syncAdvertFields`) before building (fw: simple_repeater-MyMesh.cpp:379-384). */
+  override buildAdvert(timestamp?: number | Duration): ReturnType<BaseNode['buildAdvert']> {
+    this.syncAdvertFields();
+    return super.buildAdvert(timestamp);
+  }
+
   /**
    * Self advert (fw: simple_repeater-MyMesh.cpp:379-384 createSelfAdvert, :1033-1044 sendSelfAdvertisement):
    * app data from the prefs (`nodeName`, location per `advertLocPolicy`, fw: helpers-CommonCLI.cpp:170-181); a flood
@@ -410,16 +419,9 @@ export class RepeaterNode extends BaseNode<RepeaterEvents, ClientInfo> {
    * and uses `prefs.pathHashMode + 1` byte hashes.
    */
   override advert(opts: AdvertOptions = {}): OnAirEntry | undefined {
-    this.syncAdvertFields();
     const defaultKey = this.defaultScopeKey();
     if (opts.flood === false || !defaultKey) return super.advert(opts);
-    // fw: Mesh.cpp:404-438 createAdvert stamps `_rtc->getCurrentTime()`
-    const packet = createSelfAdvert(this.identity, {
-      advType: this.advertType(),
-      name: this.name,
-      ...(this.location ? { location: this.location } : {}),
-      timestamp: this.rtc.resolve(opts.timestamp),
-    });
+    const packet = this.buildAdvert(opts.timestamp)?.packet;
     if (!packet) {
       this.world.warn(this.id, 'advert failed to build');
       return undefined;

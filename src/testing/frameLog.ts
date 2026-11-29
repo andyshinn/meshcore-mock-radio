@@ -16,9 +16,20 @@ export type FrameLogEvents = {
 /** What `FrameLog.append` needs; `seq` and `at` are assigned by the log. */
 export type FrameLogInput = Omit<FrameLogEntry, 'seq' | 'at'>;
 
+/** A point in the log set by {@link FrameLog.mark}: frames with `seq > mark.seq` came after it. */
+export interface FrameLogMark {
+  /** `lastSeq` when the mark was set (0 before any frame). */
+  readonly seq: number;
+  /** `clock.now()` when the mark was set. */
+  readonly at: number;
+  readonly label?: string;
+}
+
 export class FrameLog extends EventEmitter<FrameLogEvents> {
   /** Every entry, oldest first. Never mutated except by `append` and `trim` (which drops the oldest). */
   readonly entries: FrameLogEntry[] = [];
+  /** Every {@link mark}, oldest first. */
+  readonly marks: FrameLogMark[] = [];
 
   constructor(private readonly clock: Pick<Clock, 'now'>) {
     super();
@@ -27,6 +38,23 @@ export class FrameLog extends EventEmitter<FrameLogEvents> {
   /** Seq of the newest entry (0 when empty). */
   get lastSeq(): number {
     return this.entries.length === 0 ? 0 : (this.entries[this.entries.length - 1] as FrameLogEntry).seq;
+  }
+
+  /** The newest {@link mark}, if any. */
+  get lastMark(): FrameLogMark | undefined {
+    return this.marks[this.marks.length - 1];
+  }
+
+  /**
+   * Set a "since" marker after the newest frame, e.g. once a test's setup (client handshake) is done. Failure
+   * transcripts then show only the frames after the latest mark, with a note of how many earlier ones were hidden
+   * (`TranscriptOptions.since: 'start'` shows them all, each mark as a divider line). Returns the mark.
+   */
+  mark(label?: string): FrameLogMark {
+    const mark: FrameLogMark =
+      label === undefined ? { seq: this.lastSeq, at: this.clock.now() } : { seq: this.lastSeq, at: this.clock.now(), label };
+    this.marks.push(mark);
+    return mark;
   }
 
   /** Append, assign `seq` (1-based) and `at` (`clock.now()`), emit `'frame'`. Returns the stored entry. */
@@ -59,10 +87,15 @@ export class FrameLog extends EventEmitter<FrameLogEvents> {
   }
 }
 
-/** JSON-ish rendering where byte arrays print as hex and bigint as decimal; for messages and transcripts. */
+/**
+ * JSON-ish rendering where byte arrays (`Buffer`s included) print as hex and bigint as decimal; for messages and
+ * transcripts.
+ */
 export function describeValue(value: unknown): string {
   return (
-    JSON.stringify(value, (_k, v: unknown) => {
+    JSON.stringify(value, function (this: Record<string, unknown>, k: string, raw: unknown) {
+      // `raw` has been through `Buffer#toJSON` already; the holder still has the Buffer itself.
+      const v = this[k] instanceof Uint8Array ? this[k] : raw;
       if (v instanceof Uint8Array) return `0x${toHex(v)}`;
       if (typeof v === 'bigint') return v.toString();
       if (typeof v === 'function') return `[Function${v.name ? ` ${v.name}` : ''}]`;

@@ -23,7 +23,7 @@ import {
 } from '../codec/index.js';
 import type { CodecContext } from '../codec/types.js';
 import { COMPANION_LIMITS, isPushCode } from '../constants/companion.js';
-import { ADV_TYPE, OUT_PATH_UNKNOWN, PAYLOAD_TYPE } from '../constants/packet.js';
+import { ADV_TYPE, OUT_PATH_UNKNOWN, PAYLOAD_TYPE, ROUTE_TYPE } from '../constants/packet.js';
 import { calcTransportCode } from '../crypto/hash.js';
 import type { Identity } from '../crypto/identity.js';
 import { createSelfAdvert, resolveChannel } from '../mesh/index.js';
@@ -54,6 +54,7 @@ import type {
   WsServerHandle,
 } from '../transports/types.js';
 import { listenWs } from '../transports/ws.js';
+import { bytesEqual, concatBytes } from '../util/bytes.js';
 import { BaseNode } from '../world/node.js';
 import type { NodeKind, NodeRef, WorldPort } from '../world/types.js';
 import { estAirtimeMs } from './airtime.js';
@@ -61,8 +62,10 @@ import type { RadioContext, RadioCoreContext, TransmitRoute } from './context.js
 import { dispatchCommand, HANDLERS, isStrictModeError } from './dispatcher.js';
 import { companionFeatures } from './profile.js';
 import { receivers } from './receive/index.js';
-import { defaultRadioPrefs, RadioState } from './state.js';
+import { defaultRadioPrefs, RadioState, sanitisePrefs } from './state.js';
 import type {
+  AdvertOutcome,
+  AdvertRecvOptions,
   ChannelEntry,
   CommandName,
   CommandOfName,
@@ -71,6 +74,7 @@ import type {
   FrameLogEntry,
   GroupDataType,
   HandlerMap,
+  HearsOptions,
   Matcher,
   PeerDataType,
   PushType,
@@ -91,6 +95,18 @@ function advTypeOfKind(kind: NodeKind): number {
     default:
       return ADV_TYPE.CHAT;
   }
+}
+
+/** RX values of a `hears()` advert when not given: the scenario link defaults (10 dB / -70 dBm). */
+const HEARS_DEFAULT_SNR = 10;
+const HEARS_DEFAULT_RSSI = -70;
+
+/** The advert `hears()` is injecting, matched by its bytes in `onAdvertRecv`. */
+interface PendingHear {
+  raw: Uint8Array;
+  opts: AdvertRecvOptions;
+  reached: boolean;
+  outcome?: AdvertOutcome;
 }
 
 function isZeroKey(key: Uint8Array | undefined): boolean {
@@ -132,6 +148,7 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
   private queue: Promise<void> = Promise.resolve();
   private stoppedFlag = false;
   private stopPromise: Promise<void> | undefined;
+  private hearing: PendingHear | undefined;
 
   constructor(world: WorldPort, opts: RadioOptions = {}) {
     super(world, 'radio', { ...opts, id: opts.id ?? 'radio' }, { name: (id) => defaultRadioPrefs(id.publicKey).nodeName });
@@ -151,6 +168,9 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
       channels: (opts.channels ?? ['Public']).map((c) => resolveChannel(c)),
       customVars: opts.customVars,
     });
+    // First boot: `begin()` sanitises the stored prefs (fw: companion_radio-MyMesh.cpp:984-995). No contacts are
+    // loaded yet, so bootstrapRTCfromContacts (fw: :1001) is a no-op here.
+    sanitisePrefs(this.state.prefs, world.profile.maxTxPowerDbm);
     this.state.bootedAt = world.clock.now();
     this.frameLog = new FrameLog(world.clock);
     this.frames = this.frameLog.entries;
@@ -176,6 +196,8 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
    * Pre-seed contacts as if their adverts had been heard (flood, unknown out-path): type from the node kind,
    * name, location, `lastAdvertTimestamp` = node RTC now, `lastmod` = radio RTC now, `advertPacket` = the node's
    * self advert. Already-known nodes are updated. No frames are emitted. Throws when the table is full.
+   * Meant for the state before a client connects: to make the radio announce a contact mid-session, the way
+   * firmware does when it hears an advert, use `hears()`.
    */
   knows(...nodes: NodeRef[]): this {
     for (const ref of nodes) {
@@ -210,6 +232,81 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
       c.lastmod = this.rtc.now();
       if (advertPacket) c.advertPacket = advertPacket;
     }
+    return this;
+  }
+
+  /**
+   * Hear `node`'s self advert now, as if it had just arrived on air — the way firmware learns of a contact
+   * mid-session. Unlike `knows()` (silent seeding), this runs the radio's on-air receive path: LOG_RX_DATA, then
+   * `onAdvertRecv` (fw: helpers-BaseChatMesh.cpp:122-201) with its pushes, so connected clients see:
+   *
+   * - new node, auto-add (`as: 'auto-add'`, or the prefs say so for its type): stored, PUSH_ADVERT (0x80);
+   * - new node, manual add (`as: 'new-advert'`, or the prefs say so): PUSH_NEW_ADVERT (0x8A), not stored;
+   * - new node, table full: with AUTO_ADD_OVERWRITE_OLDEST the oldest non-favourite is replaced (PUSH_CONTACT_DELETED
+   *   for it, then PUSH_ADVERT); otherwise PUSH_NEW_ADVERT + PUSH_CONTACTS_FULL (0x90), not stored;
+   * - over the `autoaddMaxHops` limit (`opts.via`): PUSH_NEW_ADVERT, not stored;
+   * - already a contact: name / type / location / timestamp updated, PUSH_ADVERT.
+   *
+   * The advert is built like `node.advert()` (type, name, location, signed with `opts.timestamp` or the node's RTC)
+   * and heard as a plain flood over `opts.via` without going on air: no link is needed and nothing is put in
+   * `world.onAir`, but the radio itself relays it when `clientRepeat` is on, as it would a real flood. Throws for an
+   * unknown node, the radio itself, an offline radio, `as: 'new-advert'` for a stored contact, and an advert the
+   * radio ignores: a replay (timestamp not newer than the stored contact's — advance the clock or pass a later
+   * `timestamp`) or a packet it already heard.
+   */
+  hears(ref: NodeRef, opts: HearsOptions = {}): this {
+    const what = typeof ref === 'string' ? ref : ref.id;
+    const node = this.world.node(ref);
+    if (!node) throw new Error(`MockRadio.hears: unknown node ${what}`);
+    if (node === (this as unknown)) throw new Error('MockRadio.hears: a radio cannot hear itself');
+    if (!this.isOnline) throw new Error('MockRadio.hears: the radio is offline');
+    if (opts.as === 'new-advert') {
+      const c = this.state.findContact(node.publicKey);
+      if (c && c.type !== ADV_TYPE.NONE)
+        throw new Error(
+          `MockRadio.hears: ${node.id} is already a contact; firmware updates a stored contact and pushes ADVERT ` +
+            `whatever the auto-add mode (fw: helpers-BaseChatMesh.cpp:129-139, 189-200) — omit 'as'`,
+        );
+    }
+    const via = (opts.via ?? []).map((r) => {
+      const n = this.world.node(r);
+      if (!n) throw new Error(`MockRadio.hears: unknown relay ${typeof r === 'string' ? r : r.id}`);
+      if (n === (this as unknown)) throw new Error('MockRadio.hears: the radio cannot be a relay of its own advert');
+      return n;
+    });
+    const built = node.buildAdvert(opts.timestamp);
+    if (!built) throw new Error(`MockRadio.hears: ${node.id}'s advert failed to build`);
+    const { pathHashSize } = built;
+    const raw = encodePacket({
+      ...built.packet,
+      routeType: ROUTE_TYPE.FLOOD,
+      pathHashSize,
+      path: concatBytes(...via.map((n) => n.publicKey.subarray(0, pathHashSize))),
+    });
+    const pending: PendingHear = {
+      raw,
+      opts: opts.as === undefined ? {} : { autoAdd: opts.as === 'auto-add' },
+      reached: false,
+    };
+    this.hearing = pending;
+    try {
+      this.receiveRaw(raw, {
+        snr: opts.snr ?? HEARS_DEFAULT_SNR,
+        rssi: opts.rssi ?? HEARS_DEFAULT_RSSI,
+        from: (via.at(-1) ?? node).id,
+        at: this.world.clock.now(),
+      });
+    } finally {
+      this.hearing = undefined;
+    }
+    if (!pending.reached)
+      throw new Error(`MockRadio.hears: ${node.id}'s advert was dropped as a duplicate of a packet the radio already heard`);
+    if (pending.outcome === 'replay')
+      throw new Error(
+        `MockRadio.hears: ${node.id}'s advert was ignored as a replay: its timestamp is not newer than the stored ` +
+          `contact's last_advert_timestamp (fw: helpers-BaseChatMesh.cpp:133-136); advance the clock or pass a later timestamp`,
+      );
+    if (pending.outcome === 'invalid') throw new Error(`MockRadio.hears: ${node.id}'s advert has no name and was ignored`);
     return this;
   }
 
@@ -457,7 +554,12 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
 
   protected override onAdvertRecv(inbound: InboundPacket, advert: AdvertRecv): void {
     const fn = this.receivers.advert;
-    if (fn) this.runReceiver('advert', () => fn(this.core, inbound, advert));
+    const h = this.hearing;
+    const heard = h !== undefined && bytesEqual(inbound.raw, h.raw) ? h : undefined;
+    if (heard) heard.reached = true;
+    if (!fn) return;
+    const outcome = this.runReceiver('advert', () => fn(this.core, inbound, advert, heard?.opts));
+    if (heard && outcome) heard.outcome = outcome;
   }
 
   protected override onAckRecv(inbound: InboundPacket, ackCrc: number): void {
@@ -582,10 +684,21 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
     this.detach(conn, reason);
   }
 
-  /** REBOOT / FACTORY_RESET: clients drop, RAM state is lost, counters restart. */
+  /**
+   * REBOOT / FACTORY_RESET: clients drop, RAM state is lost, counters restart, and `MyMesh::begin()` replays its
+   * boot-time state (fw: companion_radio-MyMesh.cpp:945-1003): stored prefs are sanitised (fw: :984-995), the RTC's
+   * RAM `last_unique` restarts at 0 (fw: MeshCore.h:99-101), and the RTC is set to the newest contact `lastmod` + 1
+   * when any contact has one — unconditionally, even backwards (fw: :1001, helpers-BaseChatMesh.cpp:60-70). After a
+   * factory reset there are no contacts, so the RTC is left alone. The mock's RTC otherwise keeps running across a
+   * reboot (no VolatileRTCClock reset to its build-time base).
+   */
   private rebootNow(reason: 'reboot' | 'factory-reset'): void {
     for (const c of [...this.conns]) this.dropConnection(c, reason);
     this.state.resetVolatile(this.world.clock.now());
+    sanitisePrefs(this.state.prefs, this.world.profile.maxTxPowerDbm); // fw: :984-995
+    this.rtc.resetUnique(); // fw: MeshCore.h:99-101
+    const bootRtc = this.state.bootstrapRtcSecs(); // fw: :1001 bootstrapRTCfromContacts()
+    if (bootRtc !== undefined) this.rtc.set(bootRtc);
     // Dispatcher counters, the SimpleMeshTables seen ring and the packet pool / outbound queue live in RAM:
     // queued ACKs, paths and relays are lost (fw: companion_radio-MyMesh.cpp:1512-1516 board.reboot()).
     this.mesh.reset();

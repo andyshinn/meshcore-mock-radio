@@ -33,26 +33,60 @@ All notable changes to this project are documented here. The format follows
   - Scenarios: a `delay` on the `cli` step (YAML / JSON and `s.cli(node, cmd, { reply, delay })`), and
     `{ reply, delay }` entries in a repeater's `cli` map. The JSON Schema is regenerated.
   - `serve` stdin: `cli <node> "<key>" "<reply>"|none [delay <duration>]`.
+- `radio.hears(node, { as?, timestamp?, via?, snr?, rssi? })`: the radio hears a node's advert now, through the same
+  receive path as an on-air advert, so a contact can appear mid-session the way it does on firmware. Connected
+  clients get `LOG_RX_DATA`, then `PUSH_ADVERT` (stored), `PUSH_NEW_ADVERT` (manual add, not stored), or
+  `PUSH_NEW_ADVERT` + `PUSH_CONTACTS_FULL` (table full), with `PUSH_CONTACT_DELETED` when overwrite-oldest
+  evicts a contact. `as: 'auto-add' | 'new-advert'` overrides the radio's auto-add settings for that advert. A
+  known contact is updated. `knows()` is unchanged and still sends no frames (#5).
+- `node.buildAdvert(timestamp?)`: the self advert `node.advert()` sends, built but not sent.
+- The `advert` receiver takes optional per-advert options (`AdvertRecvOptions`) and returns an `AdvertOutcome`;
+  `processAdvert` returns it too.
+- `radio.frameLog.mark(label?)`: a "since" marker (also `frameLog.marks`, `frameLog.lastMark`). Failure transcripts
+  start at the radio's latest mark, with a note of how many earlier frames were hidden. Mark once a client's
+  handshake is done and a failing test shows only what came after it.
+- `TranscriptOptions.since`: `'mark'` (default) or `'start'`, which shows every frame with each mark as a
+  `== mark "…" ==` divider line.
+- `TranscriptOptions.omit`: frame type names and/or predicates to leave out of the frame logs, with a note that
+  counts what was left out by type.
+- `TranscriptOptions.collapse` (default `true`) and `formatFrameLogLines(log, opts)` / `formatFrameLogMark` from
+  `/vitest`.
 
 ### Changed
 
 - `handleLoginReq(ctx, req, send)` hands the login reply to a callback instead of returning it, since a late
   `loginHook` decision replies later. `executeCli` returns `{ command, reply, delayMs }` (or a promise of it for an
   async override). `rpt.cli()` throws a `TypeError` when an override returns a promise; use `rpt.cliAsync()`.
+- Failure transcripts collapse three or more consecutive repeats of the same command / response exchange into one
+  line by default. A 40-slot channel sweep, about 80 lines before, is now slot 0 plus
+  `#3–#80 … GET_CHANNEL → CHANNEL_INFO ×39 (channelIdx 1–39, name "", secret 0x0000…)`. A slot that differs breaks
+  the run and prints in full. `collapse: false` restores one line per frame.
+- `TranscriptOptions.limit` counts rendered lines (a collapsed run is one line) rather than frames, so collapsing frees
+  room for the frames at the end of the test. The default stays 200.
 
 ### Fixed
 
 - The doc comments of `hops` on `ReceivedText`, `ReceivedChannelText` and `OnAirEntry` now say what it is: the
   path length on arrival (firmware's view). That is the relay count for floods but the path left (normally 0) for
   direct-routed messages, whose path shrinks at every relay ([#4](https://github.com/andyshinn/meshcore-mock-radio/issues/4)).
+- Companion FACTORY_RESET also restores the CLI-only prefs (`tz.offset`, `cad`, `int.thresh`, `agc.reset.interval`,
+  `radio.rxgain`, `radio.fem.rxgain` / `txgain`) to their defaults. Firmware formats the filesystem, so every NodePrefs
+  field comes back as the constructor default; these values survived the reset before.
 - fw-1.17 profile: a repeater answers `power` with "Unknown command", as repeater-v1.17.1 does. The command was added in
   1.18. New optional `RepeaterProfile.powerCommand` switch (undefined = fw-1.18 behaviour).
 - Repeater `clear stats` no longer zeroes `last_rssi` / `last_snr` in `stats-radio` and GET_STATUS. Firmware resets only
   the packet and error counters; the last RSSI/SNR are read from the radio (upstream `RadioLibWrappers.h:71`). A reboot
   still clears them.
-- Companion FACTORY_RESET also restores the CLI-only prefs (`tz.offset`, `cad`, `int.thresh`, `agc.reset.interval`,
-  `radio.rxgain`, `radio.fem.rxgain` / `txgain`) to their defaults. Firmware formats the filesystem, so every NodePrefs
-  field comes back as the constructor default; these values survived the reset before.
+- Transcripts and matcher messages print `Buffer` fields (as a client's decoded command can carry) as `0x…` hex
+  instead of `{"type":"Buffer","data":[…]}`.
+- **Companion reboot replays firmware boot state** (`MyMesh::begin()`): `REBOOT` / `FACTORY_RESET` (and the first
+  boot) clamp the stored prefs like firmware's sanitise pass, so an out-of-range value a SET_* command accepted
+  (`SET_TUNING_PARAMS` rx delay > 20 or airtime factor > 9, a 7.0–7.8 kHz bandwidth, CLI `set tx` beyond
+  -9..MAX_LORA_TX_POWER) reads back clamped only after the reboot; and the RTC is set to the newest contact `lastmod`
+  + 1 (`bootstrapRTCfromContacts`), even when that moves it backwards.
+- **`getCurrentTimeUnique()` restarts after a reboot** (its `last_unique` is RAM): after a repeater `clkreboot`, login
+  and CLI reply timestamps follow the reset RTC instead of counting on from the pre-reboot time; the same for the
+  companion's CLI / login / request timestamps after its RTC is bootstrapped backwards.
 
 ### Documentation
 

@@ -76,6 +76,21 @@ test('my client receives a DM', async ({ world, radio, transport }) => {
 
 If it fails, the error carries a transcript: every companion frame decoded, every packet on air, every warning. More matchers, fixtures and options: [`/vitest`](src/integrations/vitest.ts).
 
+The transcript keeps the noise down so the frames that matter fit in a terminal or CI log:
+
+- **Repeats collapse.** Three or more consecutive repeats of the same command / response exchange print as one line. A client walking 40 channel slots becomes slot 0 in full plus `#3–#80 @… [in-process-1] GET_CHANNEL → CHANNEL_INFO ×39 (channelIdx 1–39, name "", secret 0x0000…)`. A slot that differs (a named channel) breaks the run and prints in full. A run whose frames all differ, like the `CONTACT`s of a `GET_CONTACTS` reply, prints as one line that lists the values that vary.
+- **Marks.** Call `radio.frameLog.mark('handshake done')` once setup is over. The transcript then starts at the latest mark, with a note of how many earlier frames it hid.
+- **Options.** Set them with `createMockRadioTest({ transcript: { … } })`, `test.override({ mockRadioOptions: { transcript: { … } } })`, or pass them to `formatTranscript(world, { … })`:
+
+| Option | Default | What |
+|---|---|---|
+| `limit` | `200` | Lines kept per section, newest first. A collapsed run counts as one line. |
+| `collapse` | `true` | `false` prints every frame on its own line. |
+| `since` | `'mark'` | `'start'` shows every frame, with each mark as a `== mark "…" ==` divider. |
+| `omit` | none | Frame type names and/or predicates to leave out of the frame log, e.g. `['GET_CHANNEL', 'CHANNEL_INFO']` or `(e) => e.kind === 'push'`. |
+
+Every hidden frame is announced with a `… ` line that says what was hidden and why (`… 80 frames before the latest mark hidden`, `… 12 frames omitted (omit: LOG_RX_DATA ×12)`, `… 3 earlier lines omitted (80 frames)`). `omit` and `since` only apply to the frame logs. The on-air log and the warnings are shown in full, up to `limit`.
+
 Without a test runner, the same world by hand:
 
 ```ts
@@ -108,6 +123,47 @@ npx meshcore-mock-radio serve examples/scenarios/busy-channel.yaml --tcp 5000 --
 ```
 
 More in [examples/](examples): meshcore-ts on fake timers, meshcore.js over TCP, `serve` with stdin commands, the Vitest global setup and the Playwright fixture.
+
+## Contacts: `knows` vs `hears`
+
+`radio.knows(...nodes)` seeds the contact table and sends no frames. Use it for the state the radio is in before your
+client connects: the client finds those contacts in `GET_CONTACTS`.
+
+`radio.hears(node, opts?)` makes the radio hear `node`'s advert now, the way firmware learns about a contact
+mid-session. It runs the same receive path as an advert that arrives over a link, so connected clients get what
+firmware sends: `LOG_RX_DATA`, then
+
+| Situation | Pushes | Stored |
+|---|---|---|
+| new node, auto-add (`as: 'auto-add'`, or the radio's prefs) | `PUSH_ADVERT` (0x80, public key only) | yes |
+| new node, manual add (`as: 'new-advert'`, or `manualAddContacts` without the type's auto-add bit) | `PUSH_NEW_ADVERT` (0x8A, full record) | no |
+| table full, `AUTO_ADD_OVERWRITE_OLDEST` set | `PUSH_CONTACT_DELETED` (oldest non-favourite), `PUSH_ADVERT` | yes, in that slot |
+| table full, no overwrite (or every contact a favourite) | `PUSH_NEW_ADVERT`, `PUSH_CONTACTS_FULL` (0x90) | no |
+| more hops (`via`) than `autoaddMaxHops` allows | `PUSH_NEW_ADVERT` | no |
+| already a contact | `PUSH_ADVERT`; name, type, location, advert timestamp and advert path updated | yes |
+
+```ts
+const alice = world.companion({ name: 'Alice' });
+const bob = world.companion({ name: 'Bob' });
+const carol = world.companion({ name: 'Carol' });
+const hill = world.repeater({ name: 'Hilltop' });
+radio.knows(alice); // silent: the client finds Alice in GET_CONTACTS
+
+radio.hears(bob); // the radio's auto-add settings decide (default auto-add: stored, PUSH_ADVERT)
+expect(radio).toHavePushed('ADVERT', { publicKey: bob.publicKey });
+
+radio.hears(carol, { as: 'new-advert' }); // manual-add mode: PUSH_NEW_ADVERT with the full record, not stored
+expect(radio).toHavePushed('NEW_ADVERT', { name: 'Carol' });
+
+radio.hears(carol, { as: 'auto-add', via: [hill], snr: 4, rssi: -101, timestamp: '1s' }); // flooded via Hilltop
+radio.hears(alice, { timestamp: '10s' }); // a newer advert from a known contact: updated, PUSH_ADVERT
+```
+
+No link is needed and nothing goes on air (except the radio's own relay of the flood when `clientRepeat` is on).
+`hears` throws when the radio would ignore the advert: a replay (its timestamp, by default the node's RTC now, is not
+newer than the stored contact's, as when you call `hears` right after `knows` without moving the clock) or a packet
+it has already heard. It also throws for `as: 'new-advert'` on a node that is already a contact, because firmware
+always updates a stored contact and sends `PUSH_ADVERT`.
 
 ## Repeater and sensor admin
 

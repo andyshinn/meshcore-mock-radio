@@ -11,7 +11,9 @@
  * byte 12), FIRMWARE_VER_LEVEL values (repeater 2, sensor 1), OFFLINE_QUEUE_SIZE 16, private-key build flags.
  *
  * Not modelled (no observable effect in the mock or out of scope): tx / direct-tx delay factors and the multi-ACK
- * delay order (delays are 0), CAD / interference prefs (no RF), `Utils::MACThenDecrypt` rejecting non-block-aligned
+ * delay order (delays are 0; also the boot-time constrain of both factors, absent at upstream companion-v1.17.1
+ * examples/companion_radio/MyMesh.cpp:940-949 vs fw: companion_radio-MyMesh.cpp:986-987 — see `sanitisePrefs`),
+ * CAD / interference prefs (no RF), `Utils::MACThenDecrypt` rejecting non-block-aligned
  * ciphertext (fw: Utils.cpp:150-151; upstream companion-v1.17.1 src/Utils.cpp:147-171 accepted it — src/crypto is
  * shared and has no profile hook), and the repeater CLI's CommonRadioPrefs refactor (fw-1.17 repeaters answer with
  * the 1.18 CLI text; docs/M3-CONTRACTS.md §9).
