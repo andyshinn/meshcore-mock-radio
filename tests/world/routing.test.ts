@@ -116,6 +116,7 @@ describe('flood relaying', () => {
     ]);
     expect(new Set(w.onAir.map((e) => e.hash)).size).toBe(1); // hash excludes the path
     expect(w.onAir.map((e) => e.hops)).toEqual([0, 1, 2, 3]);
+    expect(w.onAir.map((e) => e.relays)).toEqual([0, 1, 2, 3]); // floods: relays === hops
     expect(relays).toEqual(['r1:2', 'r2:3', 'r3:4']);
     expect(heardByB).toHaveLength(1);
   });
@@ -308,6 +309,12 @@ describe('direct routing (fw: Mesh.cpp:72-110)', () => {
       { from: 'r2', path: [], dt: 600 },
     ]);
     expect(w.onAir.every((e) => e.routeType === 'DIRECT')).toBe(true);
+    // The path shrinks per hop while the relay count grows; r2 also heard a's copy (not its hop) and ignored it.
+    expect(w.onAir.map((e) => [e.hops, e.relays])).toEqual([
+      [2, 0],
+      [1, 1],
+      [0, 2],
+    ]);
     expect(heard).toEqual([900]);
   });
 
@@ -348,6 +355,7 @@ describe('TRACE (fw: Mesh.cpp:42-62)', () => {
       ['r1', 'TRACE', ['19']],
       ['r2', 'TRACE', ['19', 'f6']],
     ]);
+    expect(w.onAir.map((e) => e.relays)).toEqual([0, 1, 2]);
     expect(b.traces).toHaveLength(1);
     expect([...(b.traces[0]?.pathSnrs ?? [])]).toEqual([0x19, 0xf6]);
   });
