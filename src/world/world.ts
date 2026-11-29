@@ -12,6 +12,7 @@
 import { parseDuration } from '../clock/duration.js';
 import type { Clock, Duration } from '../clock/types.js';
 import { PAYLOAD_TYPE, payloadTypeName, routeTypeName } from '../constants/packet.js';
+import type { TxMeta } from '../mesh/types.js';
 import { PacketFormatError } from '../packet/errors.js';
 import { calculatePacketHash, decodeHeader, encodePacket, type Packet, tryDecodePacket } from '../packet/packet.js';
 import { splitPath } from '../packet/path.js';
@@ -125,7 +126,8 @@ export interface WorldInit {
  *    asynchronous, even at latency 0. The drop roll (`prng.float() < drop`) happens at transmit time.
  * 4. At delivery time: dropped → `'drop'` (link-drop); link removed meanwhile → `'drop'` (unlinked);
  *    receiver offline → `'drop'` (offline); else emit `'deliver'` then `node.receiveRaw(raw, { snr, rssi,
- *    from, at })`. Exceptions from receiveRaw propagate (the virtual clock rethrows them from `advance`).
+ *    from, at, relays })` (`relays` = the entry's, from `meta.relays`: the relay count travels with the copy, so a
+ *    receiver knows how many relays the copy it accepted crossed, also for direct packets whose path was consumed). Exceptions from receiveRaw propagate (the virtual clock rethrows them from `advance`).
  * The sender never hears itself.
  */
 export class World extends EventEmitter<WorldEvents> implements WorldPort {
@@ -278,7 +280,7 @@ export class World extends EventEmitter<WorldEvents> implements WorldPort {
 
   // ---- medium --------------------------------------------------------------------------------
 
-  transmit(from: BaseNode, packet: Packet | Uint8Array): OnAirEntry | undefined {
+  transmit(from: BaseNode, packet: Packet | Uint8Array, meta: Partial<TxMeta> = {}): OnAirEntry | undefined {
     if (this.stoppedValue || !from.isOnline) return undefined;
     if (this.nodeMap.get(from.id) !== from) {
       this.warn('world', `transmit from a node that is not in this world: "${from.id}"`);
@@ -314,6 +316,7 @@ export class World extends EventEmitter<WorldEvents> implements WorldPort {
       routeType: routeTypeName(p.routeType) ?? 'UNKNOWN',
       path,
       hops: isTrace ? p.path.length : path.length,
+      relays: meta.relays ?? 0,
     };
     this.onAir.push(entry);
     this.emit('transmit', entry);
@@ -358,7 +361,7 @@ export class World extends EventEmitter<WorldEvents> implements WorldPort {
       return;
     }
     this.emit('deliver', ev);
-    node.receiveRaw(entry.raw, { snr, rssi, from: entry.from, at });
+    node.receiveRaw(entry.raw, { snr, rssi, from: entry.from, at, relays: entry.relays });
   }
 
   warn(source: string, message: string, details?: unknown): void {

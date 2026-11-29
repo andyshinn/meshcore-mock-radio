@@ -89,6 +89,7 @@ describe('World.transmit', () => {
       routeType: 'FLOOD',
       path: ['aa', 'bb'],
       hops: 2,
+      relays: 0, // put on air by hand: a pre-filled path is not a relay the world performed
       hash: toHex(calculatePacketHash(pkt)),
     });
     expect(w.onAir).toEqual([entry]);
@@ -97,11 +98,22 @@ describe('World.transmit', () => {
     await w.advance(299);
     expect(b.heard).toHaveLength(0);
     await w.advance(1);
-    expect(b.heard.map((h) => h.rx)).toEqual([{ snr: 7.25, rssi: -70, from: 'a', at: t0 + 300 }]);
+    expect(b.heard.map((h) => h.rx)).toEqual([{ snr: 7.25, rssi: -70, from: 'a', at: t0 + 300, relays: 0 }]);
     expect(c.heard[0]?.rx).toMatchObject({ snr: -3.5, rssi: -110 });
     expect(a.heard).toHaveLength(0);
     expect(far.heard).toHaveLength(0); // the medium never relays
     expect(b.heard[0]?.raw).toEqual(entry?.raw);
+  });
+
+  it('meta.relays becomes the entry relays and travels with every delivered copy', async () => {
+    const w = makeWorld();
+    const a = new Recorder(w, { id: 'a' });
+    const b = new Recorder(w, { id: 'b' });
+    w.link(a, b, { snr: 1, rssi: -90 });
+    const entry = w.transmit(a, rawPacket(2), { relays: 3 });
+    expect(entry).toMatchObject({ relays: 3, hops: 0 });
+    await w.advance(300);
+    expect(b.heard[0]?.rx.relays).toBe(3);
   });
 
   it('is asynchronous even at zero latency, and per-link latency orders deliveries', async () => {
