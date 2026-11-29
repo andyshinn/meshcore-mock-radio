@@ -408,7 +408,10 @@ The core stays runner-agnostic; thin adapters ship as subpath exports.
   - `expect.extend` matchers: `toHaveReceivedCommand(name, partial?)`,
     `toHavePushed(name, partial?)`, `toHaveSentOnAir(payloadType, partial?)`.
   - `onTestFailed` hook that attaches the decoded frame log and on-air log to
-    the failure, which turns "timed out" into a readable transcript.
+    the failure, which turns "timed out" into a readable transcript. Repeated
+    command / response runs (a 40-slot `GET_CHANNEL` sweep) collapse to one
+    line, `radio.frameLog.mark()` hides the setup frames, and `transcript:
+    { limit, collapse, since, omit }` tunes it.
   - `globalSetup` helper that starts a TCP/WS server from a scenario file for
     e2e suites and passes the port via `provide`/`inject`.
   - Virtual clock vs `vi.useFakeTimers()`: the mock never touches globals, so

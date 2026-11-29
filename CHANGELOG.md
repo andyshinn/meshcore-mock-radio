@@ -6,6 +6,27 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `radio.frameLog.mark(label?)`: a "since" marker (also `frameLog.marks`, `frameLog.lastMark`). Failure transcripts
+  start at the radio's latest mark, with a note of how many earlier frames were hidden. Mark once a client's
+  handshake is done and a failing test shows only what came after it.
+- `TranscriptOptions.since`: `'mark'` (default) or `'start'`, which shows every frame with each mark as a
+  `== mark "…" ==` divider line.
+- `TranscriptOptions.omit`: frame type names and/or predicates to leave out of the frame logs, with a note that
+  counts what was left out by type.
+- `TranscriptOptions.collapse` (default `true`) and `formatFrameLogLines(log, opts)` / `formatFrameLogMark` from
+  `/vitest`.
+
+### Changed
+
+- Failure transcripts collapse three or more consecutive repeats of the same command / response exchange into one
+  line by default. A 40-slot channel sweep, about 80 lines before, is now slot 0 plus
+  `#3–#80 … GET_CHANNEL → CHANNEL_INFO ×39 (channelIdx 1–39, name "", secret 0x0000…)`. A slot that differs breaks
+  the run and prints in full. `collapse: false` restores one line per frame.
+- `TranscriptOptions.limit` counts rendered lines (a collapsed run is one line) rather than frames, so collapsing frees
+  room for the frames at the end of the test. The default stays 200.
+
 ## [0.1.0] - 2026-11-29
 
 First release. MeshCore firmware v1.18.0 is the reference (vendored under docs/firmware, cited `// fw: file:line`).

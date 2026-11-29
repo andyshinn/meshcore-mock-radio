@@ -76,6 +76,21 @@ test('my client receives a DM', async ({ world, radio, transport }) => {
 
 If it fails, the error carries a transcript: every companion frame decoded, every packet on air, every warning. More matchers, fixtures and options: [`/vitest`](src/integrations/vitest.ts).
 
+The transcript keeps the noise down so the frames that matter fit in a terminal or CI log:
+
+- **Repeats collapse.** Three or more consecutive repeats of the same command / response exchange print as one line. A client walking 40 channel slots becomes slot 0 in full plus `#3–#80 @… [in-process-1] GET_CHANNEL → CHANNEL_INFO ×39 (channelIdx 1–39, name "", secret 0x0000…)`. A slot that differs (a named channel) breaks the run and prints in full. A run whose frames all differ, like the `CONTACT`s of a `GET_CONTACTS` reply, prints as one line that lists the values that vary.
+- **Marks.** Call `radio.frameLog.mark('handshake done')` once setup is over. The transcript then starts at the latest mark, with a note of how many earlier frames it hid.
+- **Options.** Set them with `createMockRadioTest({ transcript: { … } })`, `test.override({ mockRadioOptions: { transcript: { … } } })`, or pass them to `formatTranscript(world, { … })`:
+
+| Option | Default | What |
+|---|---|---|
+| `limit` | `200` | Lines kept per section, newest first. A collapsed run counts as one line. |
+| `collapse` | `true` | `false` prints every frame on its own line. |
+| `since` | `'mark'` | `'start'` shows every frame, with each mark as a `== mark "…" ==` divider. |
+| `omit` | none | Frame type names and/or predicates to leave out of the frame log, e.g. `['GET_CHANNEL', 'CHANNEL_INFO']` or `(e) => e.kind === 'push'`. |
+
+Every hidden frame is announced with a `… ` line that says what was hidden and why (`… 80 frames before the latest mark hidden`, `… 12 frames omitted (omit: LOG_RX_DATA ×12)`, `… 3 earlier lines omitted (80 frames)`). `omit` and `since` only apply to the frame logs. The on-air log and the warnings are shown in full, up to `limit`.
+
 Without a test runner, the same world by hand:
 
 ```ts
