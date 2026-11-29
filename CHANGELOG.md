@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Companion FACTORY_RESET also restores the CLI-only prefs (`tz.offset`, `cad`, `int.thresh`, `agc.reset.interval`,
+  `radio.rxgain`, `radio.fem.rxgain` / `txgain`) to their defaults. Firmware formats the filesystem, so every NodePrefs
+  field comes back as the constructor default; these values survived the reset before.
+
 ## [0.1.0] - 2026-11-29
 
 First release. MeshCore firmware v1.18.0 is the reference (vendored under docs/firmware, cited `// fw: file:line`).

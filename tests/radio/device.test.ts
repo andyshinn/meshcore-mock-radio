@@ -10,6 +10,7 @@ import { ADV_TYPE, PAYLOAD_TYPE } from '../../src/constants/packet.js';
 import { channelHash } from '../../src/crypto/channel.js';
 import { createIdentity, verifySignature } from '../../src/crypto/identity.js';
 import type { MeshStats } from '../../src/mesh/types.js';
+import { companionCliPrefs, runCompanionCli } from '../../src/radio/cli.js';
 import type { RadioContext } from '../../src/radio/context.js';
 import { dispatchCommand, HANDLERS } from '../../src/radio/dispatcher.js';
 import { handlers as deviceHandlers } from '../../src/radio/handlers/device.js';
@@ -559,6 +560,26 @@ describe('reboot and factory reset', () => {
     expect(h.state.prefs.blePin).toBe(0);
     await send(h, concatBytes(Uint8Array.of(0x33), enc.encode('rese')));
     expect(h.replies.at(-1)).toEqual(err(ERR_CODE.UNSUPPORTED_CMD));
+  });
+
+  it('FACTORY_RESET restores the CLI-only NodePrefs too (formatFileSystem; fw: :1965-1976, :913-944)', async () => {
+    const h = harness();
+    const defaults = { ...companionCliPrefs(h.state) };
+    for (const c of [
+      'set tz.offset 5',
+      'set cad on',
+      'set int.thresh 14',
+      'set agc.reset.interval 8',
+      'set radio.rxgain off',
+    ]) {
+      expect(runCompanionCli(h.ctx, c, 0).handled, c).toBe(true);
+    }
+    expect(companionCliPrefs(h.state)).not.toEqual(defaults);
+    expect(runCompanionCli(h.ctx, 'get tz.offset', 0).reply).toBe('> 5');
+    await send(h, concatBytes(Uint8Array.of(0x33), enc.encode('reset')));
+    expect(h.replies).toEqual([OK]);
+    expect(companionCliPrefs(h.state)).toEqual(defaults);
+    expect(runCompanionCli(h.ctx, 'get tz.offset', 0).reply).toBe('> 0');
   });
 });
 
