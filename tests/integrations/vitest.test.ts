@@ -274,8 +274,12 @@ describe('transcript', () => {
 
   test('limit keeps the newest entries', async ({ world, transport }) => {
     for (let i = 0; i < 3; i++) await transport.send(encodeCommand({ type: 'DEVICE_QUERY', appTargetVer: 3 }));
-    const text = formatTranscript(world, { limit: 2 });
+    const text = formatTranscript(world, { limit: 2, collapse: false });
     expect(text).toContain('--- radio "Base" frames (6) ---\n… 4 earlier entries omitted\n#5 ');
     expect(text).toContain('--- on air (0) ---\n(none)');
+    // collapsed (the default), the three identical exchanges are one line
+    expect(formatTranscript(world, { limit: 2 })).toMatch(
+      /--- radio "Base" frames \(6\) ---\n#1–#6 @\d+ \[in-process-1\] DEVICE_QUERY → DEVICE_INFO ×3 \(appTargetVer 3, fwVerCode 14,/,
+    );
   });
 });

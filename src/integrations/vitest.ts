@@ -49,7 +49,14 @@ export {
   type ScenarioSource,
   startMockRadio,
 } from './server.js';
-export { formatOnAirEntry, formatTranscript, type TranscriptOptions } from './transcript.js';
+export {
+  type FrameOmit,
+  formatFrameLogLines,
+  formatFrameLogMark,
+  formatOnAirEntry,
+  formatTranscript,
+  type TranscriptOptions,
+} from './transcript.js';
 export { expect };
 
 // ---------------------------------------------------------------------------------------------
@@ -93,7 +100,9 @@ export interface MockRadioTestOptions {
   radio?: RadioOptions;
   /**
    * Append the decoded frame log + on-air log + warnings to a failing test's error (`onTestFailed`). Default
-   * true; an object sets the per-section entry limit.
+   * true; an object sets {@link TranscriptOptions}: `limit` (lines per section, default 200), `collapse` (repeated
+   * command / response runs as one line, default true), `since` (`'mark'` default: only frames after the latest
+   * `radio.frameLog.mark()`; `'start'`: all) and `omit` (frame type names / predicates to leave out).
    */
   transcript?: boolean | TranscriptOptions;
 }
