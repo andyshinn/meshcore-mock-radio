@@ -113,7 +113,7 @@ Every node (radio included) has: `id`, `kind`, `name` (mutable), `identity`, `pu
 `meshStats`, events `online | offline | rx | tx | error` (+ per-model events).
 
 `NodeRtc` (implemented): `now()` unix s, `nowMs()`, `nowUnique()` (fw: MeshCore.h:119-125), `set(secs)`,
-`offsetMs`, `skew`, `resolve(t)`. Options `{ offset?: Duration, skew?: number, epoch?: number }`.
+`resetUnique()` (reboot: `last_unique` is RAM, fw: MeshCore.h:99-101), `offsetMs`, `skew`, `resolve(t)`. Options `{ offset?: Duration, skew?: number, epoch?: number }`.
 **Timestamp convention** for `sentAt` / `timestamp` options: a number ≥ 1 000 000 000 is absolute unix seconds;
 any smaller number or a string is a `Duration` relative to the node RTC (`'-90s'`).
 
