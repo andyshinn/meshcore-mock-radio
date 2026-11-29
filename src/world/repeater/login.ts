@@ -3,9 +3,11 @@
  *
  * Owned by repeater-core (docs/M3-CONTRACTS.md §2.4).
  */
+import type { Duration } from '../../clock/types.js';
 import { OUT_PATH_UNKNOWN, PERM_ACL, RESP_SERVER_LOGIN_OK } from '../../constants/packet.js';
 import { ByteWriter } from '../../util/bytes.js';
 import { isAdmin } from './acl.js';
+import { isPromiseLike, parseReplyDelay } from './deferred.js';
 import type { ClientInfo, RepeaterContext } from './types.js';
 
 /** A decoded ANON_REQ login (plaintext byte 4 is 0 or ≥ ' ', fw: simple_repeater-MyMesh.cpp:582). */
@@ -40,9 +42,23 @@ function admit(ctx: RepeaterContext, req: LoginRequest, client: ClientInfo, perm
 }
 
 /**
- * Decide a login and build the reply data, or `undefined` for NO reply (wrong password, replay):
- * 1. `node.loginHook` set → its result decides (`{ permissions }` = success with that permissions byte; undefined =
- *    fail, silent). The hook path skips the replay check (the hook decides);
+ * What `RepeaterNode.loginHook` decides: success with this permissions byte (role + model flags), optionally
+ * answered `delay` late (ms or a duration string, on top of SERVER_RESPONSE_DELAY, on the world clock).
+ */
+export interface LoginDecision {
+  permissions: number;
+  delay?: Duration;
+}
+
+/** A `loginHook` answer: a decision, `null` / `undefined` = fail (silence), or a promise of either. */
+export type LoginHookResult = LoginDecision | null | undefined | PromiseLike<LoginDecision | null | undefined>;
+
+/**
+ * Decide a login and hand the reply data to `send` — at once, or later for a late `loginHook` decision. No reply
+ * (wrong password, replay, a hook saying no) → `send` is never called:
+ * 1. `node.loginHook` set → its result decides (`{ permissions }` = success with that permissions byte; null /
+ *    undefined = fail, silent; `{ permissions, delay }` = success answered `delay` later; a promise = decided when
+ *    it settles, a rejection is a warning and a fail). The hook path skips the replay check (the hook decides);
  * 2. blank password → `acl.getClient(pub)` (fw: :92-99) — an ACL hit logs in WITHOUT a replay check and without
  *    touching `lastTimestamp` (firmware);
  * 3. else admin password → PERM_ACL.ADMIN, guest password → PERM_ACL.GUEST, else fail (fw: :101-111) — note the
@@ -54,54 +70,93 @@ function admit(ctx: RepeaterContext, req: LoginRequest, client: ClientInfo, perm
  *    permissions, 4 random bytes (`ctx.prng`), FIRMWARE_VER_LEVEL (`state.profile.fwLevel`) — 13 bytes. With
  *    `profile.loginResponse === 'legacy-ok'`: timestamp, ASCII "OK", 2 zero bytes, 4 random bytes (12 bytes) — a
  *    test-only shape for the companion's legacy "OK" branch (fw: companion_radio-MyMesh.cpp:699-703), not a firmware
- *    release (see `LEGACY_LOGIN_REPLY_SIZE`).
- * Emits the node's `'login'` event either way.
+ *    release (see `LEGACY_LOGIN_REPLY_SIZE`). A late reply is built when it is due (fresh RTC stamp).
+ * Emits the node's `'login'` event either way, once decided (with `delayMs` for a late reply).
  */
-export function handleLoginReq(ctx: RepeaterContext, req: LoginRequest): Uint8Array | undefined {
+export function handleLoginReq(ctx: RepeaterContext, req: LoginRequest, send: (reply: Uint8Array) => void): void {
   const { node, state } = ctx;
-  const fail = (): undefined => {
+  const fail = (): void => {
     node.emit('login', { publicKey: req.senderPublicKey, password: req.password, success: false, isFlood: req.isFlood });
-    return undefined;
+  };
+  const succeed = (client: ClientInfo, delayMs: number): void => {
+    if (req.isFlood) {
+      client.outPathLen = OUT_PATH_UNKNOWN; // fw: :131-133 need to rediscover out_path
+      client.outPath = new Uint8Array(0);
+    }
+    const event = {
+      publicKey: req.senderPublicKey,
+      password: req.password,
+      success: true,
+      permissions: client.permissions,
+      isFlood: req.isFlood,
+    };
+    if (delayMs <= 0) {
+      const reply = loginReply(ctx, client);
+      node.emit('login', event);
+      send(reply);
+      return;
+    }
+    node.emit('login', { ...event, delayMs });
+    ctx.deferred.after(delayMs, () => send(loginReply(ctx, client)));
   };
 
-  let client: ClientInfo | undefined;
-  if (node.loginHook) {
-    const decision = node.loginHook({
-      senderPublicKey: req.senderPublicKey,
-      password: req.password,
-      isFlood: req.isFlood,
-    });
-    if (!decision) return fail();
-    client = state.acl.putClient(req.senderPublicKey, 0);
-    admit(ctx, req, client, decision.permissions);
-    client.permissions = decision.permissions & 0xff; // the hook sets the whole byte (role + model flags)
-  } else {
-    if (req.password === '') client = state.acl.getClient(req.senderPublicKey); // fw: :92-99
-    if (!client) {
-      let perms: number;
-      if (req.password === state.prefs.password) {
-        perms = PERM_ACL.ADMIN; // fw: :102-103
-      } else if (req.password === state.prefs.guestPassword) {
-        perms = PERM_ACL.GUEST; // fw: :104-105
-      } else {
-        return fail(); // fw: :106-110 invalid password → no reply
+  const hook = node.loginHook;
+  if (hook) {
+    const decide = (value: LoginDecision | null | undefined): void => {
+      if (value === null || value === undefined) {
+        fail();
+        return;
       }
-      const c = state.acl.putClient(req.senderPublicKey, 0); // fw: :113
-      if (req.senderTimestamp >>> 0 <= c.lastTimestamp) return fail(); // fw: :114-117 possible replay
-      admit(ctx, req, c, perms);
-      client = c;
+      if (typeof value !== 'object' || typeof value.permissions !== 'number') {
+        throw new TypeError('loginHook: expected { permissions, delay? }, null or undefined');
+      }
+      const delayMs = parseReplyDelay(value.delay, 'loginHook');
+      const client = state.acl.putClient(req.senderPublicKey, 0);
+      admit(ctx, req, client, value.permissions);
+      client.permissions = value.permissions & 0xff; // the hook sets the whole byte (role + model flags)
+      succeed(client, delayMs);
+    };
+    const result = hook({ senderPublicKey: req.senderPublicKey, password: req.password, isFlood: req.isFlood });
+    if (isPromiseLike(result)) {
+      ctx.deferred.settle(result, decide, (err) => {
+        ctx.warn('loginHook failed: login refused (no reply)', { error: err });
+        fail();
+      });
+    } else {
+      decide(result);
     }
+    return;
   }
 
-  if (req.isFlood) {
-    client.outPathLen = OUT_PATH_UNKNOWN; // fw: :131-133 need to rediscover out_path
-    client.outPath = new Uint8Array(0);
+  let client: ClientInfo | undefined;
+  if (req.password === '') client = state.acl.getClient(req.senderPublicKey); // fw: :92-99
+  if (!client) {
+    let perms: number;
+    if (req.password === state.prefs.password) {
+      perms = PERM_ACL.ADMIN; // fw: :102-103
+    } else if (req.password === state.prefs.guestPassword) {
+      perms = PERM_ACL.GUEST; // fw: :104-105
+    } else {
+      fail(); // fw: :106-110 invalid password → no reply
+      return;
+    }
+    const c = state.acl.putClient(req.senderPublicKey, 0); // fw: :113
+    if (req.senderTimestamp >>> 0 <= c.lastTimestamp) {
+      fail(); // fw: :114-117 possible replay
+      return;
+    }
+    admit(ctx, req, c, perms);
+    client = c;
   }
+  succeed(client, 0);
+}
 
+/** The login reply data (fw: :135-144), or the test-only legacy "OK" shape. */
+function loginReply(ctx: RepeaterContext, client: ClientInfo): Uint8Array {
+  const { state } = ctx;
   const now = ctx.rtc.nowUnique(); // fw: :135
-  let reply: Uint8Array;
   if (state.profile.loginResponse === 'legacy-ok') {
-    reply = new ByteWriter(LEGACY_LOGIN_REPLY_SIZE)
+    return new ByteWriter(LEGACY_LOGIN_REPLY_SIZE)
       .u32(now)
       .u8(0x4f) // 'O'
       .u8(0x4b) // 'K'
@@ -109,23 +164,14 @@ export function handleLoginReq(ctx: RepeaterContext, req: LoginRequest): Uint8Ar
       .u8(0)
       .bytes(ctx.prng.bytes(4))
       .finish();
-  } else {
-    reply = new ByteWriter(LOGIN_REPLY_SIZE)
-      .u32(now) // fw: :136 response packets always prefixed with timestamp
-      .u8(RESP_SERVER_LOGIN_OK) // fw: :137
-      .u8(0) // fw: :138 legacy keep-alive interval (secs / 16)
-      .u8(isAdmin(client) ? 1 : 0) // fw: :139
-      .u8(client.permissions) // fw: :140
-      .bytes(ctx.prng.bytes(4)) // fw: :141 random blob (packet-hash uniqueness)
-      .u8(state.profile.fwLevel & 0xff) // fw: :142 FIRMWARE_VER_LEVEL
-      .finish();
   }
-  node.emit('login', {
-    publicKey: req.senderPublicKey,
-    password: req.password,
-    success: true,
-    permissions: client.permissions,
-    isFlood: req.isFlood,
-  });
-  return reply;
+  return new ByteWriter(LOGIN_REPLY_SIZE)
+    .u32(now) // fw: :136 response packets always prefixed with timestamp
+    .u8(RESP_SERVER_LOGIN_OK) // fw: :137
+    .u8(0) // fw: :138 legacy keep-alive interval (secs / 16)
+    .u8(isAdmin(client) ? 1 : 0) // fw: :139
+    .u8(client.permissions) // fw: :140
+    .bytes(ctx.prng.bytes(4)) // fw: :141 random blob (packet-hash uniqueness)
+    .u8(state.profile.fwLevel & 0xff) // fw: :142 FIRMWARE_VER_LEVEL
+    .finish();
 }
