@@ -210,3 +210,40 @@ describe('repeater login (handleLoginReq)', () => {
     expect(c.opened()).toEqual([]);
   });
 });
+
+describe('reboot restarts getCurrentTimeUnique() (fw: MeshCore.h:99-101 — last_unique is RAM)', () => {
+  /** `clkreboot` sets the RTC to this (fw: helpers-CommonCLI.cpp:198-201). */
+  const CLOCK_RESET_EPOCH = 1715770351;
+
+  it('after clkreboot the login and CLI reply timestamps follow the reset RTC, not the pre-reboot value', async () => {
+    const h = setupRepeater();
+    const c = new TestClient(h);
+    h.rpt.grant(c.publicKey, 'admin');
+    c.login('password');
+    await h.advance(300);
+    const before = readU32(c.reply().data);
+    expect(before).toBeGreaterThan(CLOCK_RESET_EPOCH + 86_400);
+
+    c.text('clkreboot'); // admin CLI over TXT_MSG: RTC → 15 May 2024, then board.reboot()
+    expect(h.rpt.isOnline).toBe(false);
+    await h.advance(h.rpt.rebootDelayMs);
+    expect(h.rpt.isOnline).toBe(true);
+
+    h.sent.length = 0;
+    c.login('password');
+    await h.advance(300);
+    const after = readU32(c.reply().data); // fw: simple_repeater-MyMesh.cpp:135 getCurrentTimeUnique()
+    expect(after).toBeGreaterThanOrEqual(CLOCK_RESET_EPOCH);
+    expect(after).toBeLessThan(CLOCK_RESET_EPOCH + 60); // not before + 1
+
+    h.sent.length = 0;
+    c.text('clock');
+    await h.advance(2000);
+    const txt = c.opened().find((o) => o.kind === 'txt');
+    if (txt?.kind !== 'txt') throw new Error('no CLI reply');
+    expect(txt.message.text).toMatch(/2024 UTC$/);
+    // fw: simple_repeater-MyMesh.cpp:743 getCurrentTimeUnique() — past the login reply, not before + 2
+    expect(txt.message.timestamp).toBeGreaterThan(after);
+    expect(txt.message.timestamp).toBeLessThan(CLOCK_RESET_EPOCH + 60);
+  });
+});

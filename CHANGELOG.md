@@ -76,6 +76,14 @@ All notable changes to this project are documented here. The format follows
   1.18. New optional `RepeaterProfile.powerCommand` switch (undefined = fw-1.18 behaviour).
 - Transcripts and matcher messages print `Buffer` fields (as a client's decoded command can carry) as `0x…` hex
   instead of `{"type":"Buffer","data":[…]}`.
+- **Companion reboot replays firmware boot state** (`MyMesh::begin()`): `REBOOT` / `FACTORY_RESET` (and the first
+  boot) clamp the stored prefs like firmware's sanitise pass, so an out-of-range value a SET_* command accepted
+  (`SET_TUNING_PARAMS` rx delay > 20 or airtime factor > 9, a 7.0–7.8 kHz bandwidth, CLI `set tx` beyond
+  -9..MAX_LORA_TX_POWER) reads back clamped only after the reboot; and the RTC is set to the newest contact `lastmod`
+  + 1 (`bootstrapRTCfromContacts`), even when that moves it backwards.
+- **`getCurrentTimeUnique()` restarts after a reboot** (its `last_unique` is RAM): after a repeater `clkreboot`, login
+  and CLI reply timestamps follow the reset RTC instead of counting on from the pre-reboot time; the same for the
+  companion's CLI / login / request timestamps after its RTC is bootstrapped backwards.
 
 ### Documentation
 

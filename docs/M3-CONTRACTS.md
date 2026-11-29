@@ -323,7 +323,7 @@ one IS delivered as the newer request's STATUS_RESPONSE / LOGIN_SUCCESS (tests/r
 ### 2.10 Reboot, events, context
 
 `RepeaterNode.reboot({ delay?, clockReset? })` (repeater-core): emit `'reboot'`, `offline()` now (queued replies are
-dropped by the world), `rebootRepeaterState` + `mesh.reset()`, `online()` after `delay ?? rebootDelayMs`, then
+dropped by the world), `rebootRepeaterState` + `mesh.reset()` + `rtc.resetUnique()` (fw: MeshCore.h:99-101), `online()` after `delay ?? rebootDelayMs`, then
 `advert({ flood: false, delay: 16 s })` (simple_repeater-main.cpp:119). `rpt.cli(text, { senderTimestamp = 0 })`
 runs a line locally. `node.context: RepeaterContext` (§types) is built once: `sendFloodReply`, `sendDirect`,
 `sendZeroHop`, `sharedSecret`, `warn`, `prng`, `rtc`, `stats`. Events: `relay`, `login`, `request`, `anonRequest`,
