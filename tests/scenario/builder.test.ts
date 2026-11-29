@@ -29,6 +29,8 @@ describe('createScenarioBuilder', () => {
       .reboot(rpt, { delay: '2s' })
       .cli(rpt, 'ver', 'v9')
       .cli(rpt, 'neighbors', null)
+      .cli(rpt, 'get bootloader.ver', { reply: '> 0.9.1', delay: '45s' })
+      .cli(rpt, 'clock', { reply: null })
       .log('done');
     const expected: ScenarioStep[] = [
       { channelPost: { from: 'alice', channel: 'Public', text: 'hi', sentAt: '-90s' } },
@@ -46,6 +48,8 @@ describe('createScenarioBuilder', () => {
       { reboot: { node: 'hilltop', delay: '2s' } },
       { cli: { node: 'hilltop', command: 'ver', reply: 'v9' } },
       { cli: { node: 'hilltop', command: 'neighbors', reply: null } },
+      { cli: { node: 'hilltop', command: 'get bootloader.ver', reply: '> 0.9.1', delay: '45s' } },
+      { cli: { node: 'hilltop', command: 'clock', reply: null } },
       { log: 'done' },
     ];
     expect(s.steps).toEqual(expected);
