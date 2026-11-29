@@ -64,6 +64,11 @@ describe('FrameLog', () => {
     expect(describeValue({ k: Uint8Array.of(0xab, 1) })).toBe('{"k":"0xab01"}');
   });
 
+  it('describeValue prints a Buffer as hex too (not its toJSON form)', () => {
+    expect(describeValue({ k: Buffer.from([0xab, 1]) })).toBe('{"k":"0xab01"}');
+    expect(describeValue(Buffer.from([7]))).toBe('"0x07"');
+  });
+
   it('mark() records a since-marker after the newest frame', async () => {
     const { clock, log, cmd } = setup();
     expect(log.lastMark).toBeUndefined();

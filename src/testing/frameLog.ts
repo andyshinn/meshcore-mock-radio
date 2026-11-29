@@ -87,10 +87,15 @@ export class FrameLog extends EventEmitter<FrameLogEvents> {
   }
 }
 
-/** JSON-ish rendering where byte arrays print as hex and bigint as decimal; for messages and transcripts. */
+/**
+ * JSON-ish rendering where byte arrays (`Buffer`s included) print as hex and bigint as decimal; for messages and
+ * transcripts.
+ */
 export function describeValue(value: unknown): string {
   return (
-    JSON.stringify(value, (_k, v: unknown) => {
+    JSON.stringify(value, function (this: Record<string, unknown>, k: string, raw: unknown) {
+      // `raw` has been through `Buffer#toJSON` already; the holder still has the Buffer itself.
+      const v = this[k] instanceof Uint8Array ? this[k] : raw;
       if (v instanceof Uint8Array) return `0x${toHex(v)}`;
       if (typeof v === 'bigint') return v.toString();
       if (typeof v === 'function') return `[Function${v.name ? ` ${v.name}` : ''}]`;

@@ -27,6 +27,11 @@ All notable changes to this project are documented here. The format follows
 - `TranscriptOptions.limit` counts rendered lines (a collapsed run is one line) rather than frames, so collapsing frees
   room for the frames at the end of the test. The default stays 200.
 
+### Fixed
+
+- Transcripts and matcher messages print `Buffer` fields (as a client's decoded command can carry) as `0x…` hex
+  instead of `{"type":"Buffer","data":[…]}`.
+
 ## [0.1.0] - 2026-11-29
 
 First release. MeshCore firmware v1.18.0 is the reference (vendored under docs/firmware, cited `// fw: file:line`).
