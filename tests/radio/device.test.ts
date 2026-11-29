@@ -486,9 +486,10 @@ describe('connections, keys and signing', () => {
     h.state.contacts.push(peer);
     h.ctx.sharedSecret(peer);
     expect(peer.sharedSecret).toBeDefined();
-    h.state.anonContacts.push(RadioState.newContact(createIdentity(createPrng(6)).publicKey));
+    const anon = RadioState.newContact(createIdentity(createPrng(6)).publicKey);
+    h.state.anonContacts[0] = anon;
     await send(h, concatBytes(Uint8Array.of(0x18), new Uint8Array(64))); // zero key fails validatePrivateKey
-    expect(h.state.anonContacts).toHaveLength(1); // untouched on error
+    expect(h.state.anonContacts[0]).toBe(anon); // untouched on error
     expect(h.replies.at(-1)).toEqual(err(ERR_CODE.ILLEGAL_ARG));
     const next = createIdentity(createPrng(77));
     await send(h, concatBytes(Uint8Array.of(0x18), next.privateKey));
@@ -497,7 +498,7 @@ describe('connections, keys and signing', () => {
     expect(peer.sharedSecret).toBeUndefined();
     expect(h.state.contacts).toEqual([peer]);
     // resetContacts() memsets the transient anon slots, which are never saved (fw: helpers-BaseChatMesh.h:97-100, MyMesh.cpp:2066-2068)
-    expect(h.state.anonContacts).toEqual([]);
+    expect(h.state.anonContacts).toEqual(RadioState.emptyAnonSlots());
     await send(h, '17');
     expect(lastReplyBytes(h)).toBe(`0e${toHex(next.privateKey)}`);
     const d = harness({ profile: { ...FW_1_18_PROFILE, privateKeyImport: false } });

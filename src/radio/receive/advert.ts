@@ -2,9 +2,8 @@
  * ADVERT receiver: `BaseChatMesh::onAdvertRecv` (fw: helpers-BaseChatMesh.cpp:122-201) + companion
  * `MyMesh::onDiscoveredContact` (fw: companion_radio-MyMesh.cpp:358-393).
  */
-
 import { COMPANION_LIMITS } from '../../constants/companion.js';
-import { ADV_TYPE, PUB_KEY_SIZE, ROUTE_TYPE } from '../../constants/packet.js';
+import { ADV_TYPE, ROUTE_TYPE } from '../../constants/packet.js';
 import type { AdvertRecv, InboundPacket } from '../../mesh/types.js';
 import { encodePacket, type Packet, packetPathLen, pathHashCount } from '../../packet/packet.js';
 import { isValidPathLen } from '../../packet/path.js';
@@ -101,27 +100,17 @@ export function processAdvert(
   const timestamp = advert.timestamp >>> 0;
 
   // fw: helpers-BaseChatMesh.cpp:129-139 — find in contacts[] (anon slots first), replay check.
-  let anonIdx = state.anonContacts.findIndex((c) => bytesEqual(c.publicKey, advert.publicKey));
-  let from: ContactEntry | undefined = anonIdx >= 0 ? state.anonContacts[anonIdx] : undefined;
-  if (!from) {
-    anonIdx = -1;
-    from = state.contacts.find((c) => bytesEqual(c.publicKey, advert.publicKey));
-  }
+  let from: ContactEntry | undefined = state.contactTable.find((c) => bytesEqual(c.publicKey, advert.publicKey));
   if (from && timestamp <= from.lastAdvertTimestamp) return 'replay'; // fw: :133-136 replay protection
 
   // fw: helpers-BaseChatMesh.cpp:141-149 — raw copy with ROUTE_TYPE_FLOOD (transport codes not saved).
   const advertPacket = encodePacket({ ...packet, routeType: ROUTE_TYPE.FLOOD, transportCodes: undefined });
 
-  // fw: helpers-BaseChatMesh.cpp:151-154 — a type-NONE entry (normally a temporary anon slot) is memset to
-  // zero in place and the normal add flow runs. A freed anon slot leaves the mock's list; a real contact
-  // whose type is NONE (advertised with type 0) stays as an all-zero slot, exactly like firmware.
+  // fw: helpers-BaseChatMesh.cpp:151-154 — a type-NONE entry (normally a temporary anon slot) is memset to zero in
+  // place (a freed anon slot is again an all-zero reserved slot) and the normal add flow runs.
   if (from && from.type === ADV_TYPE.NONE) {
-    if (anonIdx >= 0) state.anonContacts.splice(anonIdx, 1);
-    else
-      Object.assign(from, RadioState.newContact(new Uint8Array(PUB_KEY_SIZE), { outPathLen: 0 }), {
-        sharedSecret: undefined,
-        advertPacket: undefined,
-      });
+    Object.assign(from, RadioState.emptyContactSlot(), { sharedSecret: undefined, advertPacket: undefined });
+    delete from.nameBytes; // an all-zero slot has no name bytes either
     from = undefined;
   }
 

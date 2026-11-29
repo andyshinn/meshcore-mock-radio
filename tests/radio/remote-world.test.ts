@@ -230,7 +230,8 @@ describe('telemetry / binary / anon requests over the air', () => {
     const r = rig({ knows: false });
     const [sent] = await r.send({ type: 'SEND_ANON_REQ', publicKey: r.server.publicKey, data: Uint8Array.of(3) });
     expect(sent).toMatchObject({ type: 'SENT', isFlood: false });
-    expect(r.radio.state.anonContacts).toHaveLength(1);
+    expect(r.radio.state.anonContacts[0]?.publicKey).toEqual(r.server.publicKey);
+    expect(r.radio.state.anonContacts[1]?.publicKey).toEqual(new Uint8Array(32)); // the other reserved slots stay free
     expect(r.radio.state.contacts).toHaveLength(0);
     await r.advance(2000);
     expect(r.server.heard[0]).toMatchObject({ kind: 'anon', route: 'direct' });

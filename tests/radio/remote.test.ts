@@ -17,6 +17,7 @@ import { encodePacket, type Packet } from '../../src/packet/packet.js';
 import { decodeAnonReq, decodeDatagram, decodeGroup } from '../../src/packet/payloads/datagram.js';
 import { decodePathPlain } from '../../src/packet/plain/path.js';
 import { FW_1_17_PROFILE } from '../../src/profiles/index.js';
+import { handlers as contactHandlers } from '../../src/radio/handlers/contacts.js';
 import { handlers } from '../../src/radio/handlers/remote.js';
 import { receivers } from '../../src/radio/receive/index.js';
 import { telemetryPermissions } from '../../src/radio/receive/remote.js';
@@ -176,8 +177,13 @@ describe('SEND_ANON_REQ (fw: companion_radio-MyMesh.cpp:1599-1628)', () => {
   it('unknown key: transient anon contact, zero-hop direct, tag = plaintext tag, pending_req', () => {
     const h = makeTestContext({ airtimeMs: 50 });
     run(h, { type: 'SEND_ANON_REQ', publicKey: rpt.publicKey, data: Uint8Array.of(3, 0) });
-    expect(h.state.anonContacts).toHaveLength(1);
-    expect(h.state.anonContacts[0]).toMatchObject({ type: ADV_TYPE.NONE, outPathLen: 0, lastmod: h.rtc.now() });
+    expect(h.state.anonContacts[0]).toMatchObject({
+      publicKey: rpt.publicKey,
+      type: ADV_TYPE.NONE,
+      outPathLen: 0,
+      lastmod: h.rtc.now(),
+    });
+    expect(h.state.anonContacts[1]).toEqual(RadioState.emptyContactSlot());
     const t = h.transmits[0];
     expect(t?.route).toEqual({ route: 'direct', outPath: new Uint8Array(0), outPathLen: 0 });
     const plain = openAnonFromRadio(h, t?.packet as Packet);
@@ -189,15 +195,48 @@ describe('SEND_ANON_REQ (fw: companion_radio-MyMesh.cpp:1599-1628)', () => {
     expect(h.state.pending.req).toBe(tag);
     // A second request to the same key reuses the anon slot (lookupContactByPubKey scans the anon slots first).
     run(h, { type: 'SEND_ANON_REQ', publicKey: rpt.publicKey, data: Uint8Array.of(2) });
-    expect(h.state.anonContacts).toHaveLength(1);
+    expect(h.state.anonContacts[1]).toEqual(RadioState.emptyContactSlot());
   });
 
   it('known contact: flood when its out-path is unknown', () => {
     const h = makeTestContext();
     withRpt(h);
     run(h, { type: 'SEND_ANON_REQ', publicKey: rpt.publicKey, data: Uint8Array.of(1) });
-    expect(h.state.anonContacts).toHaveLength(0);
+    expect(h.state.anonContacts).toEqual(RadioState.emptyAnonSlots());
     expect(h.replies[0]).toMatchObject({ type: 'SENT', isFlood: true });
+  });
+
+  it('every reserved slot retyped by ADD_UPDATE_CONTACT → ERR TABLE_FULL; no slot is overwritten (fw: :1610, :1626-1627, helpers-BaseChatMesh.cpp:75-86)', () => {
+    const h = makeTestContext();
+    const keys = Array.from(
+      { length: COMPANION_LIMITS.MAX_ANON_CONTACTS },
+      (_, i) => createIdentity(prng.fork(`k${i}`)).publicKey,
+    );
+    for (const publicKey of keys) run(h, { type: 'SEND_ANON_REQ', publicKey, data: Uint8Array.of(1) });
+    // saving each anon recipient as a contact updates its reserved slot in place (lookup finds it first, fw: :1330-1336)
+    for (const publicKey of keys) {
+      contactHandlers.ADD_UPDATE_CONTACT?.(
+        {
+          type: 'ADD_UPDATE_CONTACT',
+          publicKey,
+          advType: ADV_TYPE.REPEATER,
+          flags: 0,
+          outPathLen: OUT_PATH_UNKNOWN,
+          outPath: new Uint8Array(0),
+          name: 'R',
+          lastAdvertTimestamp: 0,
+        },
+        h.ctx,
+      );
+    }
+    expect(h.state.contacts).toEqual([]);
+    expect(h.state.anonContacts.map((c) => c.publicKey)).toEqual(keys);
+    h.replies.length = 0;
+    h.transmits.length = 0;
+    run(h, { type: 'SEND_ANON_REQ', publicKey: rpt.publicKey, data: Uint8Array.of(1) });
+    expect(h.replies).toEqual([{ type: 'ERR', errCode: ERR_CODE.TABLE_FULL }]);
+    expect(h.transmits).toEqual([]);
+    expect(h.state.anonContacts.map((c) => c.publicKey)).toEqual(keys);
   });
 });
 

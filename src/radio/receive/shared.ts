@@ -4,7 +4,7 @@
  * `BaseChatMesh` (fw: helpers-BaseChatMesh.cpp) or companion `MyMesh` (fw: companion_radio-MyMesh.cpp).
  */
 import type { ContactRecord } from '../../codec/contacts.js';
-import { AUTO_ADD, COMPANION_LIMITS, MANUAL_ADD_CONTACTS_BIT } from '../../constants/companion.js';
+import { AUTO_ADD, MANUAL_ADD_CONTACTS_BIT } from '../../constants/companion.js';
 import { ADV_TYPE, OUT_PATH_UNKNOWN, PUB_KEY_SIZE } from '../../constants/packet.js';
 import { createAck, createMultiAck, createPathReturn } from '../../mesh/index.js';
 import type { Packet } from '../../packet/packet.js';
@@ -77,8 +77,8 @@ export function framePathLen(packet: Packet, isFlood: boolean): number {
 
 /**
  * `lookupContactByPubKey(key, prefixLen)` (fw: helpers-BaseChatMesh.cpp:874-880). Firmware scans the whole
- * `contacts[]` array, whose first MAX_ANON_CONTACTS slots are the transient anon slots (fw: helpers-BaseChatMesh.h:97-100),
- * so anon slots are searched first, then the real contacts.
+ * `contacts[]` table, whose first MAX_ANON_CONTACTS slots are the reserved anon slots (fw: helpers-BaseChatMesh.h:97-100),
+ * so an all-zero key or prefix matches the first free (all-zero) slot.
  */
 export function lookupContact(
   state: RadioState,
@@ -86,18 +86,12 @@ export function lookupContact(
   prefixLen: number = PUB_KEY_SIZE,
 ): ContactEntry | undefined {
   const prefix = key.subarray(0, prefixLen);
-  return state.anonContacts.find((c) => hasPrefix(c.publicKey, prefix)) ?? state.findContact(key, prefixLen);
+  return state.contactTable.find((c) => hasPrefix(c.publicKey, prefix));
 }
 
-/** `removeContact` (fw: helpers-BaseChatMesh.cpp:892-906): match by full key, anon slots included. */
+/** `removeContact` (fw: helpers-BaseChatMesh.cpp:892-906): match by full key, anon slots included; see `RadioState.removeContact`. */
 export function removeContactEntry(state: RadioState, entry: ContactEntry): boolean {
-  const ai = state.anonContacts.findIndex((c) => bytesEqual(c.publicKey, entry.publicKey));
-  if (ai >= 0) {
-    state.anonContacts.splice(ai, 1);
-    return true;
-  }
-  const c = state.contacts.find((x) => bytesEqual(x.publicKey, entry.publicKey));
-  return c ? state.removeContact(c) : false;
+  return state.removeContact(entry);
 }
 
 /**
@@ -112,9 +106,8 @@ function onContactOverwrite(ctx: RadioCoreContext, victim: ContactEntry): void {
  * `allocateContactSlot(transient_only)` (fw: helpers-BaseChatMesh.cpp:72-106) followed by storing `entry`
  * in the slot. Returns the stored entry (the same object), or undefined when there is no room.
  *
- * - transient: oldest-`lastmod` anon slot (all MAX_ANON_CONTACTS slots exist from boot with lastmod 0, so the
- *   mock appends while fewer than 8 are in use); no CONTACT_DELETED (fw: :84).
- * - otherwise: append while not full; when full and `AUTO_ADD_OVERWRITE_OLDEST` is set
+ * - transient: `RadioState.allocateTransientSlot` (oldest-`lastmod` anon slot of type NONE; none → undefined).
+ * - otherwise: append while not full (`RadioState.appendContact`); when full and `AUTO_ADD_OVERWRITE_OLDEST` is set
  *   (fw: companion_radio-MyMesh.cpp:334-336), overwrite IN PLACE the non-favourite contact with the smallest
  *   lastmod (first wins on ties), pushing CONTACT_DELETED (fw: :90-101); all favourites → undefined.
  */
@@ -124,27 +117,8 @@ export function allocateContactSlot(
   transientOnly = false,
 ): ContactEntry | undefined {
   const state = ctx.state;
-  if (transientOnly) {
-    if (state.anonContacts.length < COMPANION_LIMITS.MAX_ANON_CONTACTS) {
-      state.anonContacts.push(entry);
-      return entry;
-    }
-    let oldestIdx = -1;
-    let oldest = 0xffffffff;
-    for (const [i, c] of state.anonContacts.entries()) {
-      if (c.type === ADV_TYPE.NONE && c.lastmod < oldest) {
-        oldest = c.lastmod;
-        oldestIdx = i;
-      }
-    }
-    if (oldestIdx < 0) return undefined;
-    state.anonContacts[oldestIdx] = entry;
-    return entry;
-  }
-  if (!state.contactsFull) {
-    state.contacts.push(entry);
-    return entry;
-  }
+  if (transientOnly) return state.allocateTransientSlot(entry);
+  if (!state.contactsFull) return state.appendContact(entry);
   if ((state.prefs.autoaddConfig & AUTO_ADD.OVERWRITE_OLDEST) !== 0) {
     let oldestIdx = -1;
     let oldest = 0xffffffff;

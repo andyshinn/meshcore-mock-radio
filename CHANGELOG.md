@@ -89,6 +89,13 @@ All notable changes to this project are documented here. The format follows
 - **`getCurrentTimeUnique()` restarts after a reboot** (its `last_unique` is RAM): after a repeater `clkreboot`, login
   and CLI reply timestamps follow the reset RTC instead of counting on from the pre-reboot time; the same for the
   companion's CLI / login / request timestamps after its RTC is bootstrapped backwards.
+- The companion's 8 reserved anon contact slots are now always present as all-zero entries, as firmware's
+  `resetContacts()` leaves them (`helpers-BaseChatMesh.h:97-100`). Key lookups match them, so `GET_CONTACT_BY_KEY`
+  with a zero key returns an all-zero CONTACT and `SEND_TXT_MSG` to prefix `00…` is sent zero-hop, where the mock
+  answered ERR NOT_FOUND. `REMOVE_CONTACT` of a zero key (or a short, zero-filled frame) shifts the table, so the first
+  real contact drops out of GET_CONTACTS. On fw-1.17 the 8 empty slots use up every hash-0x00 peer candidate. When
+  every anon slot has been retyped (e.g. by `ADD_UPDATE_CONTACT`), `SEND_ANON_REQ` to an unknown key answers
+  ERR TABLE_FULL instead of overwriting a slot.
 - Names keep their raw bytes like firmware, which copies them with memcpy / `StrHelper::strncpy` and echoes them
   verbatim. The mock decoded them with TextDecoder, so a name that is not valid UTF-8 (a multi-byte character cut at
   byte 31, or a Latin-1 byte like 0xE9) came back with U+FFFD (EF BF BD) in place of the bytes, and a later cut could

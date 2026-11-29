@@ -156,12 +156,17 @@ export const handlers: HandlerMap = {
 
   /**
    * fw: companion_radio-MyMesh.cpp:1599-1628. Unknown key → a transient anon contact (type NONE, out_path_len 0 =
-   * zero-hop direct, lastmod = RTC) via `addContact` (fw: :1603-1611; `allocateAnonContact`). `sendAnonReq`
-   * (bcm:638-661): plaintext tag (`getCurrentTimeUnique`) ‖ data. `pending_req = tag`.
+   * zero-hop direct, lastmod = RTC) via `addContact` (fw: :1603-1611; `allocateAnonContact`); no reserved slot of type
+   * NONE left → ERR TABLE_FULL (fw: :1626-1627). `sendAnonReq` (bcm:638-661): plaintext tag (`getCurrentTimeUnique`)
+   * ‖ data. `pending_req = tag`.
    */
   SEND_ANON_REQ: (cmd, ctx) => {
     let recipient = lookupContact(ctx.state, cmd.publicKey); // fw: :1601
     if (!recipient) recipient = ctx.state.allocateAnonContact(cmd.publicKey, ctx.rtc.now()); // fw: :1603-1611
+    if (!recipient) {
+      ctx.err(ERR_CODE.TABLE_FULL); // fw: :1626-1627 contacts full
+      return;
+    }
     // fw: :1615 — `len - (1 + PUB_KEY_SIZE)` passed as a uint8_t.
     const data = cmd.data.subarray(0, cmd.data.length & 0xff);
     const tag = ctx.rtc.nowUnique(); // bcm:642

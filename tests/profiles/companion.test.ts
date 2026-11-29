@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { decodeFrame, encodeCommand, type Frame } from '../../src/codec/index.js';
 import { CMD, ERR_CODE, RESP } from '../../src/constants/companion.js';
 import { PAYLOAD_TYPE, ROUTE_TYPE, TXT_TYPE } from '../../src/constants/packet.js';
-import { createIdentity, type Identity } from '../../src/crypto/identity.js';
+import { createIdentity, createIdentityFromSeed, type Identity } from '../../src/crypto/identity.js';
 import { createGroupDatagram } from '../../src/mesh/index.js';
 import { encodePacket } from '../../src/packet/packet.js';
 import { FW_1_18_PROFILE, type RadioProfile } from '../../src/profiles/index.js';
@@ -192,6 +192,17 @@ function decoys(first: number, count: number): Identity[] {
   return out;
 }
 
+/** An identity whose public key starts with 0x00 (`createIdentityFromSeed` does not re-roll reserved hashes). */
+function hashZeroIdentity(): Identity {
+  for (let i = 0; ; i++) {
+    const seed = new Uint8Array(32);
+    seed[0] = i & 0xff;
+    seed[1] = i >> 8;
+    const id = createIdentityFromSeed(seed);
+    if (id.publicKey[0] === 0x00) return id;
+  }
+}
+
 describe('peer search cap (MAX_SEARCH_RESULTS)', () => {
   /** Alice DMs the radio; the radio knows 9 decoys sharing Alice's hash byte, listed before her. */
   async function dmPastNineDecoys(profile: string): Promise<string[]> {
@@ -218,6 +229,56 @@ describe('peer search cap (MAX_SEARCH_RESULTS)', () => {
 
   it('fw-1.17 tries only 8 (upstream companion-v1.17.1 src/helpers/BaseChatMesh.h:12): the DM is never opened', async () => {
     expect(await dmPastNineDecoys('fw-1.17')).toEqual([]);
+  });
+
+  /**
+   * Zed's key starts with 0x00, the hash of the 8 free all-zero reserved anon slots, which `searchPeersByHash` visits
+   * first (fw: helpers-BaseChatMesh.h:97-100, helpers-BaseChatMesh.cpp:203-211). `createIdentity` re-rolls such keys
+   * away (reserved hash), so Zed comes straight from a seed, like a node that kept one (e.g. after 10 failed re-rolls).
+   */
+  async function dmFromHashZero(profile: string): Promise<string[]> {
+    const c = setup(profile);
+    const w = world as World;
+    const zed = w.companion({ name: 'Zed', identity: hashZeroIdentity() });
+    w.link(c.radio, zed, { snr: 8, rssi: -80 });
+    c.radio.knows(zed);
+    zed.knows(c.radio);
+    zed.dm(c.radio, 'zero');
+    await w.clock.advance('5s');
+    await c.send({ type: 'SYNC_NEXT_MESSAGE' });
+    return c.decoded().flatMap((f) => (f.type === 'CONTACT_MSG_RECV_V3' || f.type === 'CONTACT_MSG_RECV' ? [f.text] : []));
+  }
+
+  it('fw-1.18: hash 0x00 tries the 8 empty anon slots, then the real contact (24 candidates)', async () => {
+    expect(await dmFromHashZero('fw-1.18')).toEqual(['zero']);
+  });
+
+  it('fw-1.17: the 8 empty anon slots use up all 8 hash-0x00 candidates, so the DM is never opened', async () => {
+    expect(await dmFromHashZero('fw-1.17')).toEqual([]);
+  });
+});
+
+describe('reserved anon slots on the wire (fw: helpers-BaseChatMesh.h:97-100)', () => {
+  it('a 1-byte GET_CONTACT_BY_KEY (key zero-filled) answers the all-zero CONTACT of slot 0 (fw: companion_radio-MyMesh.cpp:1371-1378)', async () => {
+    const c = setup('fw-1.18');
+    const frames = await c.send(Uint8Array.of(CMD.GET_CONTACT_BY_KEY));
+    expect(frames).toHaveLength(1);
+    const f = frames[0] as Uint8Array;
+    expect(f[0]).toBe(RESP.CONTACT);
+    expect(f.subarray(1).every((b) => b === 0)).toBe(true); // pub key, type, flags, out_path_len 0, path, name, …
+  });
+
+  it('a 1-byte REMOVE_CONTACT removes slot 0: the first real contact drops out of GET_CONTACTS (fw: :1349-1358, helpers-BaseChatMesh.cpp:892-906)', async () => {
+    const c = setup('fw-1.18');
+    const w = world as World;
+    c.radio.knows(w.companion({ name: 'Alice' }));
+    c.radio.knows(w.companion({ name: 'Bob' }));
+    expect((await c.send(Uint8Array.of(CMD.REMOVE_CONTACT))).map(toHex)).toEqual([toHex(Uint8Array.of(RESP.OK))]);
+    const before = c.raw.length;
+    await c.send({ type: 'GET_CONTACTS' });
+    const frames = c.decoded().slice(before);
+    expect(frames[0]).toEqual({ type: 'CONTACTS_START', totalCount: 1 });
+    expect(frames.flatMap((f) => (f.type === 'CONTACT' ? [f.name] : []))).toEqual(['Bob']);
   });
 });
 
