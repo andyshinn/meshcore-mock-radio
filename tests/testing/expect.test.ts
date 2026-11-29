@@ -63,6 +63,28 @@ describe('FrameLog', () => {
     expect(log.format().split('\n')).toHaveLength(2);
     expect(describeValue({ k: Uint8Array.of(0xab, 1) })).toBe('{"k":"0xab01"}');
   });
+
+  it('describeValue prints a Buffer as hex too (not its toJSON form)', () => {
+    expect(describeValue({ k: Buffer.from([0xab, 1]) })).toBe('{"k":"0xab01"}');
+    expect(describeValue(Buffer.from([7]))).toBe('"0x07"');
+  });
+
+  it('mark() records a since-marker after the newest frame', async () => {
+    const { clock, log, cmd } = setup();
+    expect(log.lastMark).toBeUndefined();
+    const first = log.mark();
+    expect(first).toEqual({ seq: 0, at: clock.now() });
+    cmd({ type: 'GET_DEVICE_TIME' });
+    cmd({ type: 'GET_DEVICE_TIME' });
+    await clock.advance(7);
+    const second = log.mark('after setup');
+    expect(second).toEqual({ seq: 2, at: first.at + 7, label: 'after setup' });
+    expect(log.marks).toEqual([first, second]);
+    expect(log.lastMark).toBe(second);
+    cmd({ type: 'GET_DEVICE_TIME' });
+    expect(log.entries.filter((e) => e.seq > second.seq).map((e) => e.seq)).toEqual([3]);
+    expect(log.entries).toHaveLength(3); // marks are not entries
+  });
 });
 
 describe('Expectations', () => {

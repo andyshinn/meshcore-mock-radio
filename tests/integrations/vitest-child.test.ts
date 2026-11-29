@@ -53,7 +53,7 @@ function result(title: string): JsonAssertion {
 
 describe('child Vitest run', () => {
   it('runs every spec (the global-setup import does not break the run)', () => {
-    expect(report.numPassedTests + report.numFailedTests).toBe(4);
+    expect(report.numPassedTests + report.numFailedTests).toBe(6);
   });
 
   it('createGlobalSetup → injectMockRadio: the test reached the served radio over WebSocket', () => {
@@ -75,6 +75,21 @@ describe('child Vitest run', () => {
     const msg = result('times out with a transcript').failureMessages.join('\n');
     expect(msg).toContain('Test timed out in 200ms');
     expect(msg).toMatch(/--- warnings \(1\) ---\n@\d+ \[test\] about to wait forever/);
+  });
+
+  it('after radio.frameLog.mark() the transcript shows only the later frames, with a note', () => {
+    const msg = result('fails after a mark: the frames before it are hidden').failureMessages.join('\n');
+    expect(msg).toMatch(
+      /--- radio "Base" frames \(82\) ---\n… 80 frames before the latest mark hidden \(since: 'start' shows them\)\n== mark "handshake done" @\d+ \(after #80\) ==\n#81 @\d+ in {2}\[in-process-1\] command DEVICE_QUERY .*\n#82 @\d+ out \[in-process-1\] response DEVICE_INFO /,
+    );
+    expect(msg).not.toContain('GET_CHANNEL');
+  });
+
+  it("transcript options reach the fixture: since: 'start', omit, limit (counting collapsed lines)", () => {
+    const msg = result('fails with every option applied').failureMessages.join('\n');
+    expect(msg).toMatch(
+      /--- radio "Base" frames \(84\) ---\n… 2 frames omitted \(omit: DEVICE_INFO ×2\)\n… 3 earlier entries omitted\n#5–#82 @[\d–]+ \[in-process-1\] GET_CHANNEL → CHANNEL_INFO ×39 \(channelIdx 1–39, name "", secret 0x0{32}\)\n== mark "handshake done" @\d+ \(after #82\) ==\n#83 @\d+ in {2}\[in-process-1\] command DEVICE_QUERY /,
+    );
   });
 
   it('transcript: false leaves the error alone', () => {
