@@ -62,7 +62,7 @@ import type { RadioContext, RadioCoreContext, TransmitRoute } from './context.js
 import { dispatchCommand, HANDLERS, isStrictModeError } from './dispatcher.js';
 import { companionFeatures } from './profile.js';
 import { receivers } from './receive/index.js';
-import { defaultRadioPrefs, RadioState } from './state.js';
+import { defaultRadioPrefs, RadioState, sanitisePrefs } from './state.js';
 import type {
   AdvertOutcome,
   AdvertRecvOptions,
@@ -168,6 +168,9 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
       channels: (opts.channels ?? ['Public']).map((c) => resolveChannel(c)),
       customVars: opts.customVars,
     });
+    // First boot: `begin()` sanitises the stored prefs (fw: companion_radio-MyMesh.cpp:984-995). No contacts are
+    // loaded yet, so bootstrapRTCfromContacts (fw: :1001) is a no-op here.
+    sanitisePrefs(this.state.prefs, world.profile.maxTxPowerDbm);
     this.state.bootedAt = world.clock.now();
     this.frameLog = new FrameLog(world.clock);
     this.frames = this.frameLog.entries;
@@ -682,10 +685,21 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
     this.detach(conn, reason);
   }
 
-  /** REBOOT / FACTORY_RESET: clients drop, RAM state is lost, counters restart. */
+  /**
+   * REBOOT / FACTORY_RESET: clients drop, RAM state is lost, counters restart, and `MyMesh::begin()` replays its
+   * boot-time state (fw: companion_radio-MyMesh.cpp:945-1003): stored prefs are sanitised (fw: :984-995), the RTC's
+   * RAM `last_unique` restarts at 0 (fw: MeshCore.h:99-101), and the RTC is set to the newest contact `lastmod` + 1
+   * when any contact has one — unconditionally, even backwards (fw: :1001, helpers-BaseChatMesh.cpp:60-70). After a
+   * factory reset there are no contacts, so the RTC is left alone. The mock's RTC otherwise keeps running across a
+   * reboot (no VolatileRTCClock reset to its build-time base).
+   */
   private rebootNow(reason: 'reboot' | 'factory-reset'): void {
     for (const c of [...this.conns]) this.dropConnection(c, reason);
     this.state.resetVolatile(this.world.clock.now());
+    sanitisePrefs(this.state.prefs, this.world.profile.maxTxPowerDbm); // fw: :984-995
+    this.rtc.resetUnique(); // fw: MeshCore.h:99-101
+    const bootRtc = this.state.bootstrapRtcSecs(); // fw: :1001 bootstrapRTCfromContacts()
+    if (bootRtc !== undefined) this.rtc.set(bootRtc);
     // Dispatcher counters, the SimpleMeshTables seen ring and the packet pool / outbound queue live in RAM:
     // queued ACKs, paths and relays are lost (fw: companion_radio-MyMesh.cpp:1512-1516 board.reboot()).
     this.mesh.reset();

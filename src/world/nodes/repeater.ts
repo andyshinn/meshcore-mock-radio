@@ -368,12 +368,15 @@ export class RepeaterNode extends BaseNode<RepeaterEvents, ClientInfo> {
   /**
    * `board.reboot()`: go offline now, emit `'reboot'`, `rebootRepeaterState` + `mesh.reset()` (queued replies are
    * lost, late `{ reply, delay }` / promise replies too), come back online after `delay` (default `rebootDelayMs`),
-   * then a zero-hop self advert after 16 s (fw: simple_repeater-main.cpp:119). `clockReset` sets the RTC to 1715770351 first (`clkreboot`,
-   * fw: helpers-CommonCLI.cpp:198-201). A staged `pendingIdentity` becomes the identity.
+   * then a zero-hop self advert after 16 s (fw: simple_repeater-main.cpp:119). `clockReset` sets the RTC to
+   * 1715770351 first (`clkreboot`, fw: helpers-CommonCLI.cpp:198-201). `getCurrentTimeUnique()`'s RAM `last_unique`
+   * restarts at 0, so login / CLI reply timestamps follow the RTC again (fw: MeshCore.h:99-101). A staged
+   * `pendingIdentity` becomes the identity.
    */
   reboot(opts: { delay?: number | string; clockReset?: boolean } = {}): void {
     const delay = opts.delay !== undefined ? Math.max(0, parseDuration(opts.delay)) : this.rebootDelayMs;
     if (opts.clockReset) this.rtc.set(REPEATER_DEFAULTS.clockResetEpoch);
+    this.rtc.resetUnique(); // RAM `last_unique` restarts at 0 (fw: MeshCore.h:99-101)
     this.offline();
     this.emit('reboot');
     this.deferred.cancelAll(); // late replies live in RAM, like the outbound queue `mesh.reset()` drops

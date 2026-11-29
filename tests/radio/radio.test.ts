@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { VirtualClock } from '../../src/clock/virtual.js';
 import { CodecError, type Command, decodeFrame, encodeCommand, type Frame } from '../../src/codec/index.js';
 import { ERR_CODE, PUSH, RESP } from '../../src/constants/companion.js';
-import { ADV_TYPE, PAYLOAD_TYPE, ROUTE_TYPE } from '../../src/constants/packet.js';
+import { ADV_TYPE, PAYLOAD_TYPE, ROUTE_TYPE, TXT_TYPE } from '../../src/constants/packet.js';
 import { calcTransportCode } from '../../src/crypto/hash.js';
 import { createIdentity } from '../../src/crypto/identity.js';
 import { decodePacket } from '../../src/packet/packet.js';
@@ -364,6 +364,134 @@ describe('on-air hooks', () => {
     await send({ type: 'SET_PATH_HASH_MODE', mode: 2 });
     await send({ type: 'SEND_SELF_ADVERT', flood: true });
     expect(decodePacket(world.onAir[0]?.raw as Uint8Array).pathHashSize).toBe(3);
+  });
+});
+
+describe('boot-time state replayed on REBOOT (fw: companion_radio-MyMesh.cpp:945-1003 begin())', () => {
+  /** REBOOT, then a fresh client (the old ones were dropped). */
+  async function reboot(radio: MockRadio, send: (cmd: Command) => Promise<void>) {
+    await send({ type: 'REBOOT' });
+    const conn = fakeConn(radio);
+    const ask = async (cmd: Command): Promise<Frame | undefined> => {
+      const n = conn.frames.length;
+      await radio.handleFrame(encodeCommand(cmd), conn);
+      return conn.frames[n];
+    };
+    return { conn, ask };
+  }
+
+  it('SET_TUNING_PARAMS stores any u32; GET_TUNING_PARAMS reports it until REBOOT clamps it (fw: :985, :988)', async () => {
+    const { radio, conn, send } = setup();
+    await send({ type: 'SET_TUNING_PARAMS', rxDelayBase: 50, airtimeFactor: 12 }); // rx 50000, af 12000 on the wire
+    await send({ type: 'GET_TUNING_PARAMS' });
+    expect(conn.frames).toEqual([{ type: 'OK' }, { type: 'TUNING_PARAMS', rxDelayBase: 50, airtimeFactor: 12 }]);
+    const { ask } = await reboot(radio, send);
+    // constrain(rx_delay_base, 0, 20.0f), constrain(airtime_factor, 0, 9.0f)
+    expect(await ask({ type: 'GET_TUNING_PARAMS' })).toEqual({ type: 'TUNING_PARAMS', rxDelayBase: 20, airtimeFactor: 9 });
+  });
+
+  it('SET_RADIO_PARAMS accepts bw 7.0 kHz (>= 7000 Hz); SELF_INFO shows 7.8 only after REBOOT (fw: :990, :1441-1442)', async () => {
+    const { radio, conn, send } = setup();
+    await send({ type: 'SET_RADIO_PARAMS', freqMhz: 915, bwKhz: 7, sf: 9, cr: 5 });
+    await send({ type: 'APP_START', appName: 'x' });
+    expect(conn.frames[0]).toEqual({ type: 'OK' });
+    expect(conn.frames[1]).toMatchObject({ type: 'SELF_INFO', freqMhz: 915, bwKhz: 7, sf: 9, cr: 5 });
+    const { ask } = await reboot(radio, send);
+    expect(await ask({ type: 'APP_START', appName: 'x' })).toMatchObject({ type: 'SELF_INFO', bwKhz: 7.8, sf: 9, cr: 5 });
+  });
+
+  it('the CLI `set tx` stores any int8; REBOOT clamps it to -9..MAX_LORA_TX_POWER (fw: :993)', async () => {
+    const { radio, conn, send } = setup();
+    await send({ type: 'RUN_CLI_COMMAND', command: 'set tx 30' });
+    await send({ type: 'RUN_CLI_COMMAND', command: 'get tx' });
+    expect(conn.frames).toEqual([
+      { type: 'CLI_REPLY', reply: 'OK' },
+      { type: 'CLI_REPLY', reply: '> 30' },
+    ]);
+    const first = await reboot(radio, send);
+    expect(await first.ask({ type: 'APP_START', appName: 'x' })).toMatchObject({
+      type: 'SELF_INFO',
+      txPowerDbm: FW_1_18_PROFILE.maxTxPowerDbm,
+    });
+    await first.ask({ type: 'RUN_CLI_COMMAND', command: 'set tx 200' }); // int8 -56
+    const second = await reboot(radio, (cmd) => first.ask(cmd).then(() => undefined));
+    expect(await second.ask({ type: 'APP_START', appName: 'x' })).toMatchObject({ type: 'SELF_INFO', txPowerDbm: -9 });
+  });
+
+  it('first boot sanitises the configured prefs too (begin() runs on every boot, fw: :984-995)', async () => {
+    const { conn, send } = setup({ prefs: { rxDelayBase: -1, airtimeFactor: 9.5, txDelayFactor: 3, sf: 13, bwKhz: 600 } });
+    await send({ type: 'GET_TUNING_PARAMS' });
+    await send({ type: 'RUN_CLI_COMMAND', command: 'get txdelay' });
+    await send({ type: 'APP_START', appName: 'x' });
+    expect(conn.frames[0]).toEqual({ type: 'TUNING_PARAMS', rxDelayBase: 0, airtimeFactor: 9 });
+    expect(conn.frames[1]).toEqual({ type: 'CLI_REPLY', reply: '> 2.0' });
+    expect(conn.frames[2]).toMatchObject({ type: 'SELF_INFO', sf: 12, bwKhz: 500 });
+  });
+
+  it('REBOOT sets the RTC to the newest contact lastmod + 1, even backwards (fw: :1001, helpers-BaseChatMesh.cpp:60-70)', async () => {
+    const { radio, conn, send } = setup();
+    const t0 = radio.rtc.now();
+    const contact = (seed: number, lastmod: number): Command => ({
+      type: 'ADD_UPDATE_CONTACT',
+      publicKey: createIdentity(createPrng(seed)).publicKey,
+      advType: ADV_TYPE.CHAT,
+      flags: 0,
+      outPathLen: 0xff,
+      outPath: new Uint8Array(0),
+      name: `c${seed}`,
+      lastAdvertTimestamp: 0,
+      lat: 0,
+      lon: 0,
+      lastmod,
+    });
+    await send(contact(11, t0 - 7200));
+    await send(contact(12, t0 - 3600)); // the newest
+    await send(contact(13, 0));
+    expect(conn.frames).toEqual([{ type: 'OK' }, { type: 'OK' }, { type: 'OK' }]);
+    await radio.world.clock.advance('10m');
+    const { ask } = await reboot(radio, send);
+    expect(await ask({ type: 'GET_DEVICE_TIME' })).toEqual({ type: 'CURR_TIME', epochSecs: t0 - 3600 + 1 });
+    // a client that wants the real time back must SET_DEVICE_TIME forward (fw: :1287-1296)
+    expect(await ask({ type: 'SET_DEVICE_TIME', epochSecs: t0 + 600 })).toEqual({ type: 'OK' });
+  });
+
+  it('REBOOT with no contact lastmod leaves the RTC running; FACTORY_RESET (no contacts) too (fw: helpers-BaseChatMesh.cpp:67)', async () => {
+    const { world, radio, send } = setup();
+    const t0 = radio.rtc.now();
+    await world.advance('10m');
+    const first = await reboot(radio, send);
+    expect(await first.ask({ type: 'GET_DEVICE_TIME' })).toEqual({ type: 'CURR_TIME', epochSecs: t0 + 600 });
+    radio.knows(world.companion({ name: 'Alice' })); // lastmod = now; FACTORY_RESET wipes it
+    await first.ask({ type: 'FACTORY_RESET' });
+    await world.advance('10m');
+    const conn = fakeConn(radio);
+    await radio.handleFrame(encodeCommand({ type: 'GET_DEVICE_TIME' }), conn);
+    expect(conn.frames).toEqual([{ type: 'CURR_TIME', epochSecs: t0 + 1200 }]);
+  });
+
+  it('getCurrentTimeUnique() restarts after REBOOT: a CLI DM after a backwards RTC bootstrap is stamped from the new RTC (fw: MeshCore.h:99-101, :119-125)', async () => {
+    const { world, radio, send } = setup();
+    const alice = world.companion({ name: 'Alice' });
+    world.link(alice, radio, { snr: 5, rssi: -80 });
+    radio.knows(alice); // lastmod = radio RTC now
+    const lastmod = radio.state.contacts[0]?.lastmod ?? 0;
+    await world.advance('1h');
+    const dm: Command = {
+      type: 'SEND_TXT_MSG',
+      txtType: TXT_TYPE.CLI_DATA, // CLI types are stamped with getCurrentTimeUnique() (fw: :1150)
+      attempt: 0,
+      timestamp: 0,
+      pubKeyPrefix: alice.publicKey.slice(0, 6),
+      text: 'ver',
+    };
+    await send(dm);
+    await world.advance('5s');
+    expect(alice.messages.at(-1)?.timestamp).toBe(lastmod + 3600);
+    const { ask } = await reboot(radio, send);
+    await ask(dm);
+    await world.advance('5s');
+    // RTC = lastmod + 1 (bootstrapRTCfromContacts); last_unique is 0 again, so not lastmod + 3601
+    expect(alice.messages.at(-1)?.timestamp).toBe(lastmod + 1);
   });
 });
 
