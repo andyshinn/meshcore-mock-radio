@@ -137,11 +137,11 @@ export interface MeshHooks<P = unknown, C = unknown> {
   onGroupDataRecv?(inbound: InboundPacket, payloadType: number, channel: ChannelMatch<C>, data: Uint8Array): void;
   /** Verified ADVERT from another node (fw: Mesh.h:122). Own adverts never reach this (fw: Mesh.cpp:263). */
   onAdvertRecv?(inbound: InboundPacket, advert: AdvertRecv): void;
-  /** ACK crc (plain, early direct, or multipart) (fw: Mesh.h:167, Mesh.cpp:79-86, 115-127, 297-321). */
+  /** ACK crc (plain, early direct, or multipart) (fw: Mesh.h:167, Mesh.cpp:79-87, 117-129, 300-324). */
   onAckRecv?(inbound: InboundPacket, ackCrc: number): void;
   /** TRACE reached the end of its path at this node (fw: Mesh.h:107, Mesh.cpp:55-56). */
   onTraceRecv?(inbound: InboundPacket, trace: TraceRecv): void;
-  /** Zero-hop CONTROL (fw: Mesh.h:141, Mesh.cpp:64-70). */
+  /** Zero-hop CONTROL (fw: Mesh.h:141, Mesh.cpp:70-76). */
   onControlDataRecv?(inbound: InboundPacket): void;
   /** Direct RAW_CUSTOM (fw: Mesh.h:146, Mesh.cpp:292-299). */
   onRawDataRecv?(inbound: InboundPacket): void;

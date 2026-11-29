@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Documentation
+
+- DESIGN: the default profile is `fw-1.18` (§2, §10 still said `fw-1.17`), and `KEEP_ALIVE` gets no reply and refreshes
+  nothing (§5.2 said it refreshes the login). Fixed stale `Mesh.cpp` line citations, and noted on the sensor advert that
+  an unset location is omitted where firmware sends 0,0 (the repeater already documented this).
+
 ## [0.1.0] - 2026-11-29
 
 First release. MeshCore firmware v1.18.0 is the reference (vendored under docs/firmware, cited `// fw: file:line`).
