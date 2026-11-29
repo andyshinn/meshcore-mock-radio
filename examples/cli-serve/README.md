@@ -40,6 +40,7 @@ post alice Public "anyone around?" # channel post
 advert hill zerohop                # zero-hop advert from the repeater
 offline hill for 30s               # take the repeater down for 30 s
 cli hill "neighbors" "-none-"      # override a repeater CLI reply (none = no reply, to test timeouts)
+cli hill "ver" "v1" delay 45s      # answer late: the reply lands 45 s (+600 ms) after the command
 reboot hill
 frames 10                          # the last 10 decoded companion frames
 status

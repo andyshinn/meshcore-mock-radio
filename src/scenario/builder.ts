@@ -11,7 +11,15 @@ import type { NodeId } from '../mesh/types.js';
 import type { CliOverride } from '../world/repeater/cli/types.js';
 import type { NodeRef } from '../world/types.js';
 import type { World } from '../world/world.js';
-import type { LinkSpec, RunnableStep, ScenarioBuilder, ScenarioScript, ScenarioStep, TimeSpec } from './types.js';
+import type {
+  LinkSpec,
+  RunnableStep,
+  ScenarioBuilder,
+  ScenarioCliReply,
+  ScenarioScript,
+  ScenarioStep,
+  TimeSpec,
+} from './types.js';
 
 function idOf(ref: NodeRef): NodeId {
   return typeof ref === 'string' ? ref : ref.id;
@@ -81,8 +89,13 @@ class Builder implements ScenarioBuilder {
     return this.push({ reboot: opts.delay === undefined ? idOf(node) : { node: idOf(node), delay: opts.delay } });
   }
 
-  cli(node: NodeRef, command: string, reply: string | null | CliOverride): this {
+  cli(node: NodeRef, command: string, reply: string | null | ScenarioCliReply | CliOverride): this {
     const id = idOf(node);
+    if (reply !== null && typeof reply === 'object') {
+      return this.push({
+        cli: compact({ node: id, command, reply: reply.reply, delay: reply.delay }),
+      } satisfies ScenarioStep);
+    }
     if (typeof reply !== 'function') return this.push({ cli: { node: id, command, reply } } satisfies ScenarioStep);
     // A handler cannot be serialised: install it when the run reaches this point.
     return this.push({

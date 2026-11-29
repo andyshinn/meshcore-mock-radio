@@ -13,7 +13,8 @@
  *   reboot <node>                           repeater reboot
  *   link <a> <b> [snr <dB>] [rssi <dBm>]    create / replace a link (defaults 10 / -70)
  *   unlink <a> <b>
- *   cli <node> "<key>" "<reply>"|none       install a repeater CLI override (`none` = no reply)
+ *   cli <node> "<key>" "<reply>"|none [delay <duration>]
+ *                                           install a repeater CLI override (`none` = no reply; `delay` = late reply)
  *   wait <duration>                         sleep (real clock) / advance (virtual clock)
  *   nodes                                   list nodes (id, kind, name, online, key prefix)
  *   frames [n]                              print the last n frame-log lines (default 20)
@@ -37,7 +38,7 @@ export type ServeCommand =
   | { cmd: 'reboot'; node: NodeId }
   | { cmd: 'link'; a: NodeId; b: NodeId; snr?: number; rssi?: number }
   | { cmd: 'unlink'; a: NodeId; b: NodeId }
-  | { cmd: 'cli'; node: NodeId; key: string; reply: string | null }
+  | { cmd: 'cli'; node: NodeId; key: string; reply: string | null; delay?: Duration }
   | { cmd: 'wait'; duration: Duration }
   | { cmd: 'nodes' }
   | { cmd: 'frames'; count: number }
@@ -56,7 +57,8 @@ export const SERVE_HELP = `Commands (one per line; quote text with spaces):
   reboot <node>                           reboot a repeater
   link <a> <b> [snr <dB>] [rssi <dBm>]    create / replace a link (defaults snr 10, rssi -70)
   unlink <a> <b>                          remove a link
-  cli <node> "<key>" "<reply>"|none       install a repeater CLI override (none = no reply)
+  cli <node> "<key>" "<reply>"|none [delay <duration>]
+                                          install a repeater CLI override (none = no reply; delay = answer late)
   wait <duration>                         sleep (real clock) / advance (virtual clock), e.g. 5s
   nodes                                   list nodes
   frames [n]                              print the last n frame-log lines (default 20)
@@ -73,7 +75,7 @@ const USAGE: Record<ServeCommand['cmd'], string> = {
   reboot: 'reboot <node>',
   link: 'link <a> <b> [snr <dB>] [rssi <dBm>]',
   unlink: 'unlink <a> <b>',
-  cli: 'cli <node> "<key>" "<reply>"|none',
+  cli: 'cli <node> "<key>" "<reply>"|none [delay <duration>]',
   wait: 'wait <duration>',
   nodes: 'nodes',
   frames: 'frames [n]',
@@ -251,15 +253,20 @@ function parseTokens(tokens: Token[]): ServeCommand {
       if (args.length !== 2) usage(cmd);
       return { cmd, a: a[0] as string, b: a[1] as string };
     case 'cli': {
-      if (args.length !== 3) usage(cmd);
+      if (args.length !== 3 && args.length !== 5) usage(cmd);
       const reply = args[2] as Token;
       if (a[1] === '') throw new UsageError('cli: key must not be empty');
-      return {
+      const out: ServeCommand = {
         cmd,
         node: a[0] as string,
         key: a[1] as string,
         reply: !reply.quoted && reply.text.toLowerCase() === 'none' ? null : reply.text,
       };
+      if (args.length === 5) {
+        if (a[3]?.toLowerCase() !== 'delay') throw new UsageError(`cli: unknown option '${a[3]}' (expected delay)`);
+        out.delay = duration(a[4] as string, cmd);
+      }
+      return out;
     }
     case 'wait':
       if (args.length !== 1) usage(cmd);
