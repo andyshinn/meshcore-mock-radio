@@ -67,7 +67,7 @@ describe('RadioState M3 helpers', () => {
     expect(s.pending).toEqual({ login: 0, status: 0, telemetry: 0, discovery: 0, req: 0 });
   });
 
-  it('allocateAnonContact appends up to MAX_ANON_CONTACTS, then overwrites the oldest lastmod', () => {
+  it('allocateAnonContact fills the free reserved slots in order, then overwrites the oldest lastmod', () => {
     const s = state();
     for (let i = 0; i < COMPANION_LIMITS.MAX_ANON_CONTACTS; i++) s.allocateAnonContact(key(10 + i), 100 + i);
     expect(s.anonContacts).toHaveLength(8);

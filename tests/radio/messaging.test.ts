@@ -170,6 +170,15 @@ describe('SEND_TXT_MSG (fw: companion_radio-MyMesh.cpp:1132-1177)', () => {
     expect(h.transmits).toEqual([]);
   });
 
+  it('prefix 00×6 matches the free reserved anon slot 0 (out_path_len 0): SENT as a zero-hop direct message (fw: :1141, helpers-BaseChatMesh.h:97-100)', () => {
+    const h = makeTestContext({ airtimeMs: 100 });
+    sendTxt(h, { prefix: new Uint8Array(6), text: 'hi', timestamp: 9 });
+    const ack = u32(textMessageAckHash(9, 0, 'hi', h.identity.publicKey));
+    expect(h.replies).toEqual([{ type: 'SENT', isFlood: false, expectedAck: ack, estTimeoutMs: 500 + (600 + 250) * 1 }]);
+    expect(h.transmits[0]?.route).toEqual({ route: 'direct', outPath: new Uint8Array(0), outPathLen: 0 });
+    expect(h.state.expectedAcks[0]).toMatchObject({ ack, contact: h.state.anonContacts[0] });
+  });
+
   it('text over MAX_TEXT_LEN → ERR TABLE_FULL (MSG_SEND_FAILED, fw: helpers-BaseChatMesh.cpp:453, MyMesh.cpp:1157-1158)', () => {
     const h = makeTestContext();
     withAlice(h);

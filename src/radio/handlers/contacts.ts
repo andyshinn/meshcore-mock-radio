@@ -75,8 +75,11 @@ export const handlers: HandlerMap = {
    */
   GET_CONTACTS: (cmd, ctx) => {
     const since = (cmd.since ?? 0) >>> 0; // fw: :1242-1246
-    const contacts = [...ctx.state.contacts]; // ContactsIterator skips the anon slots (fw: helpers-BaseChatMesh.cpp:975-983)
-    ctx.reply({ type: 'CONTACTS_START', totalCount: contacts.length }); // fw: :1248-1252 (total, NOT filtered)
+    // ContactsIterator starts at MAX_ANON_CONTACTS, skipping the reserved slots, and does not filter by type
+    // (fw: helpers-BaseChatMesh.cpp:975-983). The count is `num_contacts - MAX_ANON_CONTACTS` as a uint32
+    // (fw: helpers-BaseChatMesh.h:177), which wraps (7 slots → 0xFFFFFFFF) once table shifts leave fewer than 8.
+    const contacts = [...ctx.state.contacts];
+    ctx.reply({ type: 'CONTACTS_START', totalCount: ctx.state.numContacts >>> 0 }); // fw: :1248-1252 (total, NOT filtered)
     let mostRecent = 0;
     for (const c of contacts) {
       if (c.lastmod > since) {
