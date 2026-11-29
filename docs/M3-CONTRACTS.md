@@ -511,6 +511,7 @@ src/profiles/index.ts — same bindings).
 | 15 | Repeater radio CLI moved to CommonRadioPrefs (strings mostly equal; FEM commands differ) | upstream CommonCLI.cpp diff | not modelled for 1.17 (gap) |
 | 16 | `RegionMap::findMatch` returns the wildcard for `transport_codes[0] == 0` (1.18); 1.17 matches no region (code 0 is reserved by `calcTransportCode`), so a code-0 TRANSPORT_FLOOD is not forwarded (rpt:440-443) | RegionMap.cpp:191; upstream 1.17.1 TransportKeyStore.cpp:12-16 | `RepeaterProfile.transportCodeZeroWildcard` — `RepeaterNode.regionOf` → `RegionMap.findMatch(…, codeZeroWildcard)` |
 | 17 | Sensor flood replies scoped via `sendFloodReply` / `chooseReplyScope` and the flood self advert via `sendFloodScoped(default_scope)` (1.18); 1.17 uses plain unscoped `sendFlood` and never reads `default_scope` | sensor:555-563, :625-636, :658, :688, :920-939, :945; upstream 1.17.1 SensorMesh.cpp:475, :478, :544, :551, :574, :604, :827 | `SensorProfile.scopedFloodReplies` — `SensorNode.sendFloodReply` + `SensorNode.advert` |
+| 18 | CommonCLI `power` command added (1.18); 1.17 answers "Unknown command". (`gps diag` is new too, GPS builds only.) | CommonCLI.cpp:287-299; upstream 1.17.1 CommonCLI.cpp:272-276, :444 | `RepeaterProfile.powerCommand` — repeater CLI table |
 
 Path-hash modes are 0..2 in both (MyMesh.cpp:1504-1510; 1.17.1:1459-1466). FIRMWARE_VER_LEVEL repeater 2 / sensor 1
 in both. Login response shape is `RESP_SERVER_LOGIN_OK` in both (`'legacy-ok'` exists for older clients' tests).
