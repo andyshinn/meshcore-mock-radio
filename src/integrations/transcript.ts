@@ -18,10 +18,17 @@ export const DEFAULT_TRANSCRIPT_LIMIT = 200;
 
 /**
  * One on-air line: `#4 @1767225600300 hilltop FLOOD ADVERT hops=1 path=[a1] len=110 hash=0f…`.
- * `path` is the per-hop hash list at transmit time (SNR bytes for TRACE).
+ * `path` is the per-hop hash list at transmit time (SNR bytes for TRACE). A direct packet that already crossed relays
+ * also shows `relays=N` after `hops` (its path shrinks per relay: `hops=0 relays=2 path=[]`); floods never do (there
+ * `relays` equals `hops`).
  */
 export function formatOnAirEntry(e: OnAirEntry): string {
-  return `#${e.seq} @${e.at} ${e.from} ${e.routeType} ${e.payloadType} hops=${e.hops} path=[${e.path.join(',')}] len=${e.raw.length} hash=${e.hash}`;
+  return `#${e.seq} @${e.at} ${e.from} ${e.routeType} ${e.payloadType} hops=${e.hops}${relaysSuffix(e)} path=[${e.path.join(',')}] len=${e.raw.length} hash=${e.hash}`;
+}
+
+/** ` relays=N` for a direct(-routed) entry that crossed relays, else ''. */
+function relaysSuffix(e: Pick<OnAirEntry, 'routeType' | 'relays'>): string {
+  return e.relays > 0 && !e.routeType.endsWith('FLOOD') ? ` relays=${e.relays}` : '';
 }
 
 /** `radio "Base"`, `repeater "Hilltop"`; the id is added when the name does not give it away. */

@@ -78,6 +78,11 @@ export function snrToTraceByte(snr: number): number {
   return v & 0xff;
 }
 
+/** `TxMeta.relays` for a packet relayed from `inbound`: one more than the copy that was accepted. */
+function relayedOnce(inbound: InboundPacket): number {
+  return (inbound.rx.relays ?? 0) + 1;
+}
+
 function readU32(b: Uint8Array, at: number): number {
   return ((b[at] ?? 0) | ((b[at + 1] ?? 0) << 8) | ((b[at + 2] ?? 0) << 16) | ((b[at + 3] ?? 0) << 24)) >>> 0;
 }
@@ -135,8 +140,10 @@ class Inbound implements InboundPacket {
  *     and transmit after `getRetransmitDelay`. Direct relay (path[0] matches self) clones, removes self
  *     from the path and transmits after `getDirectRetransmitDelay` (ACKs via `routeDirectRecvAcks`).
  *
- * Every transmit (own or relayed) goes through `options.transmit(encodePacket(p), p)` and
- * `hooks.logTx`, and bumps rawSent + sentFlood/sentDirect.
+ * Every transmit (own or relayed) goes through `options.transmit(encodePacket(p), p, { relays })` and
+ * `hooks.logTx`, and bumps rawSent + sentFlood/sentDirect. `relays` (simulation metadata, `TxMeta`) is 0 for
+ * packets this node originates and the accepted inbound copy's `rx.relays + 1` for every relay above, so the
+ * World can report how many relays a copy really crossed even when a direct route consumed its path.
  *
  * Deviations (all edge cases firmware itself mishandles):
  *  - a packet marked do-not-retransmit by the early direct-ACK hook is not relayed (firmware would relay
@@ -343,7 +350,7 @@ export class Mesh<P = unknown, C = unknown> implements MeshSender {
       if (pathLen + 1 > MAX_PATH_HASH_COUNT) return; // deviation: see class doc
       const fwd = clonePacket(p);
       fwd.path = concatBytes(p.path, Uint8Array.of(snrToTraceByte(inbound.rx.snr))); // fw: Mesh.cpp:61 (SNR, not hash)
-      this.queue(fwd, this.hooks.getDirectRetransmitDelay?.(fwd) ?? 0); // fw: Mesh.cpp:63-64
+      this.queue(fwd, this.hooks.getDirectRetransmitDelay?.(fwd) ?? 0, relayedOnce(inbound)); // fw: Mesh.cpp:63-64
     }
   }
 
@@ -356,47 +363,48 @@ export class Mesh<P = unknown, C = unknown> implements MeshSender {
     if (inbound.doNotRetransmit) return; // deviation: see class doc
     if (!this.isSelfHash(p.path, p.pathHashSize) || !this.allowForward(p)) return; // fw: Mesh.cpp:89, 109
     const d = this.hooks.getDirectRetransmitDelay?.(p) ?? 0; // fw: Mesh.cpp:90
+    const relays = relayedOnce(inbound);
     if (p.payloadType === PAYLOAD_TYPE.MULTIPART) {
-      this.forwardMultipartDirect(p, d); // fw: Mesh.cpp:91-92
+      this.forwardMultipartDirect(p, d, relays); // fw: Mesh.cpp:91-92
       return;
     }
     if (p.payloadType === PAYLOAD_TYPE.ACK) {
       // fw: Mesh.cpp:93-99
       if (!this.wasSeen(p)) {
         this.seen.markSeen(p);
-        this.routeDirectRecvAcks(removeSelfFromPath(p), false, d);
+        this.routeDirectRecvAcks(removeSelfFromPath(p), false, d, relays);
       }
       return;
     }
     if (!this.wasSeen(p)) {
       // fw: Mesh.cpp:102-106
       this.seen.markSeen(p);
-      this.queue(removeSelfFromPath(p), d);
+      this.queue(removeSelfFromPath(p), d, relays);
     }
   }
 
   /** fw: Mesh.cpp:359-377 */
-  private forwardMultipartDirect(p: Packet, delayMs: number): void {
+  private forwardMultipartDirect(p: Packet, delayMs: number, relays: number): void {
     const remaining = (p.payload[0] ?? 0) >> 4; // fw: Mesh.cpp:360
     const tmp = multipartAckInner(p); // fw: Mesh.cpp:363-368
     if (!tmp || this.wasSeen(tmp)) return; // fw: Mesh.cpp:370
     this.seen.markSeen(tmp); // fw: Mesh.cpp:371
     // fw: Mesh.cpp:372-373 — multipart ACKs are expected 300 ms apart.
-    this.routeDirectRecvAcks(removeSelfFromPath(tmp), false, delayMs + (remaining + 1) * MULTI_ACK_SPACING_MS);
+    this.routeDirectRecvAcks(removeSelfFromPath(tmp), false, delayMs + (remaining + 1) * MULTI_ACK_SPACING_MS, relays);
   }
 
   /** fw: Mesh.cpp:379-402 — re-send an ACK onwards, with this node's extra multi-ACKs first. */
-  private routeDirectRecvAcks(p: Packet, doNotRetransmit: boolean, delayMs: number): void {
+  private routeDirectRecvAcks(p: Packet, doNotRetransmit: boolean, delayMs: number, relays: number): void {
     if (doNotRetransmit) return; // fw: Mesh.cpp:380
     let d = delayMs;
     for (let extra = this.hooks.getExtraAckTransmitCount?.() ?? 0; extra > 0; extra--) {
       // fw: Mesh.cpp:381-392 — sendPacket (not sendDirect): no markSeen.
       const a1 = asDirect({ ...createMultiAck(p.payload, extra), path: p.path, pathHashSize: p.pathHashSize });
-      this.queue(a1, d);
+      this.queue(a1, d, relays);
       d += MULTI_ACK_SPACING_MS;
     }
     const a2 = asDirect({ ...createAck(p.payload), path: p.path, pathHashSize: p.pathHashSize }); // fw: Mesh.cpp:394-399
-    this.queue(a2, d);
+    this.queue(a2, d, relays);
   }
 
   /** fw: Mesh.cpp:130-196 */
@@ -512,7 +520,7 @@ export class Mesh<P = unknown, C = unknown> implements MeshSender {
     if (!this.allowForward(p)) return; // fw: Mesh.cpp:347
     const relay = clonePacket(p);
     relay.path = concatBytes(p.path, this.selfId.publicKey.subarray(0, p.pathHashSize)); // fw: Mesh.cpp:349-350
-    this.queue(relay, this.hooks.getRetransmitDelay?.(relay) ?? 0); // fw: Mesh.cpp:352-354
+    this.queue(relay, this.hooks.getRetransmitDelay?.(relay) ?? 0, relayedOnce(inbound)); // fw: Mesh.cpp:352-354
   }
 
   // ===========================================================================================
@@ -582,9 +590,10 @@ export class Mesh<P = unknown, C = unknown> implements MeshSender {
 
   /**
    * `Dispatcher::sendPacket` + `checkSend` (fw: Dispatcher.cpp:371-378, 307-354): validate/encode now,
-   * put on air after `delayMs` (synchronously when 0). Invalid packets are dropped (logTxFail).
+   * put on air after `delayMs` (synchronously when 0). Invalid packets are dropped (logTxFail). `relays` is the
+   * simulation-only `TxMeta.relays` handed to `transmit` (0 = originated here).
    */
-  protected queue(packet: Packet, delayMs: number): void {
+  protected queue(packet: Packet, delayMs: number, relays = 0): void {
     let raw: Uint8Array;
     try {
       raw = encodePacket(packet);
@@ -596,15 +605,15 @@ export class Mesh<P = unknown, C = unknown> implements MeshSender {
     if (delayMs > 0) {
       const gen = this.generation;
       this.scheduler.setTimeout(() => {
-        if (gen === this.generation) this.emitTx(packet, raw); // dropped by a reset() (reboot) meanwhile
+        if (gen === this.generation) this.emitTx(packet, raw, relays); // dropped by a reset() (reboot) meanwhile
       }, delayMs);
-    } else this.emitTx(packet, raw);
+    } else this.emitTx(packet, raw, relays);
   }
 
-  private emitTx(packet: Packet, raw: Uint8Array): void {
+  private emitTx(packet: Packet, raw: Uint8Array, relays: number): void {
     // Counted only once it really went on air: firmware bumps n_sent_* and calls logTx when the TX completes
     // (fw: Dispatcher.cpp:105-114); a failed start is logTxFail instead (fw: :329-336).
-    if (this.transmitFn(raw, packet) === false) return;
+    if (this.transmitFn(raw, packet, { relays }) === false) return;
     this.stats.rawSent++;
     if (isRouteFlood(packet.routeType)) this.stats.sentFlood++;
     else this.stats.sentDirect++;
