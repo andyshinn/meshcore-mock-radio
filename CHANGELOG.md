@@ -45,7 +45,9 @@ All notable changes to this project are documented here. The format follows
 - The doc comments of `hops` on `ReceivedText`, `ReceivedChannelText` and `OnAirEntry` now say what it is: the
   path length on arrival (firmware's view). That is the relay count for floods but the path left (normally 0) for
   direct-routed messages, whose path shrinks at every relay ([#4](https://github.com/andyshinn/meshcore-mock-radio/issues/4)).
-
+- Companion FACTORY_RESET also restores the CLI-only prefs (`tz.offset`, `cad`, `int.thresh`, `agc.reset.interval`,
+  `radio.rxgain`, `radio.fem.rxgain` / `txgain`) to their defaults. Firmware formats the filesystem, so every NodePrefs
+  field comes back as the constructor default; these values survived the reset before.
 
 ### Documentation
 
