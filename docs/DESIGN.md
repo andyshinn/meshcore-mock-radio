@@ -226,7 +226,10 @@ stats counters, clock, firmware version string, and a `FIRMWARE_VER_LEVEL`.
 
 Every row must also handle "no reply": wrong password, non-admin CLI, an offline
 node, a dropped link. Clients wait on timeouts, so the mock must make silence
-testable as well as answers.
+testable as well as answers. So are late answers: a CLI override, a request
+handler or the login hook may answer `{ reply, delay }` or a promise, so a reply can
+land after the client timed out and a second request is pending (docs/M3-CONTRACTS.md
+§2.9).
 
 ### 5.3 CLI
 
@@ -318,6 +321,7 @@ await world.play(s => s
 await radio.expectCommand('SEND_TXT_MSG', { text: 'hello' });
 const status = await radio.waitForPush('STATUS_RESPONSE');
 rpt.on('cli', 'neighbors', () => '-none-');       // override one CLI reply
+rpt.onCli('ver', { reply: 'v1', delay: '45s' });  // a late reply: lands after the client gave up
 rpt.offline();                                    // silence: test client timeouts
 world.clock.advance('30s');
 ```
