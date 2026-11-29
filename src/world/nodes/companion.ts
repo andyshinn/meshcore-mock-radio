@@ -336,6 +336,7 @@ export class CompanionNode extends BaseNode<CompanionEvents, CompanionPeer, Reso
       attempt: plain.attempt,
       flood: isRouteFlood(pkt.routeType),
       hops: pathHashCount(pkt),
+      relays: inbound.rx.relays ?? 0,
       rx: inbound.rx,
     };
     switch (plain.txtType) {
@@ -410,6 +411,7 @@ export class CompanionNode extends BaseNode<CompanionEvents, CompanionPeer, Reso
       message: g.message,
       flood: isRouteFlood(pkt.routeType),
       hops: pathHashCount(pkt),
+      relays: inbound.rx.relays ?? 0,
       rx: inbound.rx,
     };
     if (g.sender !== undefined) m.sender = g.sender;

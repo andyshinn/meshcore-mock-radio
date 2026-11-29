@@ -8,6 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `relays` on `ReceivedText` and `ReceivedChannelText` (companion `messages` / `channelMessages` and their events):
+  how many relays the accepted copy actually crossed, whatever its route. With several routes to the receiver it
+  describes the copy that was accepted. Also on `OnAirEntry` (`world.onAir`, so `toHaveSentOnAir` can match it) and,
+  as simulation metadata, on each delivered copy's `RxInfo`. Node routers pass it along with every relay they make
+  (flood, direct, ACK / multipart ACK, TRACE) through a new `TxMeta` argument of `MeshOptions.transmit` and an
+  optional third argument of `world.transmit` ([#4](https://github.com/andyshinn/meshcore-mock-radio/issues/4)).
+- On-air log lines (`formatOnAirEntry` in transcripts and `serve` output) show `relays=N` for direct packets that
+  already crossed relays; flood lines are unchanged.
 - **Late repeater replies** ([#2](https://github.com/andyshinn/meshcore-mock-radio/issues/2)): a repeater can answer
   after the client's request timed out, so a client can be tested against a late reply arriving while a second
   request is pending.
@@ -31,6 +39,12 @@ All notable changes to this project are documented here. The format follows
 - `handleLoginReq(ctx, req, send)` hands the login reply to a callback instead of returning it, since a late
   `loginHook` decision replies later. `executeCli` returns `{ command, reply, delayMs }` (or a promise of it for an
   async override). `rpt.cli()` throws a `TypeError` when an override returns a promise; use `rpt.cliAsync()`.
+
+### Fixed
+
+- The doc comments of `hops` on `ReceivedText`, `ReceivedChannelText` and `OnAirEntry` now say what it is: the
+  path length on arrival (firmware's view). That is the relay count for floods but the path left (normally 0) for
+  direct-routed messages, whose path shrinks at every relay ([#4](https://github.com/andyshinn/meshcore-mock-radio/issues/4)).
 
 ## [0.1.0] - 2026-11-29
 
