@@ -7,6 +7,7 @@
  * repeater-core's `src/world/repeater/text.ts`.
  */
 import type { RepeaterNode } from '../../nodes/repeater.js';
+import { isPromiseLike, type ReplyValue, unwrapReply } from '../deferred.js';
 import type { RepeaterContext } from '../types.js';
 import { COMMAND_TABLE } from './commands.js';
 import { regionLoadLine } from './region.js';
@@ -95,20 +96,31 @@ function findOverride(node: RepeaterNode, command: string): { key: string; fn: C
   return best;
 }
 
+/** What one CLI line produced: the command (prefix stripped), the reply (`undefined` = none) and its extra delay. */
+export interface CliResult {
+  command: string;
+  reply: string | undefined;
+  /** Extra delay of the reply in ms (an override's `{ reply, delay }`), on top of CLI_REPLY_DELAY. 0 = none. */
+  delayMs: number;
+}
+
+const isString = (v: unknown): v is string => typeof v === 'string';
+
 /**
  * Run one CLI line with an explicit context (what `runCli` does after building it). Steps, in firmware order:
  * 1. `region load` mode active → feed the line to the loader (fw: simple_repeater-MyMesh.cpp:1199-1230);
  * 2. skip leading spaces; a `XX|` prefix (len > 4, `command[2] == '|'`) is reflected into the reply
  *    (fw: :1233-1240);
- * 3. per-node overrides (`node.cliHandlers`);
+ * 3. per-node overrides (`node.cliHandlers`) — an override answering `{ reply, delay }` sets `delayMs`, one
+ *    returning a promise makes the result a promise;
  * 4-6. the built-in table (`setperm` / `get acl` / `discover.neighbors`, radio prefs, CommonCLI), else
  *    "Unknown command".
  * Returns the reply and the stripped command. Does not emit the `'cli'` event.
  */
-export function executeCli(text: string, ctx: CliContext): { command: string; reply: string | undefined } {
+export function executeCli(text: string, ctx: CliContext): CliResult | Promise<CliResult> {
   if (ctx.state.regionLoad) {
     const reply = regionLoadLine(ctx.state, text); // fw: :1199-1231 (before prefix / space handling)
-    return { command: text, reply: reply === '' ? undefined : reply }; // `reply[0] = 0` → nothing sent
+    return { command: text, reply: reply === '' ? undefined : reply, delayMs: 0 }; // `reply[0] = 0` → nothing sent
   }
   let command = text.replace(/^ +/, ''); // fw: :1233
   let prefix = '';
@@ -123,19 +135,42 @@ export function executeCli(text: string, ctx: CliContext): { command: string; re
       command,
       runDefault: () => runBuiltin(command, ctx),
     }) as CliOverrideContext;
-    const reply = override.fn(command.slice(override.key.length).trim(), octx);
-    // An override returning nothing sends nothing (timeout testing), prefix or not.
-    return { command, reply: reply === undefined ? undefined : prefix + reply };
+    const out = override.fn(command.slice(override.key.length).trim(), octx);
+    const finish = (value: ReplyValue<string>): CliResult => {
+      const { reply, delayMs } = unwrapReply(value, isString, `repeater CLI override "${override.key}"`);
+      // An override returning nothing sends nothing (timeout testing), prefix or not.
+      return { command, reply: reply === undefined ? undefined : prefix + reply, delayMs };
+    };
+    return isPromiseLike(out) ? Promise.resolve(out).then(finish) : finish(out);
   }
 
   const entry = findCliCommand(command, ctx);
-  if (!entry) return { command, reply: prefix + UNKNOWN_COMMAND_REPLY }; // fw: helpers-CommonCLI.cpp:482
+  if (!entry) return { command, reply: prefix + UNKNOWN_COMMAND_REPLY, delayMs: 0 }; // fw: helpers-CommonCLI.cpp:482
   const reply = entry.run(command, ctx);
   // noReply commands (reboot, poweroff) never return in firmware: nothing is sent, not even the prefix.
-  if (entry.flags?.noReply) return { command, reply: undefined };
+  if (entry.flags?.noReply) return { command, reply: undefined, delayMs: 0 };
   // Firmware sends `reply` when non-empty; with a prefix the reply is at least the prefix (fw: :1236-1238).
   const full = prefix + (reply ?? '');
-  return { command, reply: full === '' ? undefined : full };
+  return { command, reply: full === '' ? undefined : full, delayMs: 0 };
+}
+
+/**
+ * `executeCli` on `node` with a fresh context; emits the node's `'cli'` event once the reply is known (at once, or
+ * when an async override settles — not on a rejection, which the returned promise carries).
+ */
+export function runCliResult(node: RepeaterNode, text: string, inv: CliInvocation): CliResult | Promise<CliResult> {
+  const result = executeCli(text, createCliContext(node, inv));
+  const emit = (r: CliResult): CliResult => {
+    node.emit('cli', {
+      command: r.command,
+      reply: r.reply,
+      senderTimestamp: inv.senderTimestamp,
+      ...(inv.client ? { client: inv.client } : {}),
+      ...(r.delayMs > 0 ? { delayMs: r.delayMs } : {}),
+    });
+    return r;
+  };
+  return isPromiseLike(result) ? result.then(emit) : emit(result);
 }
 
 /**
@@ -148,18 +183,16 @@ export function executeCli(text: string, ctx: CliContext): { command: string; re
  * 4. repeater commands `setperm`, `get acl` (serial only), `discover.neighbors` (fw: :1242-1283);
  * 5. `CommonRadioPrefs` commands (./radioPrefs.ts), then the CommonCLI chain (`CLI_COMMANDS`);
  * 6. nothing matched → "Unknown command".
- * Emits the node's `'cli'` event with the result.
+ * Emits the node's `'cli'` event with the result. An override's `delay` is ignored here (it only delays a reply sent
+ * over the air); an override returning a promise throws a `TypeError` — use `runCliResult` / `RepeaterNode.cliAsync`.
  */
 export function runCli(node: RepeaterNode, text: string, inv: CliInvocation): string | undefined {
-  const ctx = createCliContext(node, inv);
-  const { command, reply } = executeCli(text, ctx);
-  node.emit('cli', {
-    command,
-    reply,
-    senderTimestamp: inv.senderTimestamp,
-    ...(inv.client ? { client: inv.client } : {}),
-  });
-  return reply;
+  const result = runCliResult(node, text, inv);
+  if (isPromiseLike(result)) {
+    result.then(undefined, () => {}); // the TypeError below is the report
+    throw new TypeError(`repeater CLI: the override for "${text}" returned a promise; use cliAsync() instead of cli()`);
+  }
+  return result.reply;
 }
 
 /** Names of every table entry flagged `notImplemented` (for catalog cross-checks). */

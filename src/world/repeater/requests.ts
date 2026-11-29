@@ -12,9 +12,10 @@ import { isRouteFlood, packetPathLen } from '../../packet/packet.js';
 import { utf8 } from '../../packet/text.js';
 import { ByteReader, ByteWriter } from '../../util/bytes.js';
 import { LPP, LppBuilder, type LppReading, TELEM_CHANNEL_SELF } from '../lpp.js';
-import type { RepeaterNode, RepeaterRequestHandler } from '../nodes/repeater.js';
+import type { RepeaterNode, RepeaterRequestHandlerSync } from '../nodes/repeater.js';
 import { isAdmin } from './acl.js';
 import { REPLY_DATA_SIZE } from './anon.js';
+import { isPromiseLike, type ReplyValue, unwrapReply } from './deferred.js';
 import { encodeNeighboursReply, parseNeighboursQuery } from './neighbours.js';
 import { SERVER_RESPONSE_DELAY_MS } from './text.js';
 import type { ClientInfo, RepeaterContext } from './types.js';
@@ -133,7 +134,7 @@ export function collectRepeaterStats(ctx: RepeaterContext): RepeaterStats {
 }
 
 /** REQ_TYPE_GET_STATUS — any client incl. guests (fw: :216-238). Reply = encoded stats. */
-export const handleStatusReq: RepeaterRequestHandler = (_req, node) =>
+export const handleStatusReq: RepeaterRequestHandlerSync = (_req, node) =>
   encodeRepeaterStats(collectRepeaterStats(node.context));
 
 /**
@@ -164,14 +165,14 @@ export function buildRepeaterTelemetry(ctx: RepeaterContext, permMask: number): 
  * REQ_TYPE_GET_TELEMETRY_DATA (fw: :240-260): `perm_mask = ~payload[1]`, guests → base only; LPP: voltage on
  * TELEM_CHANNEL_SELF, then `state.telemetry` readings when permitted, then MCU temperature when defined.
  */
-export const handleTelemetryReq: RepeaterRequestHandler = (req, node) => {
+export const handleTelemetryReq: RepeaterRequestHandlerSync = (req, node) => {
   let permMask = ~(req.payload[1] ?? 0) & 0xff; // fw: :241
   if ((req.client.permissions & PERM_ACL.ROLE_MASK) === PERM_ACL.GUEST) permMask = 0; // fw: :247-249
   return buildRepeaterTelemetry(node.context, permMask);
 };
 
 /** REQ_TYPE_GET_ACCESS_LIST — admin only, reserved bytes must be 0 (fw: :262-275): 6-byte prefix + perms each. */
-export const handleAccessListReq: RepeaterRequestHandler = (req, node) => {
+export const handleAccessListReq: RepeaterRequestHandlerSync = (req, node) => {
   if (!isAdmin(req.client)) return undefined; // fw: :262 (falls through to `return 0`, fw: :376)
   if ((req.payload[1] ?? 0) !== 0 || (req.payload[2] ?? 0) !== 0) return undefined; // fw: :263-265
   const out = new ByteWriter(REPLY_DATA_SIZE);
@@ -187,7 +188,7 @@ export const handleAccessListReq: RepeaterRequestHandler = (req, node) => {
 };
 
 /** REQ_TYPE_GET_NEIGHBOURS version 0 (fw: :276-371): see `encodeNeighboursReply` (./neighbours.ts). */
-export const handleNeighboursReq: RepeaterRequestHandler = (req, node) => {
+export const handleNeighboursReq: RepeaterRequestHandlerSync = (req, node) => {
   const q = parseNeighboursQuery(req.payload);
   if (q.version !== 0) return undefined; // fw: :278 (other versions fall through to `return 0`)
   return encodeNeighboursReply(node.state, q, node.rtc.now());
@@ -198,22 +199,23 @@ export const handleNeighboursReq: RepeaterRequestHandler = (req, node) => {
  * FIRMWARE_VER_LEVEL 2 (fw: :51); a node configured with `fwLevel < 2` models an older build without the handler
  * (no reply).
  */
-export const handleOwnerInfoReq: RepeaterRequestHandler = (_req, node) => {
+export const handleOwnerInfoReq: RepeaterRequestHandlerSync = (_req, node) => {
   const { profile, prefs } = node.state;
   if (profile.fwLevel < 2) return undefined;
   return utf8(`${profile.fwVersion}\n${prefs.nodeName}\n${prefs.ownerInfo}`).subarray(0, REPLY_DATA_SIZE - 4); // fw: :373-374
 };
 
 /** REQ_TYPE → firmware handler. KEEP_ALIVE (0x02) is deliberately absent: firmware returns 0 → no reply (fw: :376). */
-export const DEFAULT_REQUEST_HANDLERS: ReadonlyMap<number, RepeaterRequestHandler> = new Map<number, RepeaterRequestHandler>(
-  [
-    [REQ_TYPE.GET_STATUS, handleStatusReq],
-    [REQ_TYPE.GET_TELEMETRY_DATA, handleTelemetryReq],
-    [REQ_TYPE.GET_ACCESS_LIST, handleAccessListReq],
-    [REQ_TYPE.GET_NEIGHBOURS, handleNeighboursReq],
-    [REQ_TYPE.GET_OWNER_INFO, handleOwnerInfoReq],
-  ],
-);
+export const DEFAULT_REQUEST_HANDLERS: ReadonlyMap<number, RepeaterRequestHandlerSync> = new Map<
+  number,
+  RepeaterRequestHandlerSync
+>([
+  [REQ_TYPE.GET_STATUS, handleStatusReq],
+  [REQ_TYPE.GET_TELEMETRY_DATA, handleTelemetryReq],
+  [REQ_TYPE.GET_ACCESS_LIST, handleAccessListReq],
+  [REQ_TYPE.GET_NEIGHBOURS, handleNeighboursReq],
+  [REQ_TYPE.GET_OWNER_INFO, handleOwnerInfoReq],
+]);
 
 function readU32(b: Uint8Array, at: number): number {
   return ((b[at] ?? 0) | ((b[at + 1] ?? 0) << 8) | ((b[at + 2] ?? 0) << 16) | ((b[at + 3] ?? 0) << 24)) >>> 0;
@@ -222,7 +224,9 @@ function readU32(b: Uint8Array, at: number): number {
 /**
  * `onPeerDataRecv` REQ branch (fw: simple_repeater-MyMesh.cpp:672-701): `timestamp > client.lastTimestamp` else
  * drop (replay); look up `node.requestHandlers.get(data[4])`; no handler / undefined reply → no reply; else update
- * lastTimestamp/lastActivity and send `tag(=timestamp) + reply` via `sendServerReply`. Emits `'request'`.
+ * lastTimestamp/lastActivity and send `tag(=timestamp) + reply` via `sendServerReply`. Emits `'request'` once the
+ * decision is known. Mock extension (issue #2): a handler's `{ reply, delay }` holds the reply back `delay` before
+ * SERVER_RESPONSE_DELAY, and a promise holds the decision until it settles (`ctx.deferred`; a reboot drops both).
  */
 export function onRequest(
   ctx: RepeaterContext,
@@ -239,18 +243,37 @@ export function onRequest(
     return;
   }
   const handler = node.requestHandlers.get(reqType);
-  const body = handler?.({ client, senderTimestamp: timestamp, payload: data.subarray(4), inbound }, node); // fw: :677
-  if (body === undefined) {
-    node.emit('request', { client, reqType, replied: false }); // fw: :678 invalid command
+  const decide = (value: ReplyValue<Uint8Array>): void => {
+    const { reply: body, delayMs } = unwrapReply(value, isBytes, `repeater request handler 0x${hex2(reqType)}`);
+    if (body === undefined) {
+      node.emit('request', { client, reqType, replied: false }); // fw: :678 invalid command
+      return;
+    }
+    // fw: :680 (never backwards: an async handler can settle after a newer request was answered)
+    if (timestamp > client.lastTimestamp) client.lastTimestamp = timestamp;
+    client.lastActivity = ctx.rtc.now(); // fw: :681
+    // fw: :214 reflect sender_timestamp back in the response (kind of like a 'tag')
+    const reply = new ByteWriter(4 + body.length).u32(timestamp).bytes(body).finish();
+    ctx.deferred.after(delayMs, () => sendServerReply(ctx, inbound, client, secret, reply));
+    node.emit('request', { client, reqType, replied: true, ...(delayMs > 0 ? { delayMs } : {}) });
+  };
+  if (!handler) {
+    decide(undefined); // fw: :678 unknown request type
     return;
   }
-  client.lastTimestamp = timestamp; // fw: :680
-  client.lastActivity = ctx.rtc.now(); // fw: :681
-  // fw: :214 reflect sender_timestamp back in the response (kind of like a 'tag')
-  const reply = new ByteWriter(4 + body.length).u32(timestamp).bytes(body).finish();
-  sendServerReply(ctx, inbound, client, secret, reply);
-  node.emit('request', { client, reqType, replied: true });
+  const result = handler({ client, senderTimestamp: timestamp, payload: data.subarray(4), inbound }, node); // fw: :677
+  if (isPromiseLike(result)) {
+    ctx.deferred.settle(result, decide, (err) => {
+      ctx.warn('request handler failed: no reply sent', { reqType, error: err });
+      node.emit('request', { client, reqType, replied: false });
+    });
+  } else {
+    decide(result);
+  }
 }
+
+const isBytes = (v: unknown): v is Uint8Array => v instanceof Uint8Array;
+const hex2 = (n: number): string => n.toString(16).padStart(2, '0');
 
 /**
  * Route a RESPONSE to a known client like firmware (fw: :683-698): request by flood → PATH return carrying the

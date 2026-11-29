@@ -85,12 +85,23 @@ export interface RebootStep {
   delay?: Duration;
 }
 
-/** Install a CLI override on a repeater: `reply: null` = no reply (silence), a string = fixed reply. */
+/**
+ * Install a CLI override on a repeater: `reply: null` = no reply (silence), a string = fixed reply; `delay` sends
+ * the reply that much later (on top of the firmware's 600 ms CLI reply delay) — a reply that lands after the client
+ * gave up.
+ */
 export interface CliStep {
   node: NodeId;
   /** Override key (command prefix), e.g. `'neighbors'`, `'get owner.info'`. */
   command: string;
   reply: string | null;
+  delay?: Duration;
+}
+
+/** A fixed CLI reply sent late (`{ reply, delay }`), in a repeater's `cli` map. */
+export interface ScenarioCliReply {
+  reply: string | null;
+  delay?: Duration;
 }
 
 /** One step: an object with exactly one key. */
@@ -206,8 +217,8 @@ export interface ScenarioRepeater extends ScenarioNodeBase {
   mcuTemperature?: number;
   telemetry?: LppReading[];
   disableForward?: boolean;
-  /** CLI overrides: key → fixed reply (null = no reply). */
-  cli?: Record<string, string | null>;
+  /** CLI overrides: key → fixed reply (null = no reply) or `{ reply, delay }` (a late reply). */
+  cli?: Record<string, string | null | ScenarioCliReply>;
 }
 
 export interface ScenarioSensor extends ScenarioNodeBase {
@@ -267,8 +278,11 @@ export interface ScenarioBuilder {
   link(a: NodeRef, b: NodeRef, opts?: LinkSpec): this;
   unlink(a: NodeRef, b: NodeRef): this;
   reboot(node: NodeRef, opts?: { delay?: Duration }): this;
-  /** A string / null reply compiles to a `cli` step; a function to an `FnStep` calling `node.onCli`. */
-  cli(node: NodeRef, command: string, reply: string | null | CliOverride): this;
+  /**
+   * A string / null / `{ reply, delay }` reply compiles to a `cli` step; a function to an `FnStep` calling
+   * `node.onCli` (it may answer `{ reply, delay }` or a promise itself).
+   */
+  cli(node: NodeRef, command: string, reply: string | null | ScenarioCliReply | CliOverride): this;
   log(message: string): this;
   do(fn: (world: World) => void | Promise<void>): this;
   /** The steps added so far, in order. */

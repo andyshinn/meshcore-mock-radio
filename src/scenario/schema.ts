@@ -39,6 +39,10 @@ export const CHANNEL_SECRET_PATTERN =
 
 const ref = <const N extends string>(name: N) => ({ $ref: `#/definitions/${name}` }) as const;
 
+/** The late-reply knob (issue #2) of a CLI override. */
+const REPLY_DELAY_DESCRIPTION =
+  'Send the reply this much later (on top of the firmware CLI reply delay), e.g. after the client timed out. Default 0.';
+
 /** Properties every node type shares (`ScenarioNodeBase`). */
 const NODE_BASE_PROPERTIES = {
   id: ref('nodeId'),
@@ -424,9 +428,9 @@ export const SCENARIO_SCHEMA = {
         telemetry: { type: 'array', items: ref('lppReading') },
         disableForward: { type: 'boolean' },
         cli: {
-          description: 'CLI overrides: command key → fixed reply (null = no reply).',
+          description: 'CLI overrides: command key → fixed reply (null = no reply) or { reply, delay } (a late reply).',
           type: 'object',
-          additionalProperties: { type: ['string', 'null'] },
+          additionalProperties: { oneOf: [{ type: ['string', 'null'] }, ref('cliReply')] },
         },
       },
     },
@@ -519,6 +523,16 @@ export const SCENARIO_SCHEMA = {
         },
       ],
     },
+    cliReply: {
+      description: 'A fixed CLI reply sent late.',
+      type: 'object',
+      additionalProperties: false,
+      required: ['reply'],
+      properties: {
+        reply: { type: ['string', 'null'], description: 'Fixed reply; null = no reply.' },
+        delay: { ...ref('nonNegativeDuration'), description: REPLY_DELAY_DESCRIPTION },
+      },
+    },
     cliStep: {
       type: 'object',
       additionalProperties: false,
@@ -527,6 +541,7 @@ export const SCENARIO_SCHEMA = {
         node: { ...ref('nodeId'), description: 'A repeater.' },
         command: { type: 'string', minLength: 1 },
         reply: { type: ['string', 'null'], description: 'Fixed reply; null = no reply.' },
+        delay: { ...ref('nonNegativeDuration'), description: REPLY_DELAY_DESCRIPTION },
       },
     },
     step: {

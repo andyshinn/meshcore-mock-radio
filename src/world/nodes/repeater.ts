@@ -22,9 +22,11 @@ import { BaseNode } from '../node.js';
 import { aclRoleBits } from '../repeater/acl.js';
 import { onAnonData } from '../repeater/anon.js';
 import { fwStrncpy } from '../repeater/cli/format.js';
-import { runCli } from '../repeater/cli/index.js';
+import { runCli, runCliResult } from '../repeater/cli/index.js';
 import type { CliOverride } from '../repeater/cli/types.js';
 import { onControlData } from '../repeater/control.js';
+import { DeferredReplies, type DelayedReply, parseReplyDelay, type ReplyResult } from '../repeater/deferred.js';
+import type { LoginHookResult } from '../repeater/login.js';
 import { onNeighbourAdvert, putNeighbour } from '../repeater/neighbours.js';
 import { REGION_DENY_FLOOD } from '../repeater/regions.js';
 import { DEFAULT_REQUEST_HANDLERS, onRequest } from '../repeater/requests.js';
@@ -67,25 +69,36 @@ export const REPEATER_DEFAULTS = {
 /** A logged-in / ACL client (fw: helpers-ClientACL.h ClientInfo). M2 name kept as an alias. */
 export type RepeaterClient = ClientInfo;
 
+/** What a request handler gets: `payload` starts at the request type byte (plaintext byte 4). */
+export interface RepeaterRequest {
+  client: ClientInfo;
+  senderTimestamp: number;
+  payload: Uint8Array;
+  inbound: InboundPacket;
+}
+
 /**
- * Handler for one REQ_TYPE (fw: simple_repeater-MyMesh.cpp:211-377 handleRequest). `payload` starts at the request
- * type byte (plaintext byte 4). Returns the reply payload AFTER the 4-byte tag the caller prepends, or undefined for
- * no reply.
+ * Handler for one REQ_TYPE (fw: simple_repeater-MyMesh.cpp:211-377 handleRequest). Returns the reply payload AFTER
+ * the 4-byte tag the caller prepends, or undefined / null for no reply; `{ reply, delay }` answers late (on top of
+ * SERVER_RESPONSE_DELAY, on the world clock); a promise of any of these answers once it settles.
  */
-export type RepeaterRequestHandler = (
-  req: { client: ClientInfo; senderTimestamp: number; payload: Uint8Array; inbound: InboundPacket },
-  node: RepeaterNode,
-) => Uint8Array | undefined;
+export type RepeaterRequestHandler = (req: RepeaterRequest, node: RepeaterNode) => ReplyResult<Uint8Array>;
+
+/** A handler that answers at once, like the built-in firmware ones (`handleStatusReq`, …): easy to wrap. */
+export type RepeaterRequestHandlerSync = (req: RepeaterRequest, node: RepeaterNode) => Uint8Array | undefined;
 
 /** CLI override (`rpt.onCli(key, fn)`): see `CliOverride`. M2 name kept as an alias. */
 export type RepeaterCliHandler = CliOverride;
 
-/** Login decision override (fw: simple_repeater-MyMesh.cpp:90-145 handleLoginReq). */
+/**
+ * Login decision override (fw: simple_repeater-MyMesh.cpp:90-145 handleLoginReq): `{ permissions }` = success,
+ * `{ permissions, delay }` = success answered late, null / undefined = fail (silence), or a promise of these.
+ */
 export type RepeaterLoginHook = (req: {
   senderPublicKey: Uint8Array;
   password: string;
   isFlood: boolean;
-}) => { permissions: number } | undefined;
+}) => LoginHookResult;
 
 /**
  * Port of `mesh::isFloodHopLimitExceeded` (upstream src/helpers/RoutingPolicy.h:15-22 @ repeater-v1.18.0;
@@ -183,12 +196,15 @@ export class RepeaterNode extends BaseNode<RepeaterEvents, ClientInfo> {
   private contextValue: RepeaterContext | undefined;
   /** Bumped by every `reboot()` so a superseded reboot's "online" timer does nothing. */
   private rebootGeneration = 0;
+  /** Late replies waiting on the world timers / async hooks (issue #2); `reboot()` drops them. */
+  private readonly deferred: DeferredReplies;
   /** `this.name` as last synced with `prefs.nodeName` (detects a direct `node.name = …`). */
   private syncedName: string;
 
   constructor(world: WorldPort, opts: RepeaterOptions = {}) {
     super(world, 'repeater', opts, { name: (_identity, id) => id });
     this.options = opts;
+    this.deferred = new DeferredReplies(world.timers, () => world.stopped);
     const profile = resolveRepeaterProfile(repeaterProfile(world.profile), opts);
     const prefs: Partial<RepeaterPrefs> = {
       nodeLat: opts.location?.lat ?? 0,
@@ -289,17 +305,29 @@ export class RepeaterNode extends BaseNode<RepeaterEvents, ClientInfo> {
           this.mesh.sendDirect(packet, outPath, outPathLen, { delayMs }),
         sendZeroHop: (packet, delayMs = 0) => this.mesh.sendZeroHop(packet, { delayMs }),
         warn: (message, details) => this.world.warn(this.id, message, details),
+        deferred: this.deferred,
       };
     }
     return this.contextValue;
   }
 
   /**
-   * Install a CLI override for commands starting with `key` (whole words): a function, a fixed reply string, or
-   * `null` for no reply. Replaces an existing override for the same key. Returns an unsubscribe.
+   * Install a CLI override for commands starting with `key` (whole words): a function (see `CliOverride`: it may
+   * answer `{ reply, delay }` or a promise), a fixed reply string, `null` for no reply, or `{ reply, delay }` for a
+   * fixed reply sent `delay` late (ms or a duration string, on top of CLI_REPLY_DELAY, on the world clock).
+   * Replaces an existing override for the same key. Returns an unsubscribe.
    */
-  onCli(key: string, fn: RepeaterCliHandler | string | null): Unsubscribe {
-    const handler: RepeaterCliHandler = typeof fn === 'function' ? fn : () => (fn === null ? undefined : fn);
+  onCli(key: string, fn: RepeaterCliHandler | string | null | DelayedReply<string>): Unsubscribe {
+    let handler: RepeaterCliHandler;
+    if (typeof fn === 'function') {
+      handler = fn;
+    } else if (fn !== null && typeof fn === 'object') {
+      parseReplyDelay(fn.delay, `onCli("${key}")`); // fail now, not when the command arrives
+      const fixed: DelayedReply<string> = { reply: fn.reply, ...(fn.delay !== undefined ? { delay: fn.delay } : {}) };
+      handler = () => fixed;
+    } else {
+      handler = () => (fn === null ? undefined : fn);
+    }
     this.cliHandlers.set(key, handler);
     return () => {
       if (this.cliHandlers.get(key) === handler) this.cliHandlers.delete(key);
@@ -308,24 +336,39 @@ export class RepeaterNode extends BaseNode<RepeaterEvents, ClientInfo> {
 
   /** Subscribe to an event; `on('cli', key, fn)` (three arguments) installs a CLI override (DESIGN §8). */
   override on<K extends keyof RepeaterEvents>(event: K, fn: RepeaterEvents[K]): Unsubscribe;
-  override on(event: 'cli', key: string, fn: RepeaterCliHandler | string | null): Unsubscribe;
+  override on(event: 'cli', key: string, fn: RepeaterCliHandler | string | null | DelayedReply<string>): Unsubscribe;
   override on(event: keyof RepeaterEvents, a: unknown, b?: unknown): Unsubscribe {
-    if (event === 'cli' && typeof a === 'string') return this.onCli(a, b as RepeaterCliHandler | string | null);
+    if (event === 'cli' && typeof a === 'string')
+      return this.onCli(a, b as RepeaterCliHandler | string | null | DelayedReply<string>);
     return super.on(event, a as RepeaterEvents[typeof event]);
   }
 
   /**
    * Run a CLI line locally, as the serial console would (`senderTimestamp` default 0 → serial-only commands
-   * allowed). Returns the reply. Same path as remote commands minus the transport (`runCli`).
+   * allowed). Returns the reply. Same path as remote commands minus the transport (`runCli`): an override's
+   * `delay` does not apply, and an override returning a promise throws (use `cliAsync`).
    */
   cli(text: string, opts: { senderTimestamp?: number } = {}): string | undefined {
     return runCli(this, text, { senderTimestamp: opts.senderTimestamp ?? 0 });
   }
 
+  /** `cli()` that also awaits an override returning a promise (its `delay` still does not apply on the console). */
+  async cliAsync(text: string, opts: { senderTimestamp?: number } = {}): Promise<string | undefined> {
+    return (await runCliResult(this, text, { senderTimestamp: opts.senderTimestamp ?? 0 })).reply;
+  }
+
+  /**
+   * Late replies still pending: `{ reply, delay }` answers waiting on the world timers plus async hooks (CLI
+   * overrides, request handlers, `loginHook`) not settled yet. A reboot or `world.stop()` drops them (→ 0).
+   */
+  get pendingReplies(): number {
+    return this.deferred.pending;
+  }
+
   /**
    * `board.reboot()`: go offline now, emit `'reboot'`, `rebootRepeaterState` + `mesh.reset()` (queued replies are
-   * lost), come back online after `delay` (default `rebootDelayMs`), then a zero-hop self advert after 16 s
-   * (fw: simple_repeater-main.cpp:119). `clockReset` sets the RTC to 1715770351 first (`clkreboot`,
+   * lost, late `{ reply, delay }` / promise replies too), come back online after `delay` (default `rebootDelayMs`),
+   * then a zero-hop self advert after 16 s (fw: simple_repeater-main.cpp:119). `clockReset` sets the RTC to 1715770351 first (`clkreboot`,
    * fw: helpers-CommonCLI.cpp:198-201). A staged `pendingIdentity` becomes the identity.
    */
   reboot(opts: { delay?: number | string; clockReset?: boolean } = {}): void {
@@ -333,6 +376,7 @@ export class RepeaterNode extends BaseNode<RepeaterEvents, ClientInfo> {
     if (opts.clockReset) this.rtc.set(REPEATER_DEFAULTS.clockResetEpoch);
     this.offline();
     this.emit('reboot');
+    this.deferred.cancelAll(); // late replies live in RAM, like the outbound queue `mesh.reset()` drops
     const gen = ++this.rebootGeneration;
     rebootRepeaterState(this.state, this.world.clock.now());
     this.mesh.reset(); // RAM: dedup table, counters, outbound queue

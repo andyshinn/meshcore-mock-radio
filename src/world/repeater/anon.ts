@@ -93,6 +93,7 @@ export function handleAnonClockReq(ctx: RepeaterContext, senderTimestamp: number
  * BASIC only when the packet is DIRECT; anything else → no reply. Reply routing via `chooseReplyRoute(isFlood,
  * replyPathSupplied, clientHasOutPath)`: path-return (PATH + RESPONSE, `sendFloodReply`, 300 ms) / direct along the
  * supplied path / direct along the client's out-path / `sendFloodReply`. Emits `'anonRequest'` for typed requests.
+ * A late login reply (`loginHook` `{ delay }` / promise) is routed when it is due, with the client's out-path then.
  */
 export function onAnonData(
   ctx: RepeaterContext,
@@ -108,45 +109,48 @@ export function onAnonData(
   const direct = isRouteDirect(packet.routeType);
   const kind = data[4] ?? 0; // fw: :578 data[len] = 0 (a 4-byte plaintext reads as a blank password)
 
-  let reply: Uint8Array | undefined;
-  let replyPathLen = OUT_PATH_UNKNOWN; // fw: :581
-  let replyPath: Uint8Array = new Uint8Array(0);
-  let anonEvent: RepeaterAnonRequestEvent | undefined;
   if (kind === 0 || kind >= 0x20) {
-    // fw: :582-583 a password, i.e. a login request
-    reply = handleLoginReq(ctx, {
-      senderPublicKey,
-      secret,
-      senderTimestamp: timestamp,
-      password: cString(data.subarray(4)),
-      isFlood,
+    // fw: :582-583 a password, i.e. a login request; a late `loginHook` decision sends its reply later
+    const req = { senderPublicKey, secret, senderTimestamp: timestamp, password: cString(data.subarray(4)), isFlood };
+    handleLoginReq(ctx, req, (reply) => {
+      if (reply.length > 0) sendAnonReply(ctx, inbound, secret, senderPublicKey, reply, OUT_PATH_UNKNOWN, new Uint8Array(0));
     });
-  } else {
-    let typed: AnonReply | undefined;
-    let name: RepeaterAnonRequestEvent['kind'] = 'unknown';
-    if (kind === ANON_REQ_TYPE.REGIONS) {
-      name = 'regions';
-      if (direct) typed = handleAnonRegionsReq(ctx, timestamp, data.subarray(5)); // fw: :584-585
-    } else if (kind === ANON_REQ_TYPE.OWNER) {
-      name = 'owner';
-      if (direct) typed = handleAnonOwnerReq(ctx, timestamp, data.subarray(5)); // fw: :586-587
-    } else if (kind === ANON_REQ_TYPE.BASIC) {
-      name = 'basic';
-      if (direct) typed = handleAnonClockReq(ctx, timestamp, data.subarray(5)); // fw: :588-589
-    } // fw: :590-592 unknown/invalid request type
-    if (typed) {
-      reply = typed.data;
-      replyPathLen = typed.replyPathLen;
-      replyPath = typed.replyPath;
-    }
-    anonEvent = { publicKey: senderPublicKey, kind: name, replied: false };
+    return;
   }
 
-  if (!reply || reply.length === 0) {
-    if (anonEvent) ctx.node.emit('anonRequest', anonEvent);
+  let typed: AnonReply | undefined;
+  let name: RepeaterAnonRequestEvent['kind'] = 'unknown';
+  if (kind === ANON_REQ_TYPE.REGIONS) {
+    name = 'regions';
+    if (direct) typed = handleAnonRegionsReq(ctx, timestamp, data.subarray(5)); // fw: :584-585
+  } else if (kind === ANON_REQ_TYPE.OWNER) {
+    name = 'owner';
+    if (direct) typed = handleAnonOwnerReq(ctx, timestamp, data.subarray(5)); // fw: :586-587
+  } else if (kind === ANON_REQ_TYPE.BASIC) {
+    name = 'basic';
+    if (direct) typed = handleAnonClockReq(ctx, timestamp, data.subarray(5)); // fw: :588-589
+  } // fw: :590-592 unknown/invalid request type
+  const anonEvent: RepeaterAnonRequestEvent = { publicKey: senderPublicKey, kind: name, replied: false };
+  if (!typed || typed.data.length === 0) {
+    ctx.node.emit('anonRequest', anonEvent);
     return; // fw: :594 invalid request
   }
+  sendAnonReply(ctx, inbound, secret, senderPublicKey, typed.data, typed.replyPathLen, typed.replyPath);
+  ctx.node.emit('anonRequest', { ...anonEvent, replied: true });
+}
 
+/** Route an ANON_REQ reply (fw: :596-619); the client's out-path is read now (a late login reply uses the latest). */
+function sendAnonReply(
+  ctx: RepeaterContext,
+  inbound: InboundPacket,
+  secret: Uint8Array,
+  senderPublicKey: Uint8Array,
+  reply: Uint8Array,
+  replyPathLen: number,
+  replyPath: Uint8Array,
+): void {
+  const packet = inbound.packet;
+  const isFlood = isRouteFlood(packet.routeType);
   // fw: :596-598 a DIRECT login can reply via the stored out_path, as onPeerDataRecv() does for REQ
   const client = ctx.state.acl.getClient(senderPublicKey);
   const haveOutPath = client !== undefined && client.outPathLen !== OUT_PATH_UNKNOWN;
@@ -178,5 +182,4 @@ export function onAnonData(
       }
     }
   }
-  if (anonEvent) ctx.node.emit('anonRequest', { ...anonEvent, replied: true });
 }

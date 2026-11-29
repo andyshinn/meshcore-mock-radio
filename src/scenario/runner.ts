@@ -208,8 +208,11 @@ export function runScenario(world: World, input: ScenarioInput, opts: RunOptions
       const { node: id, delay } = typeof s.reboot === 'string' ? { node: s.reboot, delay: undefined } : s.reboot;
       lookupKind<RepeaterNode>(world, id, 'repeater', 'reboot target').reboot(defined({ delay }));
     } else if ('cli' in s) {
-      const { node: id, command, reply } = s.cli;
-      lookupKind<RepeaterNode>(world, id, 'repeater', 'cli target').onCli(command, reply);
+      const { node: id, command, reply, delay } = s.cli;
+      lookupKind<RepeaterNode>(world, id, 'repeater', 'cli target').onCli(
+        command,
+        delay === undefined ? reply : { reply, delay },
+      );
     } else if ('log' in s) {
       // No world effect: reported through onStep (serve prints it).
     } else {
