@@ -124,6 +124,47 @@ npx meshcore-mock-radio serve examples/scenarios/busy-channel.yaml --tcp 5000 --
 
 More in [examples/](examples): meshcore-ts on fake timers, meshcore.js over TCP, `serve` with stdin commands, the Vitest global setup and the Playwright fixture.
 
+## Contacts: `knows` vs `hears`
+
+`radio.knows(...nodes)` seeds the contact table and sends no frames. Use it for the state the radio is in before your
+client connects: the client finds those contacts in `GET_CONTACTS`.
+
+`radio.hears(node, opts?)` makes the radio hear `node`'s advert now, the way firmware learns about a contact
+mid-session. It runs the same receive path as an advert that arrives over a link, so connected clients get what
+firmware sends: `LOG_RX_DATA`, then
+
+| Situation | Pushes | Stored |
+|---|---|---|
+| new node, auto-add (`as: 'auto-add'`, or the radio's prefs) | `PUSH_ADVERT` (0x80, public key only) | yes |
+| new node, manual add (`as: 'new-advert'`, or `manualAddContacts` without the type's auto-add bit) | `PUSH_NEW_ADVERT` (0x8A, full record) | no |
+| table full, `AUTO_ADD_OVERWRITE_OLDEST` set | `PUSH_CONTACT_DELETED` (oldest non-favourite), `PUSH_ADVERT` | yes, in that slot |
+| table full, no overwrite (or every contact a favourite) | `PUSH_NEW_ADVERT`, `PUSH_CONTACTS_FULL` (0x90) | no |
+| more hops (`via`) than `autoaddMaxHops` allows | `PUSH_NEW_ADVERT` | no |
+| already a contact | `PUSH_ADVERT`; name, type, location, advert timestamp and advert path updated | yes |
+
+```ts
+const alice = world.companion({ name: 'Alice' });
+const bob = world.companion({ name: 'Bob' });
+const carol = world.companion({ name: 'Carol' });
+const hill = world.repeater({ name: 'Hilltop' });
+radio.knows(alice); // silent: the client finds Alice in GET_CONTACTS
+
+radio.hears(bob); // the radio's auto-add settings decide (default auto-add: stored, PUSH_ADVERT)
+expect(radio).toHavePushed('ADVERT', { publicKey: bob.publicKey });
+
+radio.hears(carol, { as: 'new-advert' }); // manual-add mode: PUSH_NEW_ADVERT with the full record, not stored
+expect(radio).toHavePushed('NEW_ADVERT', { name: 'Carol' });
+
+radio.hears(carol, { as: 'auto-add', via: [hill], snr: 4, rssi: -101, timestamp: '1s' }); // flooded via Hilltop
+radio.hears(alice, { timestamp: '10s' }); // a newer advert from a known contact: updated, PUSH_ADVERT
+```
+
+No link is needed and nothing goes on air (except the radio's own relay of the flood when `clientRepeat` is on).
+`hears` throws when the radio would ignore the advert: a replay (its timestamp, by default the node's RTC now, is not
+newer than the stored contact's, as when you call `hears` right after `knows` without moving the clock) or a packet
+it has already heard. It also throws for `as: 'new-advert'` on a node that is already a contact, because firmware
+always updates a stored contact and sends `PUSH_ADVERT`.
+
 ## Repeater and sensor admin
 
 `world.repeater()` answers a client's admin panel the way simple_repeater firmware does. That covers login (admin, guest, ACL, and silence for a wrong password), GET_STATUS, telemetry, neighbours, the ACL list, owner info, anonymous REGIONS / OWNER / CLOCK requests, and the remote CLI with firmware reply strings. Each CLI command can be overridden.

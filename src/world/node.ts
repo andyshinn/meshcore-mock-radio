@@ -221,14 +221,7 @@ export abstract class BaseNode<E extends BaseNodeEvents = BaseNodeEvents, P = un
    * Returns the on-air entry when sent immediately; undefined when delayed/offline.
    */
   advert(opts: AdvertOptions = {}): OnAirEntry | undefined {
-    // fw: Mesh.cpp:404-438 createAdvert stamps `_rtc->getCurrentTime()` (not the unique variant).
-    const timestamp = this.rtc.resolve(opts.timestamp);
-    const packet = createSelfAdvert(this.identity, {
-      advType: this.advertType(),
-      name: this.name,
-      ...(this.location ? { location: this.location } : {}),
-      timestamp,
-    });
+    const packet = this.buildAdvert(opts.timestamp)?.packet;
     if (!packet) {
       this.world.warn(this.id, 'advert failed to build');
       return undefined;
@@ -239,6 +232,23 @@ export abstract class BaseNode<E extends BaseNodeEvents = BaseNodeEvents, P = un
       if (opts.flood === false) this.mesh.sendZeroHop(packet, { delayMs });
       else this.mesh.sendFlood(packet, { delayMs, pathHashSize: this.floodPathHashSize() });
     });
+  }
+
+  /**
+   * The self advert `advert()` sends, built but not sent: app_data = `advertType()` + name + location (when set),
+   * signed with the node RTC time (or `timestamp`: unix seconds, or a Duration relative to the RTC). Returns the
+   * packet (ROUTE_TYPE_FLOOD, empty path) with the path-hash size this node floods with (`floodPathHashSize()`), or
+   * undefined when it fails to build. `MockRadio.hears()` uses it to hear a node's advert without a link.
+   */
+  buildAdvert(timestamp?: number | Duration): { packet: Packet; pathHashSize: PathHashSize } | undefined {
+    // fw: Mesh.cpp:404-438 createAdvert stamps `_rtc->getCurrentTime()` (not the unique variant).
+    const packet = createSelfAdvert(this.identity, {
+      advType: this.advertType(),
+      name: this.name,
+      ...(this.location ? { location: this.location } : {}),
+      timestamp: this.rtc.resolve(timestamp),
+    });
+    return packet ? { packet, pathHashSize: this.floodPathHashSize() } : undefined;
   }
 
   /**

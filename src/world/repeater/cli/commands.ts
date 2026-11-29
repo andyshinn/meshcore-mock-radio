@@ -252,7 +252,7 @@ const TOP_COMMANDS: CliCommand[] = [
     if (typeof mesh.resetStats === 'function') mesh.resetStats();
     else {
       const stats = ctx.repeater.stats as MeshStats;
-      for (const k of Object.keys(stats) as (keyof MeshStats)[]) stats[k] = 0;
+      for (const k of Object.keys(stats) as (keyof MeshStats)[]) if (k !== 'lastSnr' && k !== 'lastRssi') stats[k] = 0;
     }
     ctx.state.errFlags = 0; // Dispatcher::resetStats (fw: Dispatcher.h:190-193)
     return '(OK - stats reset)';

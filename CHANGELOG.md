@@ -33,6 +33,15 @@ All notable changes to this project are documented here. The format follows
   - Scenarios: a `delay` on the `cli` step (YAML / JSON and `s.cli(node, cmd, { reply, delay })`), and
     `{ reply, delay }` entries in a repeater's `cli` map. The JSON Schema is regenerated.
   - `serve` stdin: `cli <node> "<key>" "<reply>"|none [delay <duration>]`.
+- `radio.hears(node, { as?, timestamp?, via?, snr?, rssi? })`: the radio hears a node's advert now, through the same
+  receive path as an on-air advert, so a contact can appear mid-session the way it does on firmware. Connected
+  clients get `LOG_RX_DATA`, then `PUSH_ADVERT` (stored), `PUSH_NEW_ADVERT` (manual add, not stored), or
+  `PUSH_NEW_ADVERT` + `PUSH_CONTACTS_FULL` (table full), with `PUSH_CONTACT_DELETED` when overwrite-oldest
+  evicts a contact. `as: 'auto-add' | 'new-advert'` overrides the radio's auto-add settings for that advert. A
+  known contact is updated. `knows()` is unchanged and still sends no frames (#5).
+- `node.buildAdvert(timestamp?)`: the self advert `node.advert()` sends, built but not sent.
+- The `advert` receiver takes optional per-advert options (`AdvertRecvOptions`) and returns an `AdvertOutcome`;
+  `processAdvert` returns it too.
 - `radio.frameLog.mark(label?)`: a "since" marker (also `frameLog.marks`, `frameLog.lastMark`). Failure transcripts
   start at the radio's latest mark, with a note of how many earlier frames were hidden. Mark once a client's
   handshake is done and a failing test shows only what came after it.
@@ -60,6 +69,9 @@ All notable changes to this project are documented here. The format follows
 - The doc comments of `hops` on `ReceivedText`, `ReceivedChannelText` and `OnAirEntry` now say what it is: the
   path length on arrival (firmware's view). That is the relay count for floods but the path left (normally 0) for
   direct-routed messages, whose path shrinks at every relay ([#4](https://github.com/andyshinn/meshcore-mock-radio/issues/4)).
+- Companion FACTORY_RESET also restores the CLI-only prefs (`tz.offset`, `cad`, `int.thresh`, `agc.reset.interval`,
+  `radio.rxgain`, `radio.fem.rxgain` / `txgain`) to their defaults. Firmware formats the filesystem, so every NodePrefs
+  field comes back as the constructor default; these values survived the reset before.
 - fw-1.17 profile: a repeater answers `power` with "Unknown command", as repeater-v1.17.1 does. The command was added in
   1.18. New optional `RepeaterProfile.powerCommand` switch (undefined = fw-1.18 behaviour).
 - Transcripts and matcher messages print `Buffer` fields (as a client's decoded command can carry) as `0x…` hex

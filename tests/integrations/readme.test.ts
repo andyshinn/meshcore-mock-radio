@@ -42,6 +42,12 @@ describe('README quick start', () => {
   });
 });
 
+describe('README contacts: knows vs hears', () => {
+  it('contains examples/quick-start/hears.test.ts', () => {
+    expect(section('Contacts: `knows` vs `hears`')).toContain(snippet('examples/quick-start/hears.test.ts'));
+  });
+});
+
 describe('README repeater and sensor admin', () => {
   it('contains examples/quick-start/repeater-admin.test.ts', () => {
     expect(section('Repeater and sensor admin')).toContain(snippet('examples/quick-start/repeater-admin.test.ts'));
