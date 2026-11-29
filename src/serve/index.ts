@@ -133,10 +133,14 @@ function normaliseWs(v: number | WsListenOptions | undefined): WsListenOptions |
   return typeof v === 'number' ? { port: v } : v;
 }
 
-/** One on-air line: `air #12 @1767225600300 hill FLOOD TXT_MSG hops=1 [a1] len=48 hash=…`. */
+/**
+ * One on-air line: `air #12 @1767225600300 hill FLOOD TXT_MSG hops=1 [a1] len=48 hash=…`. A direct packet that
+ * already crossed relays also shows `relays=N` after `hops` (its path shrinks per relay: `hops=0 relays=2`).
+ */
 export function formatOnAirEntry(e: OnAirEntry): string {
   const path = e.path.length > 0 ? ` [${e.path.join(',')}]` : '';
-  return `air #${e.seq} @${e.at} ${e.from} ${e.routeType} ${e.payloadType} hops=${e.hops}${path} len=${e.raw.length} hash=${e.hash}`;
+  const relays = e.relays > 0 && !e.routeType.endsWith('FLOOD') ? ` relays=${e.relays}` : '';
+  return `air #${e.seq} @${e.at} ${e.from} ${e.routeType} ${e.payloadType} hops=${e.hops}${relays}${path} len=${e.raw.length} hash=${e.hash}`;
 }
 
 function formatWarning(w: WarningEvent): string {

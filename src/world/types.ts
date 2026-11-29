@@ -6,7 +6,7 @@
  */
 import type { Clock, ClockKind, CreateClockOptions, Duration, TimerHandle } from '../clock/index.js';
 import type { Identity } from '../crypto/identity.js';
-import type { ChannelInput, NodeId, RxInfo } from '../mesh/types.js';
+import type { ChannelInput, NodeId, RxInfo, TxMeta } from '../mesh/types.js';
 import type { Packet } from '../packet/packet.js';
 import type { PathHashSize } from '../packet/path.js';
 import type { RadioProfile } from '../radio/types.js';
@@ -115,8 +115,19 @@ export interface OnAirEntry {
   routeType: string;
   /** Path hops (hex per hop) at transmit time. For TRACE: SNR bytes. */
   path: string[];
-  /** Hop count at transmit time (`path.length`; for TRACE the number of SNR bytes collected). */
+  /**
+   * Path length at transmit time (`path.length`; for TRACE the number of SNR bytes collected). For a flood it grows
+   * by one per relay; for a direct packet it SHRINKS by one per relay (each hop removes itself), so it is not a relay
+   * count — see `relays`.
+   */
   hops: number;
+  /**
+   * Relays this packet has traversed, this transmission included: 0 when `from` originated it, else one more than the
+   * copy `from` accepted and relayed. Equals `hops` for floods (and TRACE); for direct packets it counts the hops consumed.
+   * Simulation metadata (not on air): packets put on air by hand (`world.transmit`, raw sends) start at 0 whatever
+   * path they carry.
+   */
+  relays: number;
 }
 
 export interface DeliveryEvent {
@@ -187,8 +198,9 @@ export interface WorldPort {
   /**
    * Put a packet on air from `from` NOW (route/path are inside the packet). Returns the log entry, or
    * undefined when nothing was sent (sender offline, world stopped). Never delivers synchronously.
+   * `meta.relays` (default 0) becomes the entry's `relays`; node routers pass it for the packets they relay.
    */
-  transmit(from: BaseNode, packet: Packet | Uint8Array): OnAirEntry | undefined;
+  transmit(from: BaseNode, packet: Packet | Uint8Array, meta?: Partial<TxMeta>): OnAirEntry | undefined;
   /** Emit a `'warning'`; in strict mode also throw `StrictModeError`. */
   warn(source: string, message: string, details?: unknown): void;
   node(ref: NodeRef): BaseNode | undefined;
@@ -260,9 +272,21 @@ export interface ReceivedText {
   timestamp: number;
   text: string;
   attempt: number;
-  /** Route the copy arrived by, and its hop count. */
+  /** Route type of the accepted copy: true = (transport) flood, false = direct. */
   flood: boolean;
+  /**
+   * The accepted copy's path length on arrival (hash count of the path it carried, as firmware reads it): for a
+   * flood the number of relays it crossed; for a direct message the path LEFT, which is normally 0 because each
+   * relay removes itself from the path. Use `relays` for "how many relays did this cross".
+   */
   hops: number;
+  /**
+   * Relays the accepted copy actually traversed, whatever its route (simulation metadata, firmware cannot know it
+   * for direct packets). Equals `hops` for floods; for a direct DM it is the length of the path it was sent along.
+   * With several routes to the receiver it describes the copy that was accepted (the first heard; later copies
+   * are dropped as duplicates).
+   */
+  relays: number;
   rx: RxInfo;
 }
 
@@ -273,8 +297,15 @@ export interface ReceivedChannelText {
   text: string;
   sender?: string;
   message: string;
+  /** Route type of the accepted copy: true = (transport) flood, false = direct. */
   flood: boolean;
+  /**
+   * The accepted copy's path length on arrival, as firmware sees it: relays crossed for a flood; the path left
+   * (normally 0) for a direct-routed post. Use `relays` for the number of relays crossed.
+   */
   hops: number;
+  /** Relays the accepted copy actually traversed, whatever its route (see `ReceivedText.relays`). */
+  relays: number;
   rx: RxInfo;
 }
 
