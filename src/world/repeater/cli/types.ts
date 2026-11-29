@@ -7,6 +7,7 @@
 import type { Clock } from '../../../clock/types.js';
 import type { NodeRtc } from '../../node.js';
 import type { RepeaterNode } from '../../nodes/repeater.js';
+import type { ReplyResult } from '../deferred.js';
 import type { ClientInfo, RepeaterContext, RepeaterState } from '../types.js';
 
 /** Firmware flags of a CLI command (DESIGN §5.3). */
@@ -74,9 +75,12 @@ export interface CliOverrideContext extends CliContext {
 
 /**
  * A per-test CLI override (`rpt.onCli(key, fn)`, `rpt.on('cli', key, fn)`). `args` = the command text after the
- * override key, trimmed. Return the reply, or `undefined` for no reply (silence → client timeout).
+ * override key, trimmed. Return the reply, or `undefined` / `null` for no reply (silence → client timeout), or
+ * `{ reply, delay }` to answer late (on top of CLI_REPLY_DELAY, on the world clock), or a promise of any of these
+ * (the reply goes out once it settles; a rejection is a warning and no reply). Delays and promises only matter
+ * for remote commands: the console (`rpt.cli()`) returns the reply at once.
  */
-export type CliOverride = (args: string, ctx: CliOverrideContext) => string | undefined;
+export type CliOverride = (args: string, ctx: CliOverrideContext) => ReplyResult<string>;
 
 /** How `runCli` was invoked. */
 export interface CliInvocation {

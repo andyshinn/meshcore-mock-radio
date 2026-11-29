@@ -233,6 +233,10 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
     if (opts.flood === false || name === undefined || this.profile.scopedFloodReplies === false) {
       return super.advert(opts);
     }
+    // fw: Mesh.cpp:404-438 createAdvert stamps `_rtc->getCurrentTime()` (BaseNode.buildAdvert)
+    // Deviation (as on the repeater): firmware's buildAdvertData (fw: :257, helpers-CommonCLI.cpp:170-181) always
+    // encodes lat/lon under the default ADVERT_LOC_PREFS policy (fw: :822), so an unset location goes out as 0,0
+    // with the location flag. The mock omits the location when none is set (BaseNode.buildAdvert does the same).
     const packet = this.buildAdvert(opts.timestamp)?.packet;
     if (!packet) {
       this.world.warn(this.id, 'advert failed to build');

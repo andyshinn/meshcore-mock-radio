@@ -50,7 +50,7 @@ control: "channel post, wait 5 s, another post, wait 2 s, a DM".
 | Transports (v1) | In-process, TCP server, WebSocket server |
 | Runtime | Node only (`engines.node >= 22`, matching meshcore-ts) |
 | Scenarios | Typed TS builder **and** JSON/YAML files, compiled to the same step list; CLI runner for files |
-| Firmware target | Latest (1.17.x) by default, plus **firmware profiles** for older behaviour |
+| Firmware target | Latest (1.18.0) by default, plus **firmware profiles** for older behaviour |
 | Design doc | This Markdown file |
 
 ## 3. Dependencies and independence
@@ -218,7 +218,7 @@ stats counters, clock, firmware version string, and a `FIRMWARE_VER_LEVEL`.
 | `SEND_BINARY_REQ` `GET_ACCESS_LIST` | REQ | **admin only** (L265) | `BINARY_RESPONSE (0x8C)` |
 | `SEND_BINARY_REQ` `GET_NEIGHBOURS` | REQ | paging, `order_by` (newest/oldest/strongest/weakest), prefix length clamp (L279–370) | `BINARY_RESPONSE` |
 | `SEND_BINARY_REQ` `GET_OWNER_INFO` | REQ | FW level ≥ 2 (L375) | `BINARY_RESPONSE` |
-| `SEND_BINARY_REQ` `KEEP_ALIVE` | REQ | refreshes login | — |
+| `SEND_BINARY_REQ` `KEEP_ALIVE` | REQ | not handled by `handleRequest` (no branch; returns 0 at L376), so no reply and nothing is refreshed (`last_activity` only updates after a non-zero reply, L678–681) | — |
 | `SEND_ANON_REQ` regions / owner / basic | ANON_REQ | **direct route only** (L578–582) | `BINARY_RESPONSE` |
 | CLI command (`SEND_TXT_MSG`, txt type CLI) | TXT_MSG | **admin only**; reply sent as TXT_TYPE_CLI_DATA (L690, L732) | reply arrives via offline queue → `GET_NEXT_MSG` |
 | `SEND_PATH_DISCOVERY_REQ` | REQ | in/out path | `PATH_DISCOVERY_RESPONSE (0x8D)` |
@@ -226,7 +226,10 @@ stats counters, clock, firmware version string, and a `FIRMWARE_VER_LEVEL`.
 
 Every row must also handle "no reply": wrong password, non-admin CLI, an offline
 node, a dropped link. Clients wait on timeouts, so the mock must make silence
-testable as well as answers.
+testable as well as answers. So are late answers: a CLI override, a request
+handler or the login hook may answer `{ reply, delay }` or a promise, so a reply can
+land after the client timed out and a second request is pending (docs/M3-CONTRACTS.md
+§2.9).
 
 ### 5.3 CLI
 
@@ -319,6 +322,7 @@ await world.play(s => s
 await radio.expectCommand('SEND_TXT_MSG', { text: 'hello' });
 const status = await radio.waitForPush('STATUS_RESPONSE');
 rpt.on('cli', 'neighbors', () => '-none-');       // override one CLI reply
+rpt.onCli('ver', { reply: 'v1', delay: '45s' });  // a late reply: lands after the client gave up
 rpt.offline();                                    // silence: test client timeouts
 world.clock.advance('30s');
 ```
@@ -365,8 +369,9 @@ steps:
 A profile is data: firmware version code and string, which commands exist
 (others → `UNSUPPORTED_CMD`), V1 vs V3 message frames, login-response shape
 (legacy `"OK"` vs `RESP_SERVER_LOGIN_OK`), path-hash modes allowed, repeater
-`FIRMWARE_VER_LEVEL`. Ship `fw-1.17` (default) and one older profile whose
-differences are confirmed from firmware history. 1.17 can't be told apart from
+`FIRMWARE_VER_LEVEL`. Ship `fw-1.18` (default) and `fw-1.17`, whose
+differences are confirmed from firmware history (see docs/IMPLEMENTATION.md and
+docs/M3-CONTRACTS.md §6.2). 1.17 can't be told apart from
 1.16 by version code (both 13), so profiles also set the version *string*.
 
 ## 11. Transports

@@ -109,6 +109,7 @@ describe('fw-1.18 (vendored v1.18.0)', () => {
       manufacturer: 'Mock Repeater',
       discoverWhenHidden: false, // fw: simple_repeater-MyMesh.cpp:793
       transportCodeZeroWildcard: true, // fw: helpers-RegionMap.cpp:191
+      powerCommand: true, // fw: helpers-CommonCLI.cpp:287-299
     });
     expect(FW_1_18_SENSOR).toEqual({
       fwVersion: 'v1.18.0',
@@ -179,6 +180,7 @@ describe('fw-1.17 (upstream companion-v1.17.1 / repeater-v1.17.1)', () => {
       cliCommandTxtType: false, // upstream repeater-v1.17.1 MyMesh.cpp:707
       discoverWhenHidden: true, // upstream repeater-v1.17.1 MyMesh.cpp:791-793
       transportCodeZeroWildcard: false, // upstream companion-v1.17.1 src/helpers/RegionMap.cpp:190-205 (no :191 line)
+      powerCommand: false, // upstream repeater-v1.17.1 src/helpers/CommonCLI.cpp:272-276, :444
     });
     // unchanged: FIRMWARE_VER_LEVEL 2 and the RESP_SERVER_LOGIN_OK login reply
     expect(FW_1_17_REPEATER.fwLevel).toBe(FIRMWARE_VER_LEVEL.REPEATER);

@@ -16,6 +16,23 @@ All notable changes to this project are documented here. The format follows
   optional third argument of `world.transmit` ([#4](https://github.com/andyshinn/meshcore-mock-radio/issues/4)).
 - On-air log lines (`formatOnAirEntry` in transcripts and `serve` output) show `relays=N` for direct packets that
   already crossed relays; flood lines are unchanged.
+- **Late repeater replies** ([#2](https://github.com/andyshinn/meshcore-mock-radio/issues/2)): a repeater can answer
+  after the client's request timed out, so a client can be tested against a late reply arriving while a second
+  request is pending.
+  - `rpt.onCli(key, { reply, delay })`. A CLI override may also return `{ reply, delay }`, `null` or a promise.
+  - `requestHandlers` entries may return `{ reply, delay }` or a promise (late status, telemetry, ACL, neighbours,
+    owner info and custom requests). The built-in handlers (`handleStatusReq`, …) are typed
+    `RepeaterRequestHandlerSync`, so they are easy to wrap.
+  - `loginHook` may return `{ permissions, delay }` or a promise (late login).
+  - `delay` is a duration (`'45s'` or ms) added to firmware's own reply delay. It runs on the world clock, so
+    virtual, real and `clock: 'vitest'` fake timers all see it. A reboot or `world.stop()` cancels pending replies,
+    and a node that is offline when its reply is due does not send it.
+  - `rpt.pendingReplies` counts pending late replies. `rpt.cliAsync()` runs a console command whose override
+    returns a promise.
+  - The `'cli'`, `'request'` and `'login'` events carry `delayMs` for a late reply.
+  - Scenarios: a `delay` on the `cli` step (YAML / JSON and `s.cli(node, cmd, { reply, delay })`), and
+    `{ reply, delay }` entries in a repeater's `cli` map. The JSON Schema is regenerated.
+  - `serve` stdin: `cli <node> "<key>" "<reply>"|none [delay <duration>]`.
 - `radio.hears(node, { as?, timestamp?, via?, snr?, rssi? })`: the radio hears a node's advert now, through the same
   receive path as an on-air advert, so a contact can appear mid-session the way it does on firmware. Connected
   clients get `LOG_RX_DATA`, then `PUSH_ADVERT` (stored), `PUSH_NEW_ADVERT` (manual add, not stored), or
@@ -26,11 +43,25 @@ All notable changes to this project are documented here. The format follows
 - The `advert` receiver takes optional per-advert options (`AdvertRecvOptions`) and returns an `AdvertOutcome`;
   `processAdvert` returns it too.
 
+### Changed
+
+- `handleLoginReq(ctx, req, send)` hands the login reply to a callback instead of returning it, since a late
+  `loginHook` decision replies later. `executeCli` returns `{ command, reply, delayMs }` (or a promise of it for an
+  async override). `rpt.cli()` throws a `TypeError` when an override returns a promise; use `rpt.cliAsync()`.
+
 ### Fixed
 
 - The doc comments of `hops` on `ReceivedText`, `ReceivedChannelText` and `OnAirEntry` now say what it is: the
   path length on arrival (firmware's view). That is the relay count for floods but the path left (normally 0) for
   direct-routed messages, whose path shrinks at every relay ([#4](https://github.com/andyshinn/meshcore-mock-radio/issues/4)).
+- fw-1.17 profile: a repeater answers `power` with "Unknown command", as repeater-v1.17.1 does. The command was added in
+  1.18. New optional `RepeaterProfile.powerCommand` switch (undefined = fw-1.18 behaviour).
+
+### Documentation
+
+- DESIGN: the default profile is `fw-1.18` (§2, §10 still said `fw-1.17`), and `KEEP_ALIVE` gets no reply and refreshes
+  nothing (§5.2 said it refreshes the login). Fixed stale `Mesh.cpp` line citations, and noted on the sensor advert that
+  an unset location is omitted where firmware sends 0,0 (the repeater already documented this).
 
 ## [0.1.0] - 2026-11-29
 
