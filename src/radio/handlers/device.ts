@@ -16,6 +16,7 @@ import {
 } from '../../crypto/identity.js';
 import { createSelfAdvert } from '../../mesh/index.js';
 import { pathHashModes } from '../../profiles/index.js';
+import { resetCompanionCliPrefs } from '../cli.js';
 import type { RadioContext } from '../context.js';
 import { nodeNameBytes } from '../receive/shared.js';
 import { defaultRadioPrefs } from '../state.js';
@@ -43,6 +44,7 @@ function factoryDefaults(ctx: RadioContext): void {
   const id = createIdentity(ctx.prng);
   ctx.setIdentity(id);
   s.prefs = defaultRadioPrefs(id.publicKey); // fw: :913-935 defaults, :962-965 hex name
+  resetCompanionCliPrefs(s); // tz.offset, cad, int.thresh, agc, rxgain, fem gains: NodePrefs too (fw: :913-944)
   s.contacts = []; // fw: :999-1000 resetContacts(), nothing to load
   s.anonContacts = [];
   s.channels = s.channels.map((_, index) => ({ index, name: '', secret: new Uint8Array(LIM.PUB_KEY_SIZE), hash: 0 }));

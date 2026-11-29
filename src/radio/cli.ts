@@ -71,6 +71,14 @@ export function companionCliPrefs(state: RadioState): CompanionCliPrefs {
   return e;
 }
 
+/**
+ * FACTORY_RESET: `formatFileSystem()` erases the stored NodePrefs, so these fields come back as the constructor
+ * defaults at the next boot (fw: companion_radio-MyMesh.cpp:1965-1976, :913-944; companion_radio-NodePrefs.h:45-50).
+ */
+export function resetCompanionCliPrefs(state: RadioState): void {
+  extras.delete(state);
+}
+
 /** `NodePrefs::RadioPrefs` (fw: companion_radio-NodePrefs.h:79-118) as a `RadioPrefsTarget` over the radio state. */
 function radioPrefsTarget(state: RadioState): RadioPrefsTarget {
   const x = companionCliPrefs(state);

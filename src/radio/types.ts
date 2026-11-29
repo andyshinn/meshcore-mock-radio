@@ -10,7 +10,7 @@ import type { Command, CommandOf, CommandType, Frame, FrameType } from '../codec
 import type { CMD_ALIASES, CmdAlias, PushName } from '../constants/companion.js';
 import type { AdvertRecv, ChannelInput, InboundPacket, PathRecv, TraceRecv } from '../mesh/types.js';
 import type { ClientConnection } from '../transports/types.js';
-import type { BaseNodeEvents, NodeOptions } from '../world/types.js';
+import type { BaseNodeEvents, NodeOptions, NodeRef } from '../world/types.js';
 import type { RadioContext, RadioCoreContext } from './context.js';
 
 // ---------------------------------------------------------------------------------------------
@@ -263,6 +263,51 @@ export type HandlerMap = { readonly [K in CommandType]?: Handler<K> };
 export type PeerDataType = 'TXT_MSG' | 'REQ' | 'RESPONSE';
 export type GroupDataType = 'GRP_TXT' | 'GRP_DATA';
 
+/** Per-advert overrides of the advert receiver (`MockRadio.hears()`). */
+export interface AdvertRecvOptions {
+  /**
+   * Replaces `shouldAutoAddContactType` (fw: companion_radio-MyMesh.cpp:308-332) for a node that is not yet a
+   * contact: true = store it (auto-add), false = report it only (manual add). Undefined = the radio's prefs.
+   * The auto-add hop limit and a full table still apply; an existing contact is updated either way.
+   */
+  autoAdd?: boolean;
+}
+
+/**
+ * What `processAdvert` did with a verified advert (fw: helpers-BaseChatMesh.cpp:122-201):
+ * - `'invalid'` — app_data invalid or without a name: ignored (fw: :123-127);
+ * - `'replay'` — not newer than the stored contact's `last_advert_timestamp`: ignored (fw: :133-136);
+ * - `'not-stored'` — auto-add off for its type or over the hop limit: NEW_ADVERT (fw: :158-172);
+ * - `'contacts-full'` — no slot (and no overwrite): NEW_ADVERT + CONTACTS_FULL (fw: :174-182);
+ * - `'added'` — stored in a free or overwritten slot: [CONTACT_DELETED +] ADVERT (fw: :174, :184-200);
+ * - `'updated'` — an existing contact refreshed: ADVERT (fw: :189-200).
+ */
+export type AdvertOutcome = 'invalid' | 'replay' | 'not-stored' | 'contacts-full' | 'added' | 'updated';
+
+/** `MockRadio.hears(node, opts)`. */
+export interface HearsOptions {
+  /**
+   * How the radio treats the node when it is not yet a contact. `'auto-add'`: as with auto-add on for its type —
+   * stored, PUSH_ADVERT (0x80). `'new-advert'`: as in manual-add mode — PUSH_NEW_ADVERT (0x8A), not stored.
+   * Default: the radio's `manualAddContacts` / `autoaddConfig` prefs. The `autoaddMaxHops` limit and a full
+   * contacts table apply in every mode. `'new-advert'` throws for a node that is already a contact (firmware
+   * always updates a stored contact and pushes PUSH_ADVERT).
+   */
+  as?: 'auto-add' | 'new-advert';
+  /** Advert timestamp: absolute unix seconds, or a Duration relative to the node's RTC (`'5s'`). Default: node RTC now. */
+  timestamp?: number | Duration;
+  /**
+   * Relays the flood passed through, in order from the advertiser (default none: heard direct). Each adds the
+   * relay's public-key prefix to the path, at the advertiser's flood path-hash size — what the radio caches for
+   * GET_ADVERT_PATH and counts against `autoaddMaxHops`.
+   */
+  via?: NodeRef[];
+  /** RX SNR in dB (LOG_RX_DATA). Default 10. */
+  snr?: number;
+  /** RX RSSI in dBm (LOG_RX_DATA). Default -70. */
+  rssi?: number;
+}
+
 /**
  * Radio-side implementations of the Mesh hooks, split by payload. MockRadio resolves the peer/channel
  * (`searchPeersByHash` over `state.contacts`, `searchChannelsByHash` over `state.channels`) and calls these.
@@ -270,8 +315,18 @@ export type GroupDataType = 'GRP_TXT' | 'GRP_DATA';
  * members it owns; `src/radio/receive/index.ts` merges them (duplicate member = throw at load).
  */
 export interface RadioReceivers {
-  /** fw: helpers-BaseChatMesh.cpp:122-201 onAdvertRecv + companion_radio-MyMesh.cpp:358-393 onDiscoveredContact. */
-  advert?: (ctx: RadioCoreContext, inbound: InboundPacket, advert: AdvertRecv) => void;
+  /**
+   * fw: helpers-BaseChatMesh.cpp:122-201 onAdvertRecv + companion_radio-MyMesh.cpp:358-393 onDiscoveredContact.
+   * `opts` is set only for an advert injected by `MockRadio.hears()`; the returned outcome (optional for overrides)
+   * lets `hears()` report an advert that was ignored.
+   */
+  advert?: (
+    ctx: RadioCoreContext,
+    inbound: InboundPacket,
+    advert: AdvertRecv,
+    opts?: AdvertRecvOptions,
+    // biome-ignore lint/suspicious/noConfusingVoidType: overrides written before the outcome existed return void
+  ) => AdvertOutcome | void;
   /** Keyed by payload type name. `data` is padded plaintext; `secret` the contact's ECDH secret. */
   peerData?: {
     readonly [T in PeerDataType]?: (
