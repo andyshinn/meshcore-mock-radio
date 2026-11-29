@@ -22,7 +22,7 @@ This is a Vibe Coded package and comes with all the usual LLM disclaimers. While
 
 ## Status
 
-**0.1.0, unreleased.** Not on npm yet. The API may still change before 0.1.0 is published. See [CHANGELOG.md](CHANGELOG.md).
+Published on npm as [`@andyshinn/meshcore-mock-radio`](https://www.npmjs.com/package/@andyshinn/meshcore-mock-radio). The API is pre-1.0 and may change between minor versions. See [CHANGELOG.md](CHANGELOG.md) for what each release changed.
 
 What works today:
 
