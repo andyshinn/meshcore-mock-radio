@@ -79,6 +79,9 @@ All notable changes to this project are documented here. The format follows
   field comes back as the constructor default; these values survived the reset before.
 - fw-1.17 profile: a repeater answers `power` with "Unknown command", as repeater-v1.17.1 does. The command was added in
   1.18. New optional `RepeaterProfile.powerCommand` switch (undefined = fw-1.18 behaviour).
+- Repeater `clear stats` no longer zeroes `last_rssi` / `last_snr` in `stats-radio` and GET_STATUS. Firmware resets only
+  the packet and error counters; the last RSSI/SNR are read from the radio (upstream `RadioLibWrappers.h:71`). A reboot
+  still clears them.
 - Transcripts and matcher messages print `Buffer` fields (as a client's decoded command can carry) as `0x…` hex
   instead of `{"type":"Buffer","data":[…]}`.
 - **Companion reboot replays firmware boot state** (`MyMesh::begin()`): `REBOOT` / `FACTORY_RESET` (and the first
