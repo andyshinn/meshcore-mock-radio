@@ -31,6 +31,24 @@ export interface RxInfo {
   from: NodeId;
   /** `clock.now()` (epoch ms) at delivery. */
   at: number;
+  /**
+   * Relays this copy actually traversed before it was heard (simulation metadata, firmware has no such field):
+   * the `relays` of the transmission it belongs to (`OnAirEntry.relays`). Set by the World on every delivery;
+   * absent on copies handed to `receiveRaw` by hand (read as 0).
+   */
+  relays?: number;
+}
+
+/**
+ * Simulation metadata the router attaches to each transmission (never on air). Firmware has no equivalent: it is
+ * how the World learns how many relays a packet has crossed, for every route type (see `OnAirEntry.relays`).
+ */
+export interface TxMeta {
+  /**
+   * Relays the packet has traversed including this transmission: 0 when the node originates it, the inbound copy's
+   * `RxInfo.relays` + 1 when it relays one (flood re-broadcast, direct next hop, ACK / multipart ACK forward, TRACE).
+   */
+  relays: number;
 }
 
 /**
@@ -168,9 +186,9 @@ export interface MeshOptions<P = unknown, C = unknown> {
    * Put encoded bytes on air NOW (the node forwards to `world.transmit`). Called synchronously from
    * `send*` when the delay is 0, otherwise from a scheduler callback. Return `false` when nothing went on
    * air (sender offline, world stopped): the sent counters and `hooks.logTx` are then skipped. Any other
-   * return value (including none) counts as transmitted.
+   * return value (including none) counts as transmitted. `meta` carries the relay count (see `TxMeta`).
    */
-  transmit(raw: Uint8Array, packet: Packet): boolean | undefined;
+  transmit(raw: Uint8Array, packet: Packet, meta: TxMeta): boolean | undefined;
   /** Seen-table capacity. Default 160 = MAX_PACKET_HASHES (upstream src/helpers/SimpleMeshTables.h:9 @ companion-v1.18.0). */
   seenCapacity?: number;
   /**
