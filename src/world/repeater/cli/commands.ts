@@ -494,7 +494,7 @@ const REST_COMMANDS: CliCommand[] = [
   entry(
     'power',
     'helpers-CommonCLI.cpp:287-299',
-    exact('power'),
+    (c, ctx) => c === 'power' && ctx.state.profile.powerCommand !== false, // fw-1.17: no `power` (RepeaterProfile)
     // MainBoard defaults: no USB / solar detection ("n/a"), not externally powered, no charger (fw: MeshCore.h:70-80)
     (_c, ctx) => `batt:${ctx.state.battMv & 0xffff} mV usb:n/a solar_chg:n/a ext:no charger:no`,
   ),

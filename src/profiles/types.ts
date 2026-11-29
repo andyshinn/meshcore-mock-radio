@@ -110,6 +110,12 @@ export interface RepeaterProfile {
    * Read by `RepeaterNode.regionOf` → `RegionMap.findMatch`.
    */
   readonly transportCodeZeroWildcard?: boolean;
+  /**
+   * The CommonCLI `power` command exists (fw: helpers-CommonCLI.cpp:287-299, added in 1.18). fw-1.17: false — there is
+   * no such branch (upstream repeater-v1.17.1 src/helpers/CommonCLI.cpp:272-276), so `power` falls through to
+   * "Unknown command" (:444). Undefined = true (fw-1.18). Read by the repeater CLI table (`cli/commands.ts`).
+   */
+  readonly powerCommand?: boolean;
 }
 
 /** What a simple_sensor build of this release reports (fw: simple_sensor-SensorMesh.cpp:51). */

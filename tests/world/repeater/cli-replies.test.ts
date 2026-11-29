@@ -79,6 +79,12 @@ describe('identity and board (cli:283-299, :750-754)', () => {
     expect(r.cli('get public.key')).toBe(`> ${hex(r.rpt.publicKey)}`);
   });
 
+  it('fw-1.17: `power` is an unknown command (added in 1.18; upstream repeater-v1.17.1 CommonCLI.cpp:272-276, :444)', () => {
+    const r = setupRepeater({ battMv: 4020 }, 'fw-1.17');
+    expect(r.rpt.cli('power', { senderTimestamp: 0 })).toBe('Unknown command');
+    expect(r.rpt.cli('ver', { senderTimestamp: 0 })).toBe('v1.17.1 (Build: 14 Aug 2026)');
+  });
+
   it('identity overrides show up in ver / board', () => {
     const r = rig({ fwVersion: 'v9.9.9', buildDate: 'today', manufacturer: 'Heltec V3' });
     expect(r.cli('ver')).toBe('v9.9.9 (Build: today)');
