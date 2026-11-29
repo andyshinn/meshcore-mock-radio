@@ -7,11 +7,18 @@
  * Not modelled: `board.handleCommand` (variant hook; the base board handles nothing), the ENABLE_WIFI_INTERFACE
  * commands (not in the default build), `poweroff` / `shutdown` (reply `mock: not implemented: …` + warning).
  */
+import { COMPANION_LIMITS } from '../constants/companion.js';
+import { cStringBytes, lossyBytes, nameBytesOf, strncpyBytes } from '../packet/text.js';
+import { concatBytes } from '../util/bytes.js';
 import { handleRadioPrefsCommand } from '../world/repeater/cli/radioPrefs.js';
 import type { RadioPrefsTarget } from '../world/repeater/cli/types.js';
 import type { RadioCoreContext } from './context.js';
-import { clampName } from './receive/shared.js';
 import type { RadioState } from './state.js';
+
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+/** Command matching keeps a leading BOM (firmware compares bytes: `memcmp(command, "set name ", 9)` fails on one). */
+const decKeepBom = new TextDecoder('utf-8', { ignoreBOM: true });
 
 /** Result of `runCompanionCli`. */
 export interface CompanionCliResult {
@@ -19,6 +26,11 @@ export interface CompanionCliResult {
   handled: boolean;
   /** `reply_buf` (may hold only the reflected `XX|` prefix when not handled). */
   reply: string;
+  /**
+   * The raw `reply_buf` bytes, set only when they do not survive a UTF-8 round trip through `reply` (e.g. `get name`
+   * of a node name that is not valid UTF-8 — firmware sprintf's the raw bytes). Callers send these instead of `reply`.
+   */
+  replyBytes?: Uint8Array;
   /** `reboot` ran (`board.reboot()` never returns, so the caller writes nothing). */
   rebooted?: boolean;
 }
@@ -198,16 +210,35 @@ function pad06(v: number): string {
  * Run one companion CLI line. Returns `{ handled, reply }` like firmware's `bool handleCommand(..., reply)`:
  * `XX|` prefix reflected; radio prefs; `reboot` (→ `ctx.reboot()`, no reply); `set name`, `get name`, `set pin`,
  * `board`, `ver`, `get/set tz.offset`. Not handled → the caller appends "Unknown command".
+ *
+ * `textBytes`, when given, are the raw command bytes (`text` is then ignored): firmware parses a `char*`, so
+ * `set name` stores those bytes unchanged — invalid UTF-8 included — and `get name` echoes them (`replyBytes`).
  */
-export function runCompanionCli(ctx: RadioCoreContext, text: string, senderTimestamp: number): CompanionCliResult {
-  let command = text.replace(/^ +/, ''); // fw: :2080 skip leading spaces
-  let prefix = '';
-  if (command.length > 4 && command[2] === '|') {
-    // fw: :2082-2087 — optional "XX|" prefix (companion radio CLI) reflected back
-    prefix = command.slice(0, 3);
-    command = command.slice(3);
+export function runCompanionCli(
+  ctx: RadioCoreContext,
+  text: string,
+  senderTimestamp: number,
+  textBytes?: Uint8Array,
+): CompanionCliResult {
+  let bytes: Uint8Array = textBytes ? cStringBytes(textBytes) : enc.encode(text);
+  let start = 0;
+  while (bytes[start] === 0x20) start++; // fw: :2080 skip leading spaces
+  bytes = bytes.subarray(start);
+  let prefixBytes: Uint8Array = new Uint8Array(0);
+  if (bytes.length > 4 && bytes[2] === 0x7c) {
+    // fw: :2082-2087 — optional "XX|" prefix (companion radio CLI) reflected back (strlen / command[2]: bytes)
+    prefixBytes = bytes.subarray(0, 3);
+    bytes = bytes.subarray(3);
   }
-  const done = (reply: string): CompanionCliResult => ({ handled: true, reply: prefix + reply });
+  const command = decKeepBom.decode(bytes);
+  const result = (handled: boolean, body: Uint8Array): CompanionCliResult => {
+    const raw = concatBytes(prefixBytes, body);
+    const replyBytes = lossyBytes(raw);
+    return replyBytes ? { handled, reply: dec.decode(raw), replyBytes } : { handled, reply: dec.decode(raw) };
+  };
+  const done = (reply: string | Uint8Array): CompanionCliResult =>
+    result(true, typeof reply === 'string' ? enc.encode(reply) : reply);
+  const prefix = dec.decode(prefixBytes);
 
   // fw: :2089-2092 — radio prefs (CommonRadioPrefs::handleCommand)
   const radioReply = handleRadioPrefsCommand(command, radioPrefsTarget(ctx.state), senderTimestamp);
@@ -226,12 +257,21 @@ export function runCompanionCli(ctx: RadioCoreContext, text: string, senderTimes
   }
   if (command.startsWith('set name ')) {
     // fw: :2110-2118
-    const name = command.slice(9);
-    if (!isValidName(name)) return done('Error, bad chars');
-    ctx.state.prefs.nodeName = clampName(name); // StrHelper::strncpy(node_name, …, 32)
+    if (!isValidName(command.slice(9))) return done('Error, bad chars'); // the bad chars are ASCII: same test on bytes
+    // StrHelper::strncpy(node_name, &command[9], 32): the raw bytes, a plain byte cut at 31 (fw: :2112)
+    const raw = strncpyBytes(bytes.subarray(9), COMPANION_LIMITS.NODE_NAME_SIZE);
+    const p = ctx.state.prefs;
+    p.nodeName = dec.decode(raw);
+    const lossy = lossyBytes(raw);
+    if (lossy) p.nodeNameBytes = lossy;
+    else delete p.nodeNameBytes;
     return done('OK');
   }
-  if (command === 'get name') return done(`> ${ctx.state.prefs.nodeName}`); // fw: :2120-2123
+  if (command === 'get name') {
+    // fw: :2120-2123 — sprintf(reply, "> %s", node_name): the raw bytes
+    const p = ctx.state.prefs;
+    return done(concatBytes(enc.encode('> '), nameBytesOf(p.nodeName, p.nodeNameBytes)));
+  }
   if (command.startsWith('set pin ')) {
     // fw: :2125-2130 — no range check here (unlike SET_DEVICE_PIN); uint32 store, printed with %06d.
     const pin = atoi(command.slice(8)) >>> 0;
@@ -249,5 +289,5 @@ export function runCompanionCli(ctx: RadioCoreContext, text: string, senderTimes
     companionCliPrefs(ctx.state).tzOffset = tz;
     return done('OK');
   }
-  return { handled: false, reply: prefix }; // fw: :2210
+  return result(false, new Uint8Array(0)); // fw: :2210
 }

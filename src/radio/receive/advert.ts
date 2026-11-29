@@ -2,20 +2,25 @@
  * ADVERT receiver: `BaseChatMesh::onAdvertRecv` (fw: helpers-BaseChatMesh.cpp:122-201) + companion
  * `MyMesh::onDiscoveredContact` (fw: companion_radio-MyMesh.cpp:358-393).
  */
+
+import { COMPANION_LIMITS } from '../../constants/companion.js';
 import { ADV_TYPE, PUB_KEY_SIZE, ROUTE_TYPE } from '../../constants/packet.js';
 import type { AdvertRecv, InboundPacket } from '../../mesh/types.js';
 import { encodePacket, type Packet, packetPathLen, pathHashCount } from '../../packet/packet.js';
 import { isValidPathLen } from '../../packet/path.js';
 import { decodeAdvertData } from '../../packet/payloads/advertData.js';
+import { lossyBytes, strncpyBytes, utf8 } from '../../packet/text.js';
 import { bytesEqual } from '../../util/bytes.js';
 import type { RadioCoreContext } from '../context.js';
 import { RadioState } from '../state.js';
 import type { ContactEntry, RadioReceivers } from '../types.js';
-import { allocateContactSlot, blankContact, clampName, contactRecord, shouldAutoAddContactType } from './shared.js';
+import { allocateContactSlot, blankContact, contactRecord, shouldAutoAddContactType } from './shared.js';
 
 interface ParsedAdvert {
   type: number;
   name: string;
+  /** Raw name bytes when they do not survive a UTF-8 round trip (see `ContactEntry.nameBytes`). */
+  nameBytes?: Uint8Array;
   latE6?: number;
   lonE6?: number;
 }
@@ -32,6 +37,7 @@ function populateContactFromAdvert(
 ): ContactEntry {
   const ci = blankContact(publicKey);
   ci.name = parsed.name;
+  if (parsed.nameBytes) ci.nameBytes = parsed.nameBytes;
   ci.type = parsed.type;
   if (parsed.latE6 !== undefined && parsed.lonE6 !== undefined) {
     ci.gpsLatE6 = parsed.latE6;
@@ -57,7 +63,8 @@ function onDiscoveredContact(ctx: RadioCoreContext, contact: ContactEntry, isNew
   }
   const pathLen = packetPathLen(packet);
   if (isValidPathLen(pathLen)) {
-    ctx.state.putAdvertPath(contact.publicKey, contact.name, ctx.rtc.now(), pathLen, packet.path); // fw: :370-388
+    // fw: :370-388 — strcpy(p->name, contact.name): the raw bytes
+    ctx.state.putAdvertPath(contact.publicKey, contact.name, ctx.rtc.now(), pathLen, packet.path, contact.nameBytes);
   }
 }
 
@@ -72,9 +79,15 @@ function onDiscoveredContact(ctx: RadioCoreContext, contact: ContactEntry, isNew
 export function processAdvert(ctx: RadioCoreContext, packet: Packet, advert: AdvertRecv): void {
   const state = ctx.state;
   const data = decodeAdvertData(advert.appData);
-  // fw: helpers-BaseChatMesh.cpp:123-127 — invalid app_data or no name → ignored.
-  if (!(data.valid && data.name !== undefined && data.name.length > 0)) return;
-  const parsed: ParsedAdvert = { type: data.type, name: clampName(data.name) };
+  // fw: helpers-BaseChatMesh.cpp:123-127 — invalid app_data or no name (`_name[0] == 0`, a byte test) → ignored.
+  const advName = data.name === undefined ? undefined : (data.nameBytes ?? utf8(data.name));
+  if (!(data.valid && advName !== undefined && advName.length > 0)) return;
+  // fw: helpers-BaseChatMesh.cpp:112, :191 — StrHelper::strncpy(name, parser.getName(), 32): raw bytes, a plain
+  // byte cut at 31 (never decoded), so the CONTACT / NEW_ADVERT records echo the advert's exact name bytes.
+  const rawName = strncpyBytes(advName, COMPANION_LIMITS.CONTACT_NAME_SIZE);
+  const parsed: ParsedAdvert = { type: data.type, name: new TextDecoder().decode(rawName) };
+  const lossy = lossyBytes(rawName);
+  if (lossy) parsed.nameBytes = lossy;
   if (data.location) {
     parsed.latE6 = data.location.latE6;
     parsed.lonE6 = data.location.lonE6;
@@ -130,6 +143,8 @@ export function processAdvert(ctx: RadioCoreContext, packet: Packet, advert: Adv
   // fw: helpers-BaseChatMesh.cpp:189-198 — update.
   from.advertPacket = advertPacket; // putBlobByKey
   from.name = parsed.name;
+  if (parsed.nameBytes) from.nameBytes = parsed.nameBytes;
+  else delete from.nameBytes;
   from.type = parsed.type;
   if (parsed.latE6 !== undefined && parsed.lonE6 !== undefined) {
     from.gpsLatE6 = parsed.latE6;

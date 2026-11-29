@@ -18,7 +18,8 @@
 import { CMD, COMPANION_LIMITS, PUSH, RESP } from '../constants/companion.js';
 import { MAX_PATH_SIZE, TXT_TYPE } from '../constants/packet.js';
 import { isValidPathLen } from '../packet/path.js';
-import { ByteReader, type ByteWriter, bytesEqual } from '../util/bytes.js';
+import { cStringBytes, lossyBytes, strncpyBytes } from '../packet/text.js';
+import { ByteReader, type ByteWriter } from '../util/bytes.js';
 import {
   cmdFrameLen,
   emptyFrame,
@@ -79,7 +80,26 @@ function utf8All(r: ByteReader): string {
  */
 function rawText(raw: Uint8Array): { text: string; textBytes?: Uint8Array } {
   const text = new TextDecoder().decode(raw);
-  return bytesEqual(new TextEncoder().encode(text), raw) ? { text } : { text, textBytes: raw.slice() };
+  const textBytes = lossyBytes(raw);
+  return textBytes ? { text, textBytes } : { text };
+}
+
+/**
+ * A `char name[size]` field read as firmware holds it: the bytes up to the first NUL, decoded into `name`, plus
+ * `nameBytes` when they do not survive a UTF-8 round trip (firmware copies names as raw bytes and echoes them
+ * verbatim; see `lossyBytes`).
+ */
+function rawName(raw: Uint8Array): { name: string; nameBytes?: Uint8Array } {
+  const bytes = cStringBytes(raw);
+  const name = new TextDecoder().decode(bytes);
+  const nameBytes = lossyBytes(bytes);
+  return nameBytes ? { name, nameBytes } : { name };
+}
+
+/** Write a `char[size]` name field: `nameBytes` (raw) or `utf8(name)`, cut bytewise to `size - 1`, NUL-padded. */
+function writeName(w: ByteWriter, name: string, nameBytes: Uint8Array | undefined, size: number): void {
+  if (nameBytes) w.fixed(nameBytes.subarray(0, size - 1), size);
+  else w.cstr(name, size);
 }
 
 function commandCodec<T extends { type: string }>(c: CommandCodec<T>): CommandCodec<T> {
@@ -107,6 +127,12 @@ export interface ContactRecord {
   outPath: Uint8Array;
   /** `char name[32]`; at most 31 UTF-8 bytes on the wire (strzcpy). */
   name: string;
+  /**
+   * The raw name bytes (up to the NUL). Firmware stores contact names as bytes and strzcpy's them into the record
+   * (fw: companion_radio-MyMesh.cpp:181), valid UTF-8 or not. Decode sets it only when the bytes do not survive a
+   * UTF-8 round trip through `name`; encode writes it instead of `name` (cut to 31 bytes).
+   */
+  nameBytes?: Uint8Array;
   /** Sender's advert timestamp, by THEIR clock (unix seconds). */
   lastAdvertTimestamp: number;
   /** Degrees; wire `gps_lat` int32 = lat × 1e6. */
@@ -124,7 +150,7 @@ export function encodeContactRecord(c: ContactRecord, w: ByteWriter): void {
   w.u8(c.flags); // fw: companion_radio-MyMesh.cpp:177
   w.u8(c.outPathLen); // fw: companion_radio-MyMesh.cpp:178
   w.fixed(c.outPath, MAX_PATH_SIZE); // always 64 bytes. fw: companion_radio-MyMesh.cpp:179-180
-  w.cstr(c.name, NAME_SIZE); // strzcpy: ≤31 bytes + NUL padding. fw: companion_radio-MyMesh.cpp:181-182
+  writeName(w, c.name, c.nameBytes, NAME_SIZE); // strzcpy: ≤31 raw bytes + NUL padding. fw: companion_radio-MyMesh.cpp:181-182
   w.u32(c.lastAdvertTimestamp); // fw: companion_radio-MyMesh.cpp:183-184
   w.i32(toE6(c.lat)); // fw: companion_radio-MyMesh.cpp:185-186
   w.i32(toE6(c.lon)); // fw: companion_radio-MyMesh.cpp:187-188
@@ -138,12 +164,12 @@ export function decodeContactRecord(r: ByteReader): ContactRecord {
   const flags = r.u8();
   const outPathLen = r.u8();
   const outPath = r.bytes(MAX_PATH_SIZE).slice(0, pathByteLength(outPathLen));
-  const name = r.cstr(NAME_SIZE);
+  const name = rawName(r.bytes(NAME_SIZE));
   const lastAdvertTimestamp = r.u32();
   const lat = fromE6(r.i32());
   const lon = fromE6(r.i32());
   const lastmod = r.u32();
-  return { publicKey, advType, flags, outPathLen, outPath, name, lastAdvertTimestamp, lat, lon, lastmod };
+  return { publicKey, advType, flags, outPathLen, outPath, ...name, lastAdvertTimestamp, lat, lon, lastmod };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -212,6 +238,12 @@ export interface AddUpdateContactCommand {
   outPath: Uint8Array;
   /** 32-byte memcpy (fw: companion_radio-MyMesh.cpp:204); the encoder writes ≤31 bytes + NUL padding. */
   name: string;
+  /**
+   * The raw name bytes (up to the NUL). Firmware memcpy's them into `contact.name` (fw: companion_radio-MyMesh.cpp:204)
+   * and echoes them in CONTACT records. Decode sets it only when the bytes do not survive a UTF-8 round trip through
+   * `name`; encode writes it instead of `name`.
+   */
+  nameBytes?: Uint8Array;
   lastAdvertTimestamp: number;
   lat?: number;
   lon?: number;
@@ -288,6 +320,11 @@ export interface SetChannelCommand {
   channelIdx: number;
   /** Firmware keeps at most 31 bytes, up to the first NUL (StrHelper::strncpy, fw: companion_radio-MyMesh.cpp:1772). */
   name: string;
+  /**
+   * The raw name bytes as firmware keeps them (≤ 31, a plain byte cut). Decode sets it only when the bytes do not
+   * survive a UTF-8 round trip through `name`; encode writes it instead of `name`.
+   */
+  nameBytes?: Uint8Array;
   /** 16-byte (128-bit) secret. The encoder also accepts 32 bytes so the rejected 256-bit form can be produced. */
   secret: Uint8Array;
 }
@@ -410,7 +447,7 @@ export const addUpdateContactCodec = commandCodec<AddUpdateContactCommand>({
     const flags = z.u8(); // fw: companion_radio-MyMesh.cpp:200
     const outPathLen = z.u8(); // fw: companion_radio-MyMesh.cpp:201
     const outPath = z.bytes(MAX_PATH_SIZE).slice(0, pathByteLength(outPathLen)); // fw: companion_radio-MyMesh.cpp:202-203
-    const name = z.cstr(NAME_SIZE); // memcpy 32. fw: companion_radio-MyMesh.cpp:204-205
+    const name = rawName(z.bytes(NAME_SIZE)); // memcpy 32, raw bytes. fw: companion_radio-MyMesh.cpp:204-205
     const lastAdvertTimestamp = z.u32(); // fw: companion_radio-MyMesh.cpp:206-207
     const cmd: AddUpdateContactCommand = {
       type: 'ADD_UPDATE_CONTACT',
@@ -419,7 +456,7 @@ export const addUpdateContactCodec = commandCodec<AddUpdateContactCommand>({
       flags,
       outPathLen,
       outPath,
-      name,
+      ...name,
       lastAdvertTimestamp,
     };
     let i = 1 + ADD_UPDATE_FIXED;
@@ -444,7 +481,7 @@ export const addUpdateContactCodec = commandCodec<AddUpdateContactCommand>({
     w.bytes(requireBytes('publicKey', cmd.publicKey, PUB_KEY_SIZE));
     w.u8(cmd.advType).u8(cmd.flags).u8(cmd.outPathLen);
     w.fixed(cmd.outPath, MAX_PATH_SIZE);
-    w.cstr(cmd.name, NAME_SIZE);
+    writeName(w, cmd.name, cmd.nameBytes, NAME_SIZE);
     w.u32(cmd.lastAdvertTimestamp);
     if (hasGps) w.i32(toE6(cmd.lat as number)).i32(toE6(cmd.lon as number));
     if (cmd.lastmod !== undefined) w.u32(cmd.lastmod);
@@ -567,11 +604,10 @@ export const setChannelCodec = commandCodec<SetChannelCommand>({
     const channelIdx = r.u8(); // fw: companion_radio-MyMesh.cpp:1770
     // StrHelper::strncpy(name, src, 32): copies up to 31 bytes, stopping at NUL. fw: companion_radio-MyMesh.cpp:1772
     // (upstream src/helpers/TxtDataHelpers.cpp:3-9 @ companion-v1.18.0)
-    const rawName = r.bytes(CHANNEL_NAME_SIZE).subarray(0, CHANNEL_NAME_SIZE - 1);
-    const nul = rawName.indexOf(0);
-    const name = new TextDecoder().decode(nul >= 0 ? rawName.subarray(0, nul) : rawName);
+    // — a plain byte cut kept raw (a multi-byte character split at byte 31 stays split, like firmware).
+    const name = rawName(strncpyBytes(r.bytes(CHANNEL_NAME_SIZE), CHANNEL_NAME_SIZE));
     const secret = r.bytes(CHANNEL_SECRET_SIZE); // fw: companion_radio-MyMesh.cpp:1774
-    return { type: 'SET_CHANNEL', channelIdx, name, secret };
+    return { type: 'SET_CHANNEL', channelIdx, ...name, secret };
   },
   encode(cmd, w) {
     const n = cmd.secret instanceof Uint8Array ? cmd.secret.length : -1;
@@ -579,7 +615,7 @@ export const setChannelCodec = commandCodec<SetChannelCommand>({
       throw new CodecError(`SET_CHANNEL: secret must be 16 (or 32) bytes, got ${n}`);
     }
     w.u8(cmd.channelIdx);
-    w.cstr(cmd.name, CHANNEL_NAME_SIZE);
+    writeName(w, cmd.name, cmd.nameBytes, CHANNEL_NAME_SIZE);
     w.bytes(cmd.secret);
   },
 });
@@ -726,6 +762,11 @@ export interface ChannelInfoFrame {
   channelIdx: number;
   /** strcpy into a 32-byte slot; bytes after the NUL are unspecified in firmware and encoded as 0 here. */
   name: string;
+  /**
+   * The raw name bytes (strcpy of `channel.name`, fw: companion_radio-MyMesh.cpp:1759). Decode sets it only when the
+   * bytes do not survive a UTF-8 round trip through `name`; encode writes it instead of `name`.
+   */
+  nameBytes?: Uint8Array;
   /** 16-byte secret (only 128-bit supported, L1762). */
   secret: Uint8Array;
 }
@@ -1006,12 +1047,12 @@ export const channelInfoCodec = truncationGuard<ChannelInfoFrame>({
   decode: (r) => ({
     type: 'CHANNEL_INFO',
     channelIdx: r.u8(),
-    name: r.cstr(CHANNEL_NAME_SIZE),
+    ...rawName(r.bytes(CHANNEL_NAME_SIZE)),
     secret: r.bytes(CHANNEL_SECRET_SIZE),
   }),
   encode(f, w) {
     w.u8(f.channelIdx); // fw: companion_radio-MyMesh.cpp:1758
-    w.cstr(f.name, CHANNEL_NAME_SIZE); // strcpy + i += 32. fw: companion_radio-MyMesh.cpp:1759-1760
+    writeName(w, f.name, f.nameBytes, CHANNEL_NAME_SIZE); // strcpy (raw bytes) + i += 32. fw: companion_radio-MyMesh.cpp:1759-1760
     w.bytes(requireBytes('secret', f.secret, CHANNEL_SECRET_SIZE)); // fw: companion_radio-MyMesh.cpp:1761-1762
   },
 });

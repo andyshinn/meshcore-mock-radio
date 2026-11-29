@@ -17,6 +17,7 @@ import {
 import { createSelfAdvert } from '../../mesh/index.js';
 import { pathHashModes } from '../../profiles/index.js';
 import type { RadioContext } from '../context.js';
+import { nodeNameBytes } from '../receive/shared.js';
 import { defaultRadioPrefs } from '../state.js';
 import type { HandlerMap, RadioProfile } from '../types.js';
 
@@ -88,12 +89,17 @@ export const handlers: HandlerMap = {
       sf: p.sf, // fw: :1111
       cr: p.cr, // fw: :1112
       name: p.nodeName, // fw: :1114
+      ...nodeNameBytes(p), // fw: :1114-1116 memcpy of the raw node_name bytes
     });
   },
 
   // fw: companion_radio-MyMesh.cpp:1259-1265
   SET_ADVERT_NAME: (cmd, ctx) => {
-    ctx.state.prefs.nodeName = cmd.name; // codec already capped it at 31 bytes (fw: :1261)
+    const p = ctx.state.prefs;
+    p.nodeName = cmd.name; // codec already capped it at 31 bytes (fw: :1261)
+    if (cmd.nameBytes)
+      p.nodeNameBytes = cmd.nameBytes.slice(); // memcpy of the raw bytes (fw: :1262)
+    else delete p.nodeNameBytes;
     ctx.ok();
   },
 
@@ -126,6 +132,7 @@ export const handlers: HandlerMap = {
     const pkt = createSelfAdvert(ctx.identity, {
       advType: ADV_TYPE.CHAT,
       name: p.nodeName,
+      ...nodeNameBytes(p),
       // fw: :1299-1302 — location only when advert_loc_policy != ADVERT_LOC_NONE
       location: p.advertLocPolicy === ADVERT_LOC_NONE ? undefined : { lat: p.nodeLat, lon: p.nodeLon },
       timestamp: ctx.rtc.now(), // fw: Mesh.cpp:418 getCurrentTime()
@@ -396,14 +403,21 @@ export const handlers: HandlerMap = {
   // fw: companion_radio-MyMesh.cpp:1989-2005 (bad name length → ILLEGAL_ARG in the codec, fw: :1998)
   SET_DEFAULT_FLOOD_SCOPE: (cmd, ctx) => {
     ctx.state.prefs.defaultScope =
-      cmd.scope === undefined ? undefined : { name: cmd.scope.name, key: cmd.scope.key.slice() };
+      cmd.scope === undefined
+        ? undefined
+        : {
+            name: cmd.scope.name,
+            ...(cmd.scope.nameBytes ? { nameBytes: cmd.scope.nameBytes.slice() } : {}), // strcpy, raw (fw: :1993)
+            key: cmd.scope.key.slice(),
+          };
     ctx.ok();
   },
 
   // fw: companion_radio-MyMesh.cpp:2006-2014
   GET_DEFAULT_FLOOD_SCOPE: (_cmd, ctx) => {
     const scope = ctx.state.prefs.defaultScope;
-    ctx.reply(scope && scope.name !== '' ? { type: 'DEFAULT_FLOOD_SCOPE', scope } : { type: 'DEFAULT_FLOOD_SCOPE' });
+    const named = scope && (scope.name !== '' || (scope.nameBytes?.length ?? 0) > 0); // strlen > 0 (fw: :2008)
+    ctx.reply(named ? { type: 'DEFAULT_FLOOD_SCOPE', scope } : { type: 'DEFAULT_FLOOD_SCOPE' });
   },
 
   // fw: companion_radio-MyMesh.cpp:2023-2029 (max_hops clamp ≤ 64 in the codec, fw: :2026)

@@ -32,6 +32,7 @@ import {
   RESP,
   STATS_TYPE,
 } from '../constants/companion.js';
+import { cStringBytes, lossyBytes } from '../packet/text.js';
 import type { ByteReader, ByteWriter } from '../util/bytes.js';
 import { emptyFrame, requireBytes, rssiToWire, snrFromWire, snrToWire, zeroFilledReader } from './common.js';
 import { CodecError } from './errors.js';
@@ -62,6 +63,11 @@ export interface RepeatFreqRange {
 /** Default flood scope: region name (1..30 bytes) and 128-bit transport key. fw: companion_radio-NodePrefs.h:48-49 */
 export interface FloodScope {
   name: string;
+  /**
+   * The raw name bytes (firmware strcpy's / memcpy's them, fw: companion_radio-MyMesh.cpp:1993, :2009). Decode sets
+   * it only when the bytes do not survive a UTF-8 round trip through `name`; encode writes it instead of `name`.
+   */
+  nameBytes?: Uint8Array;
   key: Uint8Array;
 }
 
@@ -100,6 +106,12 @@ export interface SetAdvertNameCommand {
    * Encode writes the full name (clients may send more; firmware truncates).
    */
   name: string;
+  /**
+   * The raw stored bytes (≤ 31, up to the NUL) — firmware memcpy's them into `node_name` unchanged
+   * (fw: companion_radio-MyMesh.cpp:1262) and echoes them in SELF_INFO. Decode sets it only when the bytes do not
+   * survive a UTF-8 round trip through `name` (e.g. that split character); encode writes it instead of `name`.
+   */
+  nameBytes?: Uint8Array;
 }
 /** fw: companion_radio-MyMesh.cpp:1424-1437 — no guard. Range/repeat checks → ILLEGAL_ARG are radio behaviour. */
 export interface SetRadioParamsCommand {
@@ -260,6 +272,12 @@ export interface RunCliCommandCommand {
   type: 'RUN_CLI_COMMAND';
   /** C string from byte 1 (firmware NUL-terminates at `len`). */
   command: string;
+  /**
+   * The raw C-string bytes of the command. Firmware parses the `char*` as bytes (`set name` stores them unchanged,
+   * fw: companion_radio-MyMesh.cpp:1120-1125, :2112). Decode sets it only when the bytes do not survive a UTF-8
+   * round trip through `command`; encode writes it instead of `command`.
+   */
+  commandBytes?: Uint8Array;
 }
 
 export type DeviceCommand =
@@ -344,6 +362,11 @@ export interface SelfInfoFrame {
   cr: number;
   /** `strlen(prefs.node_name)` bytes, no terminator; encode truncates to 31 bytes (char[32]). */
   name: string;
+  /**
+   * The raw `node_name` bytes (memcpy, fw: companion_radio-MyMesh.cpp:1114-1116). Decode sets it only when the bytes
+   * do not survive a UTF-8 round trip through `name`; encode writes it instead of `name` (cut to 31 bytes).
+   */
+  nameBytes?: Uint8Array;
 }
 /** fw: companion_radio-MyMesh.cpp:1283-1286 */
 export interface CurrTimeFrame {
@@ -473,6 +496,12 @@ export interface DefaultFloodScopeFrame {
 export interface CliReplyFrame {
   type: 'CLI_REPLY';
   reply: string;
+  /**
+   * The raw `reply_buf` bytes (memcpy, fw: companion_radio-MyMesh.cpp:1129), e.g. `get name` of a node name that is
+   * not valid UTF-8. Decode sets it only when the bytes do not survive a UTF-8 round trip through `reply`; encode
+   * writes it instead of `reply` (cut to 165 bytes).
+   */
+  replyBytes?: Uint8Array;
 }
 
 export type DeviceFrame =
@@ -517,6 +546,12 @@ function need(r: ByteReader, n: number, type: string): void {
 function cString(b: Uint8Array): string {
   const nul = b.indexOf(0);
   return dec.decode(nul >= 0 ? b.subarray(0, nul) : b);
+}
+
+/** `{ [key]: bytes }` when the bytes do not survive a UTF-8 round trip (see `lossyBytes`), else `{}`. */
+function lossyField<K extends string>(key: K, raw: Uint8Array): { [P in K]?: Uint8Array } {
+  const b = lossyBytes(raw);
+  return (b ? { [key]: b } : {}) as { [P in K]?: Uint8Array };
 }
 
 /** UTF-8 encode and cut to at most `max` bytes (byte-level, like a C buffer). */
@@ -629,11 +664,13 @@ export const setAdvertNameCodec: CommandCodec<SetAdvertNameCommand> = {
   decode(r) {
     guardLen(r, 1, 'SET_ADVERT_NAME'); // fw: companion_radio-MyMesh.cpp:1259
     const raw = r.rest();
-    // fw: companion_radio-MyMesh.cpp:1260-1263 — nlen capped at sizeof(node_name) - 1, then NUL-terminated
-    return { type: 'SET_ADVERT_NAME', name: cString(raw.subarray(0, LIM.NODE_NAME_SIZE - 1)) };
+    // fw: companion_radio-MyMesh.cpp:1260-1263 — nlen capped at sizeof(node_name) - 1, memcpy'd raw, NUL-terminated
+    const stored = cStringBytes(raw.subarray(0, LIM.NODE_NAME_SIZE - 1));
+    return { type: 'SET_ADVERT_NAME', name: dec.decode(stored), ...lossyField('nameBytes', stored) };
   },
   encode(c, w) {
-    w.utf8(c.name);
+    if (c.nameBytes) w.bytes(c.nameBytes);
+    else w.utf8(c.name);
   },
 };
 
@@ -948,13 +985,15 @@ export const setDefaultFloodScopeCodec: CommandCodec<SetDefaultFloodScopeCommand
     if (!(n > 0 && n < LIM.DEFAULT_SCOPE_NAME_SIZE)) {
       throw CodecError.illegalArg(`SET_DEFAULT_FLOOD_SCOPE: name length ${n} not in 1..30`); // fw: companion_radio-MyMesh.cpp:1998
     }
-    const name = dec.decode(body.subarray(0, n)); // fw: companion_radio-MyMesh.cpp:1993
+    const raw = body.subarray(0, n); // strcpy: raw bytes. fw: companion_radio-MyMesh.cpp:1993
     const key = body.slice(LIM.DEFAULT_SCOPE_NAME_SIZE, DEFAULT_SCOPE_BODY); // fw: companion_radio-MyMesh.cpp:1994
-    return { type: 'SET_DEFAULT_FLOOD_SCOPE', scope: { name, key } };
+    return { type: 'SET_DEFAULT_FLOOD_SCOPE', scope: { name: dec.decode(raw), ...lossyField('nameBytes', raw), key } };
   },
   encode(c, w) {
     if (c.scope === undefined) return;
-    w.cstr(c.scope.name, LIM.DEFAULT_SCOPE_NAME_SIZE);
+    if (c.scope.nameBytes)
+      w.fixed(c.scope.nameBytes.subarray(0, LIM.DEFAULT_SCOPE_NAME_SIZE - 1), LIM.DEFAULT_SCOPE_NAME_SIZE);
+    else w.cstr(c.scope.name, LIM.DEFAULT_SCOPE_NAME_SIZE);
     w.bytes(requireBytes('SET_DEFAULT_FLOOD_SCOPE.scope.key', c.scope.key, LIM.FLOOD_SCOPE_KEY_SIZE));
   },
 };
@@ -968,10 +1007,12 @@ export const runCliCommandCodec: CommandCodec<RunCliCommandCommand> = {
     // Not present before v14 (companion-v1.17.1): falls through to UNSUPPORTED_CMD.
     if (!fwAtLeast(ctx, 14)) throw CodecError.unsupported('RUN_CLI_COMMAND: requires FIRMWARE_VER_CODE >= 14');
     guardLen(r, 2, 'RUN_CLI_COMMAND'); // fw: companion_radio-MyMesh.cpp:1118 (len >= 3)
-    return { type: 'RUN_CLI_COMMAND', command: cString(r.rest()) }; // fw: companion_radio-MyMesh.cpp:1120-1122
+    const raw = cStringBytes(r.rest()); // fw: companion_radio-MyMesh.cpp:1120-1122 (text[tlen] = 0, a raw char*)
+    return { type: 'RUN_CLI_COMMAND', command: dec.decode(raw), ...lossyField('commandBytes', raw) };
   },
   encode(c, w) {
-    w.utf8(c.command);
+    if (c.commandBytes) w.bytes(c.commandBytes);
+    else w.utf8(c.command);
   },
 };
 
@@ -1015,7 +1056,8 @@ export const selfInfoCodec = frameCodec<SelfInfoFrame>(
     const bwKhz = r.u32() / 1000;
     const sf = r.u8();
     const cr = r.u8();
-    const name = dec.decode(r.rest());
+    const rawName = r.rest();
+    const name = dec.decode(rawName);
     return {
       type: 'SELF_INFO',
       advType,
@@ -1033,6 +1075,7 @@ export const selfInfoCodec = frameCodec<SelfInfoFrame>(
       sf,
       cr,
       name,
+      ...lossyField('nameBytes', rawName),
     };
   },
   (f, w) => {
@@ -1050,7 +1093,8 @@ export const selfInfoCodec = frameCodec<SelfInfoFrame>(
     w.u32(floatPrefTimes1000(f.bwKhz)); // fw: companion_radio-MyMesh.cpp:1108-1109
     w.u8(f.sf); // fw: companion_radio-MyMesh.cpp:1111
     w.u8(f.cr); // fw: companion_radio-MyMesh.cpp:1112
-    w.bytes(utf8Max(f.name, LIM.NODE_NAME_SIZE - 1)); // fw: companion_radio-MyMesh.cpp:1114-1116, NodePrefs.h:17
+    // fw: companion_radio-MyMesh.cpp:1114-1116 (memcpy of the raw node_name bytes), NodePrefs.h:17
+    w.bytes(f.nameBytes ? f.nameBytes.subarray(0, LIM.NODE_NAME_SIZE - 1) : utf8Max(f.name, LIM.NODE_NAME_SIZE - 1));
   },
 );
 
@@ -1290,13 +1334,20 @@ export const defaultFloodScopeCodec = frameCodec<DefaultFloodScopeFrame>(
   (r) => {
     if (r.remaining === 0) return { type: 'DEFAULT_FLOOD_SCOPE' };
     need(r, DEFAULT_SCOPE_BODY, 'DEFAULT_FLOOD_SCOPE');
-    const name = r.cstr(LIM.DEFAULT_SCOPE_NAME_SIZE);
-    return { type: 'DEFAULT_FLOOD_SCOPE', scope: { name, key: r.bytes(LIM.FLOOD_SCOPE_KEY_SIZE) } };
+    const raw = cStringBytes(r.bytes(LIM.DEFAULT_SCOPE_NAME_SIZE));
+    const scope: FloodScope = {
+      name: dec.decode(raw),
+      ...lossyField('nameBytes', raw),
+      key: r.bytes(LIM.FLOOD_SCOPE_KEY_SIZE),
+    };
+    return { type: 'DEFAULT_FLOOD_SCOPE', scope };
   },
   (f, w) => {
-    // fw: companion_radio-MyMesh.cpp:2008-2012 — only when strlen(default_scope_name) > 0
-    if (f.scope === undefined || f.scope.name === '') return;
-    w.cstr(f.scope.name, LIM.DEFAULT_SCOPE_NAME_SIZE); // char[31]: ≤ 30 bytes + NUL (bytes after NUL encoded as 0)
+    // fw: companion_radio-MyMesh.cpp:2008-2012 — only when strlen(default_scope_name) > 0 (a byte test)
+    const raw = f.scope && (f.scope.nameBytes ?? enc.encode(f.scope.name));
+    if (f.scope === undefined || !raw || cStringBytes(raw).length === 0) return;
+    // char[31]: ≤ 30 raw bytes + NUL (bytes after NUL encoded as 0)
+    w.fixed(cStringBytes(raw).subarray(0, LIM.DEFAULT_SCOPE_NAME_SIZE - 1), LIM.DEFAULT_SCOPE_NAME_SIZE);
     w.bytes(requireBytes('DEFAULT_FLOOD_SCOPE.scope.key', f.scope.key, LIM.FLOOD_SCOPE_KEY_SIZE));
   },
 );
@@ -1307,10 +1358,14 @@ const CLI_REPLY_MAX = 165;
 export const cliReplyCodec = frameCodec<CliReplyFrame>(
   RESP.CLI_REPLY,
   'CLI_REPLY',
-  (r) => ({ type: 'CLI_REPLY', reply: dec.decode(r.rest()) }),
+  (r) => {
+    const raw = r.rest();
+    return { type: 'CLI_REPLY', reply: dec.decode(raw), ...lossyField('replyBytes', raw) };
+  },
   (f, w, ctx) => {
     if (!fwAtLeast(ctx, 14)) throw new CodecError('CLI_REPLY: requires FIRMWARE_VER_CODE >= 14');
-    w.bytes(utf8Max(f.reply, CLI_REPLY_MAX)); // fw: companion_radio-MyMesh.cpp:1128-1130
+    // fw: companion_radio-MyMesh.cpp:1128-1130 — memcpy of the raw reply_buf bytes
+    w.bytes(f.replyBytes ? f.replyBytes.subarray(0, CLI_REPLY_MAX) : utf8Max(f.reply, CLI_REPLY_MAX));
   },
 );
 

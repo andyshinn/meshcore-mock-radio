@@ -21,6 +21,41 @@ export function cStringBytes(b: Uint8Array): Uint8Array {
   return nul >= 0 ? b.subarray(0, nul) : b;
 }
 
+/**
+ * The raw bytes when they do not survive a UTF-8 decode / encode round trip (invalid sequences such as a
+ * character cut at a byte limit, a Latin-1 byte like 0xE9, or a leading BOM that TextDecoder strips), else
+ * undefined. Firmware keeps names and text as raw `char` bytes and echoes them verbatim, so the mock carries
+ * these bytes beside the decoded string (`textBytes`, `passwordBytes`, `nameBytes`).
+ */
+export function lossyBytes(raw: Uint8Array): Uint8Array | undefined {
+  const back = enc.encode(dec.decode(raw));
+  if (back.length === raw.length && back.every((b, i) => b === raw[i])) return undefined;
+  return raw.slice();
+}
+
+/**
+ * `bytes` when set and still decoding to `name`, else undefined. State records keep a decoded `name` plus
+ * optional raw `nameBytes`; a later plain `name = …` assignment leaves the bytes stale, and this check makes
+ * the assigned string win.
+ */
+export function currentBytes(name: string, bytes: Uint8Array | undefined): Uint8Array | undefined {
+  return bytes !== undefined && dec.decode(bytes) === name ? bytes : undefined;
+}
+
+/** The bytes firmware holds for a name: `currentBytes(name, bytes)` or else `utf8(name)`. */
+export function nameBytesOf(name: string, bytes: Uint8Array | undefined): Uint8Array {
+  return currentBytes(name, bytes) ?? enc.encode(name);
+}
+
+/**
+ * `StrHelper::strncpy(dest, src, bufSize)` on raw bytes: copy up to the first NUL, at most `bufSize - 1` bytes —
+ * a plain byte cut that may split a multi-byte UTF-8 character (fw: helpers-TxtDataHelpers.h:16, upstream
+ * src/helpers/TxtDataHelpers.cpp:3-9 at companion-v1.18.0).
+ */
+export function strncpyBytes(src: Uint8Array, bufSize: number): Uint8Array {
+  return cStringBytes(src).subarray(0, Math.max(0, bufSize - 1));
+}
+
 /** Byte length up to (not including) the first NUL (C `strlen`). */
 export function cStrLen(b: Uint8Array, from = 0): number {
   const nul = b.indexOf(0, from);

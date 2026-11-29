@@ -41,6 +41,10 @@ describe('runCompanionCli (fw: companion_radio-MyMesh.cpp:2079-2211)', () => {
     expect(cli(h, 'get name').reply).toBe('> Base Camp');
     cli(h, `set name ${'x'.repeat(40)}`);
     expect(h.state.prefs.nodeName).toBe('x'.repeat(31));
+    // StrHelper::strncpy cuts bytewise (fw: :2112): 30 'x' + "é" keeps the lead byte c3 (raw in nodeNameBytes)
+    cli(h, `set name ${'x'.repeat(30)}é`);
+    expect(h.state.prefs.nodeNameBytes).toEqual(new Uint8Array([...new Array(30).fill(0x78), 0xc3]));
+    expect(cli(h, 'get name').replyBytes).toEqual(new Uint8Array([0x3e, 0x20, ...new Array(30).fill(0x78), 0xc3]));
   });
 
   it('set pin: atoi, no range check, "%06d"', () => {
@@ -105,8 +109,8 @@ function inbound(routeType: Packet['routeType'] = ROUTE_TYPE.DIRECT, path = new 
   };
 }
 
-function txt(ts: number, type: number, text: string): Uint8Array {
-  const t = new TextEncoder().encode(text);
+function txt(ts: number, type: number, text: string | Uint8Array): Uint8Array {
+  const t = typeof text === 'string' ? new TextEncoder().encode(text) : text;
   const out = new Uint8Array(Math.ceil((5 + t.length) / 16) * 16);
   out.set(
     new ByteWriter(5 + t.length)
@@ -134,6 +138,20 @@ describe('CLI_COMMAND / CLI_DATA receive (helpers-BaseChatMesh.cpp:256-289)', ()
     const text = new TextDecoder().decode(plain.subarray(5, plain.indexOf(0, 5)));
     expect(text).toBe(`XY|> ${h.state.prefs.nodeName}`);
     expect(h.state.offlineQueue).toHaveLength(0);
+  });
+
+  it('REMOTE_CLI `set name` keeps the raw char* bytes; `get name` replies with them (fw: companion_radio-MyMesh.cpp:2112, :2121)', () => {
+    const h = makeTestContext();
+    const c = withAlice(h, { flags: CONTACT_FLAG.REMOTE_CLI });
+    const enc = new TextEncoder();
+    const latin1 = Uint8Array.of(0x43, 0x61, 0x66, 0xe9); // "Caf" + 0xE9
+    const cmd = new Uint8Array([...enc.encode('set name '), ...latin1]);
+    receivers.peerData?.TXT_MSG?.(h.ctx, inbound(), c, h.ctx.sharedSecret(c), txt(1, TXT_TYPE.CLI_COMMAND, cmd));
+    expect(h.state.prefs.nodeNameBytes).toEqual(latin1);
+    receivers.peerData?.TXT_MSG?.(h.ctx, inbound(), c, h.ctx.sharedSecret(c), txt(2, TXT_TYPE.CLI_COMMAND, 'get name'));
+    const d = decodeDatagram(h.transmits[1]?.packet.payload as Uint8Array);
+    const plain = macThenDecrypt(sharedSecret(alice, h.identity.publicKey), d.macAndData) as Uint8Array;
+    expect(plain.subarray(5, plain.indexOf(0, 5))).toEqual(new Uint8Array([...enc.encode('> '), ...latin1]));
   });
 
   it('unknown remote command → "Unknown command", flooded when the out-path is unknown', () => {

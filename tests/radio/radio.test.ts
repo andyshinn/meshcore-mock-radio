@@ -6,11 +6,13 @@ import net from 'node:net';
 import { describe, expect, it } from 'vitest';
 import { VirtualClock } from '../../src/clock/virtual.js';
 import { CodecError, type Command, decodeFrame, encodeCommand, type Frame } from '../../src/codec/index.js';
-import { ERR_CODE, PUSH, RESP } from '../../src/constants/companion.js';
+import { CMD, ERR_CODE, PUSH, RESP } from '../../src/constants/companion.js';
 import { ADV_TYPE, PAYLOAD_TYPE, ROUTE_TYPE } from '../../src/constants/packet.js';
 import { calcTransportCode } from '../../src/crypto/hash.js';
 import { createIdentity } from '../../src/crypto/identity.js';
-import { decodePacket } from '../../src/packet/packet.js';
+import { createAdvert } from '../../src/mesh/index.js';
+import { decodePacket, encodePacket } from '../../src/packet/packet.js';
+import { decodeAdvert } from '../../src/packet/payloads/advert.js';
 import { FW_1_18_PROFILE } from '../../src/radio/profile.js';
 import type { MockRadio } from '../../src/radio/radio.js';
 import type { RadioOptions, RadioProfile } from '../../src/radio/types.js';
@@ -553,5 +555,185 @@ describe('raw client text bytes (fw: companion_radio-MyMesh.cpp:1143-1146, :1185
     const chText = concatBytes(new TextEncoder().encode('Base: '), cut);
     expect(ch?.[0]).toBe(RESP.CHANNEL_MSG_RECV);
     expect(ch?.subarray(ch.length - chText.length)).toEqual(chText);
+  });
+});
+
+describe('raw name bytes (firmware copies names as bytes: memcpy / StrHelper::strncpy, never decoded)', () => {
+  const enc = new TextEncoder();
+  const a = (n: number, ch = 'a') => enc.encode(ch.repeat(n));
+
+  /** A connection that records the raw frames the radio writes. */
+  function rawConn(radio: MockRadio): ClientConnection & { raw: Uint8Array[] } {
+    const c = {
+      id: radio.allocConnectionId('in-process'),
+      kind: 'in-process' as const,
+      open: true,
+      raw: [] as Uint8Array[],
+      write(frame: Uint8Array) {
+        if (c.open) c.raw.push(frame.slice());
+      },
+      close(reason?: string) {
+        c.open = false;
+        radio.detach(c, reason);
+      },
+    };
+    radio.attach(c);
+    return c;
+  }
+
+  function rawSetup(opts: RadioOptions = {}) {
+    const world = makeWorld();
+    const radio = world.radio(opts);
+    const conn = rawConn(radio);
+    const send = async (...parts: Uint8Array[]) => {
+      const before = conn.raw.length;
+      await radio.handleFrame(concatBytes(...parts), conn);
+      return conn.raw.slice(before);
+    };
+    return { world, radio, conn, send };
+  }
+
+  const rx = { snr: 1, rssi: -1, from: 'x', at: 0 };
+  const APP_START = Uint8Array.of(CMD.APP_START, 3, 0, 0, 0, 0, 0, 0); // fw: companion_radio-MyMesh.cpp:1076 (len >= 8)
+  const SELF_INFO_NAME_AT = 1 + 57; // name follows 57 fixed body bytes (fw: companion_radio-MyMesh.cpp:1085-1116)
+  const CONTACT_NAME_AT = 1 + 32 + 3 + 64; // fw: companion_radio-MyMesh.cpp:172-182 (char name[32], strzcpy)
+  const NAME_FLAG = 0x80; // ADV_NAME_MASK
+
+  /** char[32] field: `bytes` then NUL padding. */
+  const field32 = (bytes: Uint8Array) => {
+    const f = new Uint8Array(32);
+    f.set(bytes);
+    return f;
+  };
+
+  function advertFrom(seed: string, appData: Uint8Array): Uint8Array {
+    const id = createIdentity(createPrng(7).fork(seed));
+    return encodePacket(createAdvert(id, appData, 1_700_000_000) as NonNullable<ReturnType<typeof createAdvert>>);
+  }
+
+  it('inbound advert name → NEW_ADVERT / CONTACT records echo the exact bytes (fw: helpers-AdvertDataHelpers.cpp:58-66, helpers-BaseChatMesh.cpp:112, :191, companion_radio-MyMesh.cpp:181)', async () => {
+    // auto-add off for CHAT → NEW_ADVERT carries the would-be record (fw: helpers-BaseChatMesh.cpp:158-163)
+    const { radio, conn, send } = rawSetup({ prefs: { manualAddContacts: 1, autoaddConfig: 0 } });
+    // a sender that cut a 3-byte character at app_data's 31-byte name limit, and a Latin-1 name
+    const cut = concatBytes(a(29), Uint8Array.of(0xe2, 0x82));
+    const latin1 = Uint8Array.of(0x43, 0x61, 0x66, 0xe9); // "Caf" + 0xE9
+    radio.receiveRaw(advertFrom('cut', concatBytes(Uint8Array.of(ADV_TYPE.CHAT | NAME_FLAG), cut)), rx);
+    let push = conn.raw.find((f) => f[0] === PUSH.NEW_ADVERT) as Uint8Array;
+    expect(push.subarray(CONTACT_NAME_AT, CONTACT_NAME_AT + 32)).toEqual(field32(cut));
+    // the advert-path cache keeps the same bytes (strcpy, fw: companion_radio-MyMesh.cpp:384)
+    expect(radio.state.advertPaths.find((p) => p.name !== '')?.nameBytes).toEqual(cut);
+
+    // auto-add on → stored contact; GET_CONTACTS echoes the bytes
+    radio.state.prefs.manualAddContacts = 0;
+    radio.receiveRaw(advertFrom('latin1', concatBytes(Uint8Array.of(ADV_TYPE.CHAT | NAME_FLAG), latin1)), rx);
+    expect(radio.state.contacts.map((c) => c.nameBytes)).toEqual([latin1]);
+    push = (await send(Uint8Array.of(CMD.GET_CONTACTS))).find((f) => f[0] === RESP.CONTACT) as Uint8Array;
+    expect(push.subarray(CONTACT_NAME_AT, CONTACT_NAME_AT + 32)).toEqual(field32(latin1)); // no U+FFFD (EF BF BD)
+  });
+
+  it('an advert whose name is a lone BOM still has a name (`_name[0] != 0`, fw: helpers-AdvertDataHelpers.h:60)', async () => {
+    const { radio, send } = rawSetup();
+    const bom = Uint8Array.of(0xef, 0xbb, 0xbf);
+    radio.receiveRaw(advertFrom('bom', concatBytes(Uint8Array.of(ADV_TYPE.CHAT | NAME_FLAG), bom)), rx);
+    expect(radio.state.contacts).toHaveLength(1);
+    const contact = (await send(Uint8Array.of(CMD.GET_CONTACTS))).find((f) => f[0] === RESP.CONTACT) as Uint8Array;
+    expect(contact.subarray(CONTACT_NAME_AT, CONTACT_NAME_AT + 32)).toEqual(field32(bom));
+  });
+
+  it('SET_ADVERT_NAME → SELF_INFO echoes the stored bytes, cut at 31 mid-character (fw: companion_radio-MyMesh.cpp:1259-1263, :1114-1116)', async () => {
+    const { send } = rawSetup();
+    // 30 'a' + "é" (C3 A9): firmware keeps 31 bytes → the lead byte C3 alone
+    expect(await send(Uint8Array.of(CMD.SET_ADVERT_NAME), a(30), Uint8Array.of(0xc3, 0xa9))).toEqual([
+      Uint8Array.of(RESP.OK),
+    ]);
+    expect((await send(APP_START))[0]?.subarray(SELF_INFO_NAME_AT)).toEqual(concatBytes(a(30), Uint8Array.of(0xc3)));
+
+    const latin1 = Uint8Array.of(0x43, 0x61, 0x66, 0xe9);
+    await send(Uint8Array.of(CMD.SET_ADVERT_NAME), latin1);
+    expect((await send(APP_START))[0]?.subarray(SELF_INFO_NAME_AT)).toEqual(latin1);
+  });
+
+  it('the raw node name feeds the self advert (valid-UTF-8 prefix, fw: helpers-AdvertDataHelpers.cpp:21) and the channel sender prefix (fw: helpers-BaseChatMesh.cpp:523)', async () => {
+    const world = makeWorld();
+    const base = world.radio({ name: 'Base' });
+    const bob = world.radio({ id: 'bob', name: 'Bob' });
+    world.link(base, bob, { snr: 5, rssi: -80 });
+    const conn = rawConn(base);
+    const name = concatBytes(Uint8Array.of(0x42, 0xe9), a(3)); // "B" + 0xE9 + "aaa"
+    await base.handleFrame(concatBytes(Uint8Array.of(CMD.SET_ADVERT_NAME), name), conn);
+    await base.handleFrame(Uint8Array.of(CMD.SEND_SELF_ADVERT, 1), conn);
+    const advert = decodeAdvert(decodePacket(world.onAir.at(-1)?.raw as Uint8Array).payload);
+    expect(advert.appData).toEqual(Uint8Array.of(ADV_TYPE.CHAT | NAME_FLAG, 0x42)); // cut before the invalid byte
+    // SEND_CHANNEL_TXT_MSG on Public: "<node_name>: <text>" with the raw node_name bytes
+    await base.handleFrame(
+      concatBytes(Uint8Array.of(CMD.SEND_CHANNEL_TXT_MSG, 0, 0, 0, 0, 0, 0x69), enc.encode('hi')),
+      conn,
+    );
+    await world.advance('5s');
+    const ch = bob.state.offlineQueue.find((f) => f[0] === RESP.CHANNEL_MSG_RECV) as Uint8Array;
+    const text = concatBytes(name, enc.encode(': hi'));
+    expect(ch.subarray(ch.length - text.length)).toEqual(text);
+  });
+
+  it('SET_CHANNEL → GET_CHANNEL echoes the strncpy bytes, cut at 31 mid-character (fw: companion_radio-MyMesh.cpp:1772, :1759)', async () => {
+    const { send } = rawSetup();
+    const name = concatBytes(a(30, 'b'), Uint8Array.of(0xe2, 0x82)); // 30 'b' + 2 bytes of "€" → 30 'b' + E2
+    const secret = Uint8Array.from({ length: 16 }, (_, i) => i + 1);
+    expect(await send(Uint8Array.of(CMD.SET_CHANNEL, 1), name, secret)).toEqual([Uint8Array.of(RESP.OK)]);
+    const [info] = await send(Uint8Array.of(CMD.GET_CHANNEL, 1));
+    expect(info?.subarray(0, 2)).toEqual(Uint8Array.of(RESP.CHANNEL_INFO, 1));
+    expect(info?.subarray(2, 34)).toEqual(field32(concatBytes(a(30, 'b'), Uint8Array.of(0xe2))));
+    expect(info?.subarray(34)).toEqual(secret);
+  });
+
+  it('ADD_UPDATE_CONTACT → GET_CONTACTS echoes the memcpy bytes (fw: companion_radio-MyMesh.cpp:204, :181)', async () => {
+    const { send } = rawSetup();
+    const peer = createIdentity(createPrng(8)).publicKey;
+    const name = Uint8Array.of(0x43, 0x61, 0x66, 0xe9, 0xc3); // "Caf" + 0xE9 + a dangling lead byte
+    const frame = concatBytes(
+      Uint8Array.of(CMD.ADD_UPDATE_CONTACT),
+      peer,
+      Uint8Array.of(ADV_TYPE.CHAT, 0, 0xff),
+      new Uint8Array(64),
+      field32(name),
+      Uint8Array.of(1, 0, 0, 0),
+    );
+    expect(await send(frame)).toEqual([Uint8Array.of(RESP.OK)]);
+    const contact = (await send(Uint8Array.of(CMD.GET_CONTACTS))).find((f) => f[0] === RESP.CONTACT) as Uint8Array;
+    expect(contact.subarray(CONTACT_NAME_AT, CONTACT_NAME_AT + 32)).toEqual(field32(name));
+  });
+
+  it('CLI `set name` stores the bytes cut bytewise at 31 → SELF_INFO and `get name` echo them (fw: companion_radio-MyMesh.cpp:2110-2123)', async () => {
+    const { send } = rawSetup();
+    const emoji = Uint8Array.of(0xf0, 0x9f, 0x98, 0x80); // a 4-byte character straddling byte 31
+    const cli = (...p: Uint8Array[]) => send(Uint8Array.of(CMD.RUN_CLI_COMMAND), ...p);
+    const reply = (...p: Uint8Array[]) => [concatBytes(Uint8Array.of(RESP.CLI_REPLY), ...p)];
+    expect(await cli(enc.encode('set name '), a(29, 'c'), emoji)).toEqual(reply(enc.encode('OK')));
+    const stored = concatBytes(a(29, 'c'), emoji.subarray(0, 2)); // StrHelper::strncpy: a plain byte cut
+    expect((await send(APP_START))[0]?.subarray(SELF_INFO_NAME_AT)).toEqual(stored);
+    expect(await cli(enc.encode('get name'))).toEqual(reply(enc.encode('> '), stored));
+    // Latin-1 through the reflected "XX|" prefix form too
+    const latin1 = Uint8Array.of(0x43, 0x61, 0x66, 0xe9);
+    expect(await cli(enc.encode('01|set name '), latin1)).toEqual(reply(enc.encode('01|OK')));
+    expect((await send(APP_START))[0]?.subarray(SELF_INFO_NAME_AT)).toEqual(latin1);
+  });
+
+  it('SET_DEFAULT_FLOOD_SCOPE → GET_DEFAULT_FLOOD_SCOPE echoes the strcpy bytes (fw: companion_radio-MyMesh.cpp:1993, :2009)', async () => {
+    const { send } = rawSetup();
+    const nameField = new Uint8Array(31);
+    nameField.set([0x72, 0xe9, 0x67]); // "r" + 0xE9 + "g"
+    const key = Uint8Array.from({ length: 16 }, (_, i) => 0xa0 + i);
+    expect(await send(Uint8Array.of(CMD.SET_DEFAULT_FLOOD_SCOPE), nameField, key)).toEqual([Uint8Array.of(RESP.OK)]);
+    expect(await send(Uint8Array.of(CMD.GET_DEFAULT_FLOOD_SCOPE))).toEqual([
+      concatBytes(Uint8Array.of(RESP.DEFAULT_FLOOD_SCOPE), nameField, key),
+    ]);
+  });
+
+  it('assigning a new string name wins over stale raw bytes', async () => {
+    const { radio, send } = rawSetup();
+    await send(Uint8Array.of(CMD.SET_ADVERT_NAME, 0x43, 0xe9));
+    expect(radio.state.prefs.nodeNameBytes).toEqual(Uint8Array.of(0x43, 0xe9));
+    radio.state.prefs.nodeName = 'Plain';
+    expect((await send(APP_START))[0]?.subarray(SELF_INFO_NAME_AT)).toEqual(enc.encode('Plain'));
   });
 });

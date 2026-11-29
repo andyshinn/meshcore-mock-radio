@@ -141,8 +141,8 @@ export interface ScenarioRadio {
   id?: NodeId;
   name?: string;
   channels?: ScenarioChannel[];
-  /** JSON-able NodePrefs subset (no `defaultScope`). */
-  prefs?: Partial<Omit<RadioPrefs, 'defaultScope'>>;
+  /** JSON-able NodePrefs subset (no `defaultScope` / `nodeNameBytes`). */
+  prefs?: Partial<Omit<RadioPrefs, 'defaultScope' | 'nodeNameBytes'>>;
   location?: GeoLocation;
   rtc?: RtcOptions;
   /** Pre-seed contacts (`radio.knows(...)`): node ids, or `'all'` = every scenario node. */

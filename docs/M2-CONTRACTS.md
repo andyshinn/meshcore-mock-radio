@@ -523,3 +523,11 @@ behaviour cited `// fw: file:line`, deviations noted in code comments and in you
    `SendLoginCommand.passwordBytes`); the handlers send those bytes unchanged and check MAX_TEXT_LEN on them, as firmware
    memcpy's the frame bytes (MyMesh.cpp:1143-1146, :1185-1192; bcm:452-459, :527-528). `ComposeTextInput.textBytes`
    / `TxtMsgPlain.textBytes` (encode) carry them into the plaintext.
+10. Raw name bytes (0.1.2): firmware copies every name as `char` bytes (memcpy / `StrHelper::strncpy`, a plain byte
+   cut) and echoes it verbatim, so names carry optional raw bytes beside the decoded string, set only when the bytes
+   do not survive a UTF-8 round trip: `nameBytes` on `ContactRecord` (CONTACT / NEW_ADVERT), `AddUpdateContactCommand`,
+   `SetChannelCommand`, `ChannelInfoFrame`, `SetAdvertNameCommand`, `SelfInfoFrame`, `FloodScope`, `AdvertData`;
+   `commandBytes` on `RunCliCommandCommand`; `replyBytes` on `CliReplyFrame` / `CompanionCliResult`. State keeps them
+   as `ContactEntry` / `ChannelEntry` / `AdvertPathEntry.nameBytes` and `RadioPrefs.nodeNameBytes`, used only while
+   they still decode to the string field (a plain string assignment wins). Codec encode writes the bytes instead of
+   the string, like `textBytes`.

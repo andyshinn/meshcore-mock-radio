@@ -9,11 +9,11 @@ import { ADV_TYPE, OUT_PATH_UNKNOWN, PUB_KEY_SIZE } from '../../constants/packet
 import { createAck, createMultiAck, createPathReturn } from '../../mesh/index.js';
 import type { Packet } from '../../packet/packet.js';
 import { packetPathLen } from '../../packet/packet.js';
-import { validUtf8PrefixLength } from '../../packet/text.js';
+import { currentBytes } from '../../packet/text.js';
 import { bytesEqual, hasPrefix } from '../../util/bytes.js';
 import type { RadioCoreContext } from '../context.js';
 import { RadioState } from '../state.js';
-import type { ContactEntry } from '../types.js';
+import type { ContactEntry, RadioPrefs } from '../types.js';
 
 /** fw: helpers-BaseChatMesh.cpp:8-10 TXT_ACK_DELAY. */
 export const TXT_ACK_DELAY = 200;
@@ -30,12 +30,10 @@ export const FLOOD_SEND_TIMEOUT_FACTOR = 16.0;
 export const DIRECT_SEND_PERHOP_FACTOR = 6.0;
 export const DIRECT_SEND_PERHOP_EXTRA_MILLIS = 250;
 
-/** `char name[32]` — at most 31 bytes, cut at a valid UTF-8 boundary (fw: helpers-BaseChatMesh.cpp:112, 191). */
-export function clampName(name: string, size: number = COMPANION_LIMITS.CONTACT_NAME_SIZE): string {
-  const bytes = new TextEncoder().encode(name);
-  if (bytes.length <= size - 1) return name;
-  const n = validUtf8PrefixLength(bytes, size - 1);
-  return new TextDecoder().decode(bytes.subarray(0, n));
+/** `{ nameBytes }` for SELF_INFO / the self advert when the raw `node_name` bytes are current, else `{}`. */
+export function nodeNameBytes(p: Pick<RadioPrefs, 'nodeName' | 'nodeNameBytes'>): { nameBytes?: Uint8Array } {
+  const b = currentBytes(p.nodeName, p.nodeNameBytes);
+  return b ? { nameBytes: b.slice() } : {};
 }
 
 /** Degrees → firmware int32 micro-degrees as the codec rounds them. */
@@ -45,6 +43,7 @@ export function toE6(deg: number): number {
 
 /** `ContactEntry` → the codec's CONTACT / NEW_ADVERT record (fw: companion_radio-MyMesh.cpp:171-191). */
 export function contactRecord(c: ContactEntry): ContactRecord {
+  const nameBytes = currentBytes(c.name, c.nameBytes); // strzcpy of the raw name bytes (fw: :181)
   return {
     publicKey: c.publicKey,
     advType: c.type,
@@ -52,6 +51,7 @@ export function contactRecord(c: ContactEntry): ContactRecord {
     outPathLen: c.outPathLen,
     outPath: c.outPath,
     name: c.name,
+    ...(nameBytes ? { nameBytes: nameBytes.slice() } : {}),
     lastAdvertTimestamp: c.lastAdvertTimestamp,
     lat: c.gpsLatE6 / 1e6,
     lon: c.gpsLonE6 / 1e6,

@@ -414,6 +414,26 @@ describe('device command codecs: firmware parsing details', () => {
   it('RUN_CLI_COMMAND stops at NUL (fw: companion_radio-MyMesh.cpp:1122)', () => {
     expect(decCmd(runCliCommandCodec, fromHex('42766572007878')).command).toBe('ver');
   });
+
+  it('raw name / command bytes kept when not valid UTF-8 (fw: companion_radio-MyMesh.cpp:1262 memcpy, :1122, :1993)', () => {
+    // SET_ADVERT_NAME: 30 'A' + "é" (c3 a9) → the stored 31 bytes end in the lone lead byte c3
+    const name = decCmd(setAdvertNameCodec, fromHex(hx('08', asciiHex('A'.repeat(30)), 'c3a9')));
+    expect(name).toEqual({
+      type: 'SET_ADVERT_NAME',
+      name: `${'A'.repeat(30)}\ufffd`,
+      nameBytes: fromHex(hx(asciiHex('A'.repeat(30)), 'c3')),
+    });
+    expect(toHex(encCmd(setAdvertNameCodec, name))).toBe(hx('08', asciiHex('A'.repeat(30)), 'c3'));
+    expect(decCmd(setAdvertNameCodec, fromHex('08416c696365')).nameBytes).toBeUndefined(); // valid → name only
+    // RUN_CLI_COMMAND: Latin-1 byte
+    const cli = decCmd(runCliCommandCodec, fromHex(hx('42', asciiHex('set name Caf'), 'e9')));
+    expect(cli.commandBytes).toEqual(fromHex(hx(asciiHex('set name Caf'), 'e9')));
+    expect(toHex(encCmd(runCliCommandCodec, cli))).toBe(hx('42', asciiHex('set name Caf'), 'e9'));
+    // SET_DEFAULT_FLOOD_SCOPE: name "r" e9 "g"
+    const scope = decCmd(setDefaultFloodScopeCodec, fromHex(hx('3f', '72e967', '00'.repeat(28), SCOPE_KEY)));
+    expect(scope.scope?.nameBytes).toEqual(fromHex('72e967'));
+    expect(toHex(encCmd(setDefaultFloodScopeCodec, scope))).toBe(hx('3f', '72e967', '00'.repeat(28), SCOPE_KEY));
+  });
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -756,6 +776,26 @@ describe('device frame codecs: golden vectors', () => {
 });
 
 describe('device frame codecs: firmware encoding details', () => {
+  it('SELF_INFO / CLI_REPLY / DEFAULT_FLOOD_SCOPE carry raw bytes (nameBytes / replyBytes) when not valid UTF-8 (fw: companion_radio-MyMesh.cpp:1114-1116, :1129, :2009)', () => {
+    const raw = fromHex('436166e9'); // "Caf" + 0xE9
+    const selfHex = hx(SELF_INFO_HEX.slice(0, -asciiHex('Mock').length), raw);
+    const self = decFrame(selfInfoCodec, fromHex(selfHex));
+    expect(self).toEqual({ ...SELF_INFO, name: 'Caf\ufffd', nameBytes: raw });
+    expect(toHex(encFrame(selfInfoCodec, self))).toBe(selfHex);
+    expect(decFrame(selfInfoCodec, fromHex(SELF_INFO_HEX)).nameBytes).toBeUndefined();
+    // encode cuts nameBytes to 31 (char node_name[32])
+    expect(encFrame(selfInfoCodec, { ...SELF_INFO, nameBytes: new Uint8Array(40).fill(0xe9) })).toHaveLength(58 + 31);
+
+    const reply = decFrame(cliReplyCodec, fromHex(hx('1d', '3e20', raw)));
+    expect(reply).toEqual({ type: 'CLI_REPLY', reply: '> Caf\ufffd', replyBytes: fromHex(hx('3e20', raw)) });
+    expect(toHex(encFrame(cliReplyCodec, reply))).toBe(hx('1d', '3e20', raw));
+
+    const scopeHex = hx('1c', '72e967', '00'.repeat(28), SCOPE_KEY);
+    const scope = decFrame(defaultFloodScopeCodec, fromHex(scopeHex));
+    expect(scope.scope?.nameBytes).toEqual(fromHex('72e967'));
+    expect(toHex(encFrame(defaultFloodScopeCodec, scope))).toBe(scopeHex);
+  });
+
   it('DEVICE_INFO omits v9+/v10+ tail bytes for older ctx.fwVerCode (fw: companion_radio-MyMesh.cpp:1073-1074)', () => {
     const f = decFrame(deviceInfoCodec, fromHex(DEVICE_INFO_HEX));
     expect(encFrame(deviceInfoCodec, f, { ...CTX, fwVerCode: 8 })).toHaveLength(80);

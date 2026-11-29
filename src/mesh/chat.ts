@@ -46,15 +46,24 @@ function cText(s: string): string {
 /**
  * Self advert app_data + packet for a node (fw: helpers-BaseChatMesh.cpp:21-41 createSelfAdvert, and
  * per-firmware variants: simple_repeater-MyMesh.cpp:379). `location` in degrees, included when given.
+ * `nameBytes`, when set, are the raw `node_name` bytes used instead of `utf8(name)` (still cut to their longest
+ * valid UTF-8 prefix by AdvertDataBuilder, fw: helpers-AdvertDataHelpers.cpp:21).
  */
 export function createSelfAdvert(
   self: Identity,
-  opts: { advType: number; name: string; location?: { lat: number; lon: number }; timestamp: number },
+  opts: {
+    advType: number;
+    name: string;
+    nameBytes?: Uint8Array;
+    location?: { lat: number; lon: number };
+    timestamp: number;
+  },
 ): Packet | undefined {
   // fw: helpers-BaseChatMesh.cpp:25-26, 36-37 — AdvertDataBuilder(type, name[, lat, lon]).encodeTo(app_data)
   const appData = encodeAdvertData({
     type: opts.advType,
     name: opts.name,
+    ...(opts.nameBytes ? { nameBytes: opts.nameBytes } : {}),
     ...(opts.location ? { location: advertLocation(opts.location.lat, opts.location.lon) } : {}),
   });
   return createAdvert(self, appData, opts.timestamp); // fw: helpers-BaseChatMesh.cpp:29, 40
