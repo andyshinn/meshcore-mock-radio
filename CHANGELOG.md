@@ -42,6 +42,15 @@ All notable changes to this project are documented here. The format follows
 - `node.buildAdvert(timestamp?)`: the self advert `node.advert()` sends, built but not sent.
 - The `advert` receiver takes optional per-advert options (`AdvertRecvOptions`) and returns an `AdvertOutcome`;
   `processAdvert` returns it too.
+- `radio.frameLog.mark(label?)`: a "since" marker (also `frameLog.marks`, `frameLog.lastMark`). Failure transcripts
+  start at the radio's latest mark, with a note of how many earlier frames were hidden. Mark once a client's
+  handshake is done and a failing test shows only what came after it.
+- `TranscriptOptions.since`: `'mark'` (default) or `'start'`, which shows every frame with each mark as a
+  `== mark "…" ==` divider line.
+- `TranscriptOptions.omit`: frame type names and/or predicates to leave out of the frame logs, with a note that
+  counts what was left out by type.
+- `TranscriptOptions.collapse` (default `true`) and `formatFrameLogLines(log, opts)` / `formatFrameLogMark` from
+  `/vitest`.
 - Raw name bytes alongside the decoded strings, set only when the bytes are not valid UTF-8: `nameBytes` on
   `ContactRecord` (CONTACT / NEW_ADVERT), `AddUpdateContactCommand`, `SetChannelCommand`, `ChannelInfoFrame`,
   `SetAdvertNameCommand`, `SelfInfoFrame`, `FloodScope` and `AdvertData`; `commandBytes` on `RunCliCommandCommand`;
@@ -53,6 +62,12 @@ All notable changes to this project are documented here. The format follows
 - `handleLoginReq(ctx, req, send)` hands the login reply to a callback instead of returning it, since a late
   `loginHook` decision replies later. `executeCli` returns `{ command, reply, delayMs }` (or a promise of it for an
   async override). `rpt.cli()` throws a `TypeError` when an override returns a promise; use `rpt.cliAsync()`.
+- Failure transcripts collapse three or more consecutive repeats of the same command / response exchange into one
+  line by default. A 40-slot channel sweep, about 80 lines before, is now slot 0 plus
+  `#3–#80 … GET_CHANNEL → CHANNEL_INFO ×39 (channelIdx 1–39, name "", secret 0x0000…)`. A slot that differs breaks
+  the run and prints in full. `collapse: false` restores one line per frame.
+- `TranscriptOptions.limit` counts rendered lines (a collapsed run is one line) rather than frames, so collapsing frees
+  room for the frames at the end of the test. The default stays 200.
 
 ### Fixed
 
@@ -62,6 +77,10 @@ All notable changes to this project are documented here. The format follows
 - Companion FACTORY_RESET also restores the CLI-only prefs (`tz.offset`, `cad`, `int.thresh`, `agc.reset.interval`,
   `radio.rxgain`, `radio.fem.rxgain` / `txgain`) to their defaults. Firmware formats the filesystem, so every NodePrefs
   field comes back as the constructor default; these values survived the reset before.
+- fw-1.17 profile: a repeater answers `power` with "Unknown command", as repeater-v1.17.1 does. The command was added in
+  1.18. New optional `RepeaterProfile.powerCommand` switch (undefined = fw-1.18 behaviour).
+- Transcripts and matcher messages print `Buffer` fields (as a client's decoded command can carry) as `0x…` hex
+  instead of `{"type":"Buffer","data":[…]}`.
 - Names keep their raw bytes like firmware, which copies them with memcpy / `StrHelper::strncpy` and echoes them
   verbatim. The mock decoded them with TextDecoder, so a name that is not valid UTF-8 (a multi-byte character cut at
   byte 31, or a Latin-1 byte like 0xE9) came back with U+FFFD (EF BF BD) in place of the bytes, and a later cut could
