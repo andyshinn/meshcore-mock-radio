@@ -613,7 +613,10 @@ whitespace; `"…"` groups (`\"` escapes); `#` starts a comment. `parseServeComm
 
 ```ts
 export { expect };                         // vitest's
-interface MockRadioTestOptions { world?: WorldOptions; radio?: RadioOptions; transcript?: boolean }
+interface MockRadioTestOptions { world?: WorldOptions; radio?: RadioOptions; transcript?: boolean | TranscriptOptions }
+interface TranscriptOptions { limit?: number /* lines per section, 200 */; collapse?: boolean /* true */;
+  since?: 'mark' | 'start' /* 'mark' */; omit?: FrameOmit | FrameOmit[] }   // FrameOmit = type name | (entry) => boolean
+formatTranscript(world, opts?): string;  formatFrameLogLines(log, opts?): string[];
 interface MockRadioFixtures { mockRadioOptions; world: World; radio: MockRadio; transport: InProcessTransport }
 createMockRadioTest(defaults?): TestAPI<MockRadioFixtures>;   const test = createMockRadioTest();
 interface MeshcoreMatchers<R> { toHaveReceivedCommand(type, match?); toHavePushed(type, match?);
@@ -624,10 +627,15 @@ injectMockRadio(): ProvidedMockRadio;      // ProvidedContext.meshcoreMockRadio 
 ```
 Fixtures: `world` = `createWorld({ seed: 1, clock: 'virtual', ...opts.world })`; with `clock: 'vitest'` the fixture
 passes `clockOptions.advance = (ms) => vi.advanceTimersByTimeAsync(ms)`; registers `onTestFailed` → attach the
-transcript (`radio.frameLog.format()` + `world.onAir` lines) when `transcript !== false`, appended to the first
+transcript (`formatTranscript`: each radio's frame log + `world.onAir` lines + warnings) when `transcript !== false`,
+appended to the first
 failing error's message and stack (`context.annotate` is not available once a test has failed), falling
 back to stderr when no error can carry it;
-teardown `await world.stop()`. `radio` = `world.radio(opts.radio ?? { name: 'Base' })`; `transport` =
+teardown `await world.stop()`. Transcript frame sections: frames up to the radio's latest `frameLog.mark()` are
+hidden unless `since: 'start'` (marks then print as `== mark … ==` dividers), `omit` drops frames by type name /
+predicate, three or more consecutive repeats of a 1–4 frame unit (same dir, kind, type, connection) collapse into one
+`#a–#b … T1 → T2 ×n (summary)` line, and `limit` keeps the newest lines (a run is one line); each step that hides
+frames adds a `… ` note. `radio` = `world.radio(opts.radio ?? { name: 'Base' })`; `transport` =
 `radio.connectInProcess()` (closed in teardown). Matchers are synchronous over the logs and print the decoded
 entries of that type on failure; `toHaveSentOnAir` receivers: `World` or any node (filters `from`). Global setup:
 `serve({ scenario, clock: 'real', tcp: 0, ...opts })`, `project.provide('meshcoreMockRadio', …)`.
