@@ -95,9 +95,11 @@ await world.play((s) =>
   s.channelPost({ from: alice, channel: 'Public', text: 'hi' }).wait('5s').dm({ from: alice, text: 'psst' }).wait('2s'),
 );
 console.log(radio.frameLog.format()); // every companion frame, decoded
-console.log(world.onAir.map((p) => `${p.from} ${p.payloadType} hops=${p.hops}`)); // every packet on air
+console.log(world.onAir.map((p) => `${p.from} ${p.payloadType} hops=${p.hops} relays=${p.relays}`)); // every packet on air
 await world.stop();
 ```
+
+`hops` is the packet's path length, as firmware sees it: a flood's path grows by one per relay, but a direct packet's path shrinks by one per relay, so a direct message arrives with `hops: 0`. To assert how many relays a message crossed, whatever its route, use `relays` (on received texts, on `world.onAir` entries and on each copy's `rx`). With several routes to a node it describes the copy that node accepted.
 
 Against a real app instead (TCP like a WiFi radio, or WebSocket), from a YAML scenario:
 
