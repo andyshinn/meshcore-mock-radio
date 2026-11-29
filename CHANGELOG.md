@@ -22,13 +22,7 @@ All notable changes to this project are documented here. The format follows
 - The doc comments of `hops` on `ReceivedText`, `ReceivedChannelText` and `OnAirEntry` now say what it is: the
   path length on arrival (firmware's view). That is the relay count for floods but the path left (normally 0) for
   direct-routed messages, whose path shrinks at every relay ([#4](https://github.com/andyshinn/meshcore-mock-radio/issues/4)).
-- The companion's 8 reserved anon contact slots are now always present as all-zero entries, as firmware's
-  `resetContacts()` leaves them (`helpers-BaseChatMesh.h:97-100`). Key lookups match them, so `GET_CONTACT_BY_KEY`
-  with a zero key returns an all-zero CONTACT and `SEND_TXT_MSG` to prefix `00…` is sent zero-hop, where the mock
-  answered ERR NOT_FOUND. `REMOVE_CONTACT` of a zero key (or a short, zero-filled frame) shifts the table, so the first
-  real contact drops out of GET_CONTACTS. On fw-1.17 the 8 empty slots use up every hash-0x00 peer candidate. When
-  every anon slot has been retyped (e.g. by `ADD_UPDATE_CONTACT`), `SEND_ANON_REQ` to an unknown key answers
-  ERR TABLE_FULL instead of overwriting a slot.
+
 
 ## [0.1.0] - 2026-11-29
 

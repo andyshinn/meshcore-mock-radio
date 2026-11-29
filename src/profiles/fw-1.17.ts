@@ -72,6 +72,9 @@ export const FW_1_17_REPEATER: RepeaterProfile = Object.freeze({
   // upstream companion-v1.17.1 src/helpers/RegionMap.cpp:190-205 (no code-0 wildcard; TransportKeyStore.cpp:12-16
   // reserves code 0) vs fw: helpers-RegionMap.cpp:191 → a code-0 TRANSPORT_FLOOD is not forwarded (rpt:440-443)
   transportCodeZeroWildcard: false,
+  // upstream repeater-v1.17.1 src/helpers/CommonCLI.cpp:272-276 (`ver`, `board`, no `power`) → "Unknown command" (:444)
+  // vs fw: helpers-CommonCLI.cpp:287-299
+  powerCommand: false,
 });
 
 /** simple_sensor @ repeater-v1.17.1. */
