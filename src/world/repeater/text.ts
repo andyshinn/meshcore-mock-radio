@@ -12,7 +12,8 @@ import type { Packet } from '../../packet/packet.js';
 import { cString, cStrLen, utf8, validUtf8PrefixLength } from '../../packet/text.js';
 import { ByteWriter } from '../../util/bytes.js';
 import { isAdmin } from './acl.js';
-import { runCli } from './cli/index.js';
+import { type CliResult, runCliResult } from './cli/index.js';
+import { isPromiseLike } from './deferred.js';
 import type { ClientInfo, RepeaterContext } from './types.js';
 
 /** fw: simple_repeater-MyMesh.cpp:59 CLI_REPLY_DELAY_MILLIS. */
@@ -47,8 +48,10 @@ function sendToClient(
  * `onPeerDataRecv` TXT_MSG branch (fw: :702-764), admins only (`len > 5`): txt type must be PLAIN, CLI_DATA or (when
  * `state.profile.cliCommandTxtType`) CLI_COMMAND; `senderTimestamp >= lastTimestamp` (equal = retry → empty reply);
  * PLAIN → 4-byte ACK (sha256 of timestamp+flags+text + client key) after 200 ms; reply text from
- * `runCli(node, text, { senderTimestamp, client })`; non-empty → TXT_MSG CLI_DATA datagram with `rtc.nowUnique()`
- * (+1 if equal to the sender's), direct along the out-path or `sendFloodReply`, after 600 ms.
+ * `runCliResult(node, text, { senderTimestamp, client })`; non-empty → TXT_MSG CLI_DATA datagram with
+ * `rtc.nowUnique()` (+1 if equal to the sender's), direct along the out-path or `sendFloodReply`, after 600 ms.
+ * Mock extension (issue #2): an override's `{ reply, delay }` holds the reply back `delay` first, and a promise
+ * holds it until it settles (`ctx.deferred`; a reboot drops it). The datagram is built when it is due.
  * Everything else (non-admin, short, unsupported type, replay) is silently dropped — no ACK, no reply.
  */
 export function onTextMessage(
@@ -80,9 +83,31 @@ export function onTextMessage(
   }
 
   const command = cString(data.subarray(5)); // fw: :734
-  const reply = isRetry ? '' : (runCli(ctx.node, command, { senderTimestamp, client }) ?? ''); // fw: :736-740
-  if (reply === '') return; // fw: :741-742 text_len == 0 → nothing sent
+  if (isRetry) return; // fw: :736-742 a retry runs nothing: text_len == 0 → nothing sent
+  const result = runCliResult(ctx.node, command, { senderTimestamp, client }); // fw: :739
+  const send = (r: CliResult): void => {
+    const reply = r.reply;
+    if (reply === undefined || reply === '') return; // fw: :741-742 text_len == 0 → nothing sent
+    // A late reply (override `{ reply, delay }` / promise) is built when it is due: fresh RTC stamp, current out-path.
+    ctx.deferred.after(r.delayMs, () => sendCliReply(ctx, inbound, client, secret, senderTimestamp, command, reply));
+  };
+  if (isPromiseLike(result)) {
+    ctx.deferred.settle(result, send, (err) => ctx.warn('CLI override failed: no reply sent', { command, error: err }));
+  } else {
+    send(result);
+  }
+}
 
+/** The CLI_DATA reply datagram (fw: :743-758), sent CLI_REPLY_DELAY later. */
+function sendCliReply(
+  ctx: RepeaterContext,
+  inbound: InboundPacket,
+  client: ClientInfo,
+  secret: Uint8Array,
+  senderTimestamp: number,
+  command: string,
+  reply: string,
+): void {
   let text = utf8(reply);
   if (text.length > CLI_REPLY_MAX_BYTES) {
     // Firmware would overflow `temp[166]`; the mock cuts the reply and warns.

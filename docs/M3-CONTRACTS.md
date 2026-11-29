@@ -174,7 +174,7 @@ aclRoleBits(role: AclRole): number; isAdmin(c): boolean;
 | `ANON_REQ_TYPE.BASIC` (3) | **direct** | `handleAnonClockReq` (rpt:184-209) | tag, RTC, features (`0x80` when forwarding disabled) |
 | other / flooded typed | — | — | **no reply** |
 
-Login decision (in order): `node.loginHook` (if set, decides); blank password → ACL lookup; admin password → ADMIN;
+Login decision (in order): `node.loginHook` (if set, decides; may answer late, see §2.9); blank password → ACL lookup; admin password → ADMIN;
 guest password → GUEST (default guest password is `""` so a blank password from an unknown key logs in as **guest** —
 firmware quirk, rpt:100-107); else **no reply** (firmware never sends a failure — clients time out; LOGIN_FAIL is
 only produced by the companion for an unrecognised response shape). Replay (`senderTimestamp <= lastTimestamp`) → no
@@ -193,7 +193,8 @@ request region key / unscoped / default region key — from `recv_pkt_region` as
 `onPeerDataRecv` REQ → `onRequest` (rpt:672-701): `timestamp > client.lastTimestamp` (replay → drop); handler
 `node.requestHandlers.get(data[4])` with `payload = data.subarray(4)`; undefined → no reply; else update
 `lastTimestamp` / `lastActivity`, reply `u32 timestamp(tag) + handlerReply` via `sendServerReply` (flood request →
-PATH return; direct → datagram along the out-path or `sendFloodReply`; delay 300 ms).
+PATH return; direct → datagram along the out-path or `sendFloodReply`; delay 300 ms). A handler may answer late
+(`{ reply, delay }` / promise, §2.9).
 
 | REQ_TYPE | Handler | Rule | Reply after the tag |
 |---|---|---|---|
@@ -253,8 +254,10 @@ interface CliCommand {
 }
 interface CliContext { node; state; repeater: RepeaterContext; senderTimestamp; client; clock; rtc;
   warn(m, d?); reboot(opts?: { clockReset?: boolean }); notImplemented(command): string }
-type CliOverride = (args: string, ctx: CliOverrideContext) => string | undefined;   // ctx.command, ctx.runDefault()
-function runCli(node: RepeaterNode, text: string, inv: CliInvocation): string | undefined;
+type CliOverride = (args: string, ctx: CliOverrideContext) => ReplyResult<string>;  // ctx.command, ctx.runDefault()
+type ReplyResult<T> = T | { reply: T | null | undefined; delay?: Duration } | null | undefined | PromiseLike<…>;
+function runCli(node: RepeaterNode, text: string, inv: CliInvocation): string | undefined;   // console: no delay
+function runCliResult(node, text, inv): CliResult | Promise<CliResult>;   // { command, reply, delayMs }
 const CLI_COMMANDS: readonly CliCommand[];  function notImplementedCommands(): readonly string[];
 function handleRadioPrefsCommand(command: string, prefs: RadioPrefsTarget, senderTimestamp: number): string | undefined;
 ```
@@ -287,12 +290,35 @@ list`, `region` (+ `put`, `remove`, `allowf`, `denyf`, `get`, `home`, `default`,
 ```ts
 rpt.on('cli', (e: RepeaterCliEvent) => …)                 // 2 args: subscribe to the 'cli' event
 rpt.on('cli', 'neighbors', fn | 'fixed reply' | null)     // 3 args: install an override (DESIGN §8)
-rpt.onCli(key, fn | string | null): Unsubscribe           // explicit form; same map
+rpt.onCli(key, fn | string | null | { reply, delay }): Unsubscribe   // explicit form; same map
 rpt.cliHandlers: Map<string, CliOverride>                  // the store (M2 field, value type widened)
 ```
 An override returning `undefined` (or `null` reply) sends **no reply** (timeout testing). `ctx.runDefault()` wraps
 the built-in. `requestHandlers` (pre-populated from `DEFAULT_REQUEST_HANDLERS`) and `loginHook` are the equivalent
 hooks for binary requests and logins.
+
+**Late replies (issue #2, deferred.ts).** Firmware has no such knob; the mock adds one so a client can be tested
+against a reply that lands after its request timed out and a newer one is pending. A CLI override may answer
+`{ reply, delay }` or a promise of a reply; a request handler `{ reply: bytes, delay }` or a promise
+(`RepeaterRequestHandler` returns `ReplyResult<Uint8Array>`; the built-in handlers are `RepeaterRequestHandlerSync`
+so `{ reply: handleStatusReq(req, node), delay: '45s' }` type-checks); `loginHook` `{ permissions, delay }` or a
+promise. `delay` is a non-negative Duration **on top of** the firmware delay (CLI_REPLY_DELAY 600 ms,
+SERVER_RESPONSE_DELAY 300 ms). Rules:
+- the decision takes effect when it is made (at once, or when the promise settles): the command runs, ACL /
+  `lastTimestamp` (never moved backwards by a late-settling handler) / `lastActivity` update, and the `cli` /
+  `request` / `login` event fires with `delayMs`; only the transmission waits;
+- the reply packet is built when due: fresh RTC timestamp, the client's out-path as it is then;
+- waiting runs on `world.timers` (the world clock: virtual, real and Vitest fake timers alike), tracked per node in
+  `DeferredReplies` (`ctx.deferred`, `rpt.pendingReplies`);
+- `reboot()` drops pending late replies (RAM, like the queue `mesh.reset()` clears); `world.stop()` cancels them with
+  every world timer; a promise settling after either is ignored; a node offline when its reply is due does not
+  transmit (the world rule for every scheduled send);
+- a rejected promise → warning + no reply (`loginHook`: a failed login); a malformed answer → `TypeError`;
+- the console (`rpt.cli()`) ignores `delay` and throws for an async override; `rpt.cliAsync()` awaits it.
+The companion's matching of late responses is firmware's (cmp:690-776): CLI replies are contact messages (no
+matching, the client must match them); telemetry / binary / anon responses are matched by tag, so a late one is an
+unmatched BINARY_RESPONSE; status and login responses are matched by key prefix only (cmp:694, :724-727), so a late
+one IS delivered as the newer request's STATUS_RESPONSE / LOGIN_SUCCESS (tests/radio/late-replies.test.ts).
 
 ### 2.10 Reboot, events, context
 
@@ -362,7 +388,7 @@ One key per step object. Node references are ids (`'radio'` = the radio id). Sem
 | `link` | `[a, b, spec?]` | `world.link(a, b, { snr: 10, rssi: -70, …spec })` |
 | `unlink` | `[a, b]` | `world.unlink(a, b)` |
 | `reboot` | `id \| { node, delay? }` | `RepeaterNode.reboot({ delay })` (other kinds → error) |
-| `cli` | `{ node, command, reply: string \| null }` | `RepeaterNode.onCli(command, reply)` |
+| `cli` | `{ node, command, reply: string \| null, delay? }` | `RepeaterNode.onCli(command, delay ? { reply, delay } : reply)` |
 | `log` | `string` | no world effect; reported via `onStep` (serve prints it) |
 | `do` (builder only) | `fn(world)` | awaited |
 
@@ -372,7 +398,8 @@ run strictly in order; non-`wait` steps take zero time; a step that throws rejec
 ### 4.2 Builder (builder.ts)
 
 `createScenarioBuilder(): ScenarioBuilder` — methods `channelPost`, `dm`, `advert`, `wait`, `offline`, `online`,
-`link`, `unlink`, `reboot`, `cli` (string/null → `cli` step; function → `FnStep` calling `onCli`), `log`, `do`, and
+`link`, `unlink`, `reboot`, `cli` (string/null/`{ reply, delay }` → `cli` step; function → `FnStep` calling `onCli`),
+`log`, `do`, and
 `steps`. Arguments accept `NodeRef`; ids are stored. `buildScenario(script)` = run the script on a fresh builder.
 `ScenarioScript = (s) => unknown` (return ignored).
 
@@ -381,7 +408,7 @@ run strictly in order; non-`wait` steps take zero time; a step that throws rejec
 `ScenarioFile` = `{ $schema?, name?, description?, seed?, profile?, clock?: 'virtual'|'real', hopLatency?, strict?,
 radio?: ScenarioRadio, nodes?: ScenarioNode[], links?: ScenarioLink[], steps?: ScenarioStep[] }`;
 `ScenarioNode` = companion | repeater | sensor (`type` discriminator, JSON-able subsets of the node options; repeater
-`cli: Record<key, string|null>`); `ScenarioLink = [a, b] | [a, b, LinkSpec]` (snr/rssi optional, 10 / -70).
+`cli: Record<key, string|null|{ reply, delay? }>`); `ScenarioLink = [a, b] | [a, b, LinkSpec]` (snr/rssi optional, 10 / -70).
 
 - `parseScenario(text, { filename? }): ScenarioFile` — `yaml` parses YAML and JSON; syntax error → one issue with
   line:col; then `validateScenario`; throws `ScenarioValidationError` (`issues`, `source`).
@@ -578,7 +605,7 @@ tests/cli/**.
 
 `dm <from> "<text>" [to <node>]`, `post <from> <channel> "<text>"`, `advert <node> [zerohop]`, `offline <node> [for
 <duration>]`, `online <node>`, `reboot <node>`, `link <a> <b> [snr <dB>] [rssi <dBm>]`, `unlink <a> <b>`, `cli <node>
-"<key>" "<reply>"|none`, `wait <duration>`, `nodes`, `frames [n]`, `status`, `help`, `quit`|`exit`. Tokens split on
+"<key>" "<reply>"|none [delay <duration>]`, `wait <duration>`, `nodes`, `frames [n]`, `status`, `help`, `quit`|`exit`. Tokens split on
 whitespace; `"…"` groups (`\"` escapes); `#` starts a comment. `parseServeCommand(line)` → `ServeCommand | { error }
 | undefined`; commands map onto the same runner primitives as steps.
 

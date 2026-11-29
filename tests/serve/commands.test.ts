@@ -91,7 +91,30 @@ describe('parseServeCommand', () => {
     });
     expect(parseServeCommand('cli hill ver none')).toEqual({ cmd: 'cli', node: 'hill', key: 'ver', reply: null });
     expect(parseServeCommand('cli hill ver "none"')).toEqual({ cmd: 'cli', node: 'hill', key: 'ver', reply: 'none' });
-    expect(parseServeCommand('cli hill ver')).toEqual({ error: 'usage: cli <node> "<key>" "<reply>"|none' });
+    expect(parseServeCommand('cli hill ver')).toEqual({
+      error: 'usage: cli <node> "<key>" "<reply>"|none [delay <duration>]',
+    });
+  });
+
+  it('cli: delay <duration> = answer late', () => {
+    expect(parseServeCommand('cli hill ver "v9" delay 45s')).toEqual({
+      cmd: 'cli',
+      node: 'hill',
+      key: 'ver',
+      reply: 'v9',
+      delay: '45s',
+    });
+    expect(parseServeCommand('cli hill ver none DELAY 2m')).toMatchObject({ reply: null, delay: '2m' });
+    expect(parseServeCommand('cli hill ver v9 after 45s')).toEqual({
+      error: "cli: unknown option 'after' (expected delay)",
+    });
+    expect(parseServeCommand('cli hill ver v9 delay soon')).toEqual({
+      error: "cli: invalid duration 'soon' (e.g. 500ms, 5s, 2m)",
+    });
+    expect(parseServeCommand('cli hill ver v9 delay -1s')).toEqual({ error: 'cli: duration must be >= 0' });
+    expect(parseServeCommand('cli hill ver v9 delay')).toEqual({
+      error: 'usage: cli <node> "<key>" "<reply>"|none [delay <duration>]',
+    });
   });
 
   it('wait, nodes, frames, status, help, quit / exit', () => {
