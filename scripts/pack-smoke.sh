@@ -40,18 +40,21 @@ step "Packing $PKG_NAME"
 pnpm pack --pack-destination "$WORK" >/dev/null
 TARBALL="$(ls "$WORK"/*.tgz)"
 echo "tarball: $(basename "$TARBALL")"
-tar -tzf "$TARBALL" | sed 's/^/  /'
+# List once and grep the captured text: `tar | grep -q` under pipefail fails on Linux when grep exits at the
+# first match and tar dies of SIGPIPE (exit 141) writing the rest of the listing.
+CONTENTS="$(tar -tzf "$TARBALL")"
+sed 's/^/  /' <<<"$CONTENTS"
 for f in package/schema/scenario.schema.json package/dist/index.js package/dist/vitest.js package/dist/playwright.js package/dist/cli.js; do
-  tar -tzf "$TARBALL" | grep -qx "$f" || { echo "pack-smoke: $f missing from the tarball" >&2; exit 1; }
+  grep -qx "$f" <<<"$CONTENTS" || { echo "pack-smoke: $f missing from the tarball" >&2; exit 1; }
 done
 echo "ok   tarball has the schema and every entry point"
 # src/ does not ship, so declaration maps (../../src/*.ts) could never resolve for a consumer.
-if tar -tzf "$TARBALL" | grep -q '\.d\.ts\.map$'; then
+if grep -q '\.d\.ts\.map$' <<<"$CONTENTS"; then
   echo "pack-smoke: the tarball ships .d.ts.map files pointing at src/, which is not published" >&2
   exit 1
 fi
 # The shared library chunk is named for what it is (vite.config.ts), not after an arbitrary member module.
-if tar -tzf "$TARBALL" | grep -q '^package/dist/chunks/serve\.js$'; then
+if grep -q '^package/dist/chunks/serve\.js$' <<<"$CONTENTS"; then
   echo "pack-smoke: the shared chunk is still named after src/serve (dist/chunks/serve.js)" >&2
   exit 1
 fi
