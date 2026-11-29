@@ -16,6 +16,10 @@ pnpm add -D @andyshinn/meshcore-mock-radio
 > [!NOTE]
 > Node-only (22+). Not a firmware emulator and no RF physics: links are a simple graph with hop counts and SNR/RSSI.
 
+## Vibe Coded
+
+This is a Vibe Coded package and comes with all the usual LLM disclaimers. While I have reviewed what went into at a reasonable level, I cannot guarantee the usual AI weirdness. Consider this your AI warning.
+
 ## Status
 
 **0.1.0, unreleased.** Not on npm yet. The API may still change before 0.1.0 is published. See [CHANGELOG.md](CHANGELOG.md).
