@@ -187,9 +187,15 @@ export class Mesh<P = unknown, C = unknown> implements MeshSender {
     this.selfId = id;
   }
 
-  /** Reset counters (fw: Dispatcher.h:190-192 resetStats; SimpleMeshTables::resetStats). */
+  /**
+   * Reset counters (fw: Dispatcher.h:190-192 resetStats; SimpleMeshTables::resetStats; the radio driver's
+   * `resetStats` zeroes only n_recv / n_sent / n_recv_errors — upstream src/helpers/radiolib/RadioLibWrappers.h:71).
+   * `lastSnr` / `lastRssi` are read from the radio chip, not counters, so they survive (`clear stats`).
+   */
   resetStats(): void {
-    for (const k of Object.keys(this.stats) as (keyof MeshStats)[]) this.stats[k] = 0;
+    for (const k of Object.keys(this.stats) as (keyof MeshStats)[]) {
+      if (k !== 'lastSnr' && k !== 'lastRssi') this.stats[k] = 0;
+    }
     this.seen.resetStats();
   }
 
@@ -202,6 +208,8 @@ export class Mesh<P = unknown, C = unknown> implements MeshSender {
   reset(): void {
     this.generation++;
     this.resetStats();
+    this.stats.lastSnr = 0; // the radio chip is re-initialised too
+    this.stats.lastRssi = 0;
     this.seen.reset();
   }
 

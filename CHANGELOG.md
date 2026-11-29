@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Repeater `clear stats` no longer zeroes `last_rssi` / `last_snr` in `stats-radio` and GET_STATUS. Firmware resets only
+  the packet and error counters; the last RSSI/SNR are read from the radio (upstream `RadioLibWrappers.h:71`). A reboot
+  still clears them.
+
 ## [0.1.0] - 2026-11-29
 
 First release. MeshCore firmware v1.18.0 is the reference (vendored under docs/firmware, cited `// fw: file:line`).

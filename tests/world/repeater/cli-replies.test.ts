@@ -409,6 +409,18 @@ describe('neighbours, adverts, discovery, stats', () => {
     );
     expect(collectRepeaterStats(r.rpt.context).nSentFlood).toBe(0); // GET_STATUS sees the reset
   });
+
+  it('clear stats keeps last_rssi / last_snr: they are read from the radio, not counters (RadioLibWrappers.h:71)', () => {
+    const r = rig();
+    new TestClient(r).login('nope', { snr: 7.25, rssi: -88 });
+    const before = '{"noise_floor":-120,"last_rssi":-88,"last_snr":7.25,"tx_air_secs":0,"rx_air_secs":0}';
+    expect(r.cli('stats-radio')).toBe(before);
+    expect(r.cli('clear stats')).toBe('(OK - stats reset)');
+    expect(r.cli('stats-radio')).toBe(before);
+    expect(r.cli('stats-packets')).toBe(
+      '{"recv":0,"sent":0,"flood_tx":0,"direct_tx":0,"flood_rx":0,"direct_rx":0,"recv_errors":0}',
+    );
+  });
 });
 
 describe('misc CommonCLI commands', () => {
