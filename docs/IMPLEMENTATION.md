@@ -6,7 +6,7 @@ Companion to [DESIGN.md](DESIGN.md). Every contributor (human or agent) follows 
 
 - Default target is **firmware v1.18.0** (`FIRMWARE_VER_CODE` 14, version string `"v1.18.0"`),
   vendored under `docs/firmware/` (see its PROVENANCE.md for the file-name mapping).
-  DESIGN.md's "1.17.x default" is superseded: default profile `fw-1.18`, older profile `fw-1.17`.
+  Default profile `fw-1.18`, older profile `fw-1.17` (DESIGN.md §2, §10).
 - A full upstream checkout (all tags) is at `/Users/andy/GitHub/meshcore-dev/MeshCore`
   for diffs against older tags (`companion-v1.17.1`, …). Use `git -C <path> show "<tag>:<file>"`.
 - Every byte layout, constant and reply string must be confirmed against firmware.

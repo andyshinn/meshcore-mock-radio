@@ -50,7 +50,7 @@ control: "channel post, wait 5 s, another post, wait 2 s, a DM".
 | Transports (v1) | In-process, TCP server, WebSocket server |
 | Runtime | Node only (`engines.node >= 22`, matching meshcore-ts) |
 | Scenarios | Typed TS builder **and** JSON/YAML files, compiled to the same step list; CLI runner for files |
-| Firmware target | Latest (1.17.x) by default, plus **firmware profiles** for older behaviour |
+| Firmware target | Latest (1.18.0) by default, plus **firmware profiles** for older behaviour |
 | Design doc | This Markdown file |
 
 ## 3. Dependencies and independence
@@ -218,7 +218,7 @@ stats counters, clock, firmware version string, and a `FIRMWARE_VER_LEVEL`.
 | `SEND_BINARY_REQ` `GET_ACCESS_LIST` | REQ | **admin only** (L265) | `BINARY_RESPONSE (0x8C)` |
 | `SEND_BINARY_REQ` `GET_NEIGHBOURS` | REQ | paging, `order_by` (newest/oldest/strongest/weakest), prefix length clamp (L279–370) | `BINARY_RESPONSE` |
 | `SEND_BINARY_REQ` `GET_OWNER_INFO` | REQ | FW level ≥ 2 (L375) | `BINARY_RESPONSE` |
-| `SEND_BINARY_REQ` `KEEP_ALIVE` | REQ | refreshes login | — |
+| `SEND_BINARY_REQ` `KEEP_ALIVE` | REQ | not handled by `handleRequest` (no branch; returns 0 at L376), so no reply and nothing is refreshed (`last_activity` only updates after a non-zero reply, L678–681) | — |
 | `SEND_ANON_REQ` regions / owner / basic | ANON_REQ | **direct route only** (L578–582) | `BINARY_RESPONSE` |
 | CLI command (`SEND_TXT_MSG`, txt type CLI) | TXT_MSG | **admin only**; reply sent as TXT_TYPE_CLI_DATA (L690, L732) | reply arrives via offline queue → `GET_NEXT_MSG` |
 | `SEND_PATH_DISCOVERY_REQ` | REQ | in/out path | `PATH_DISCOVERY_RESPONSE (0x8D)` |
@@ -364,8 +364,9 @@ steps:
 A profile is data: firmware version code and string, which commands exist
 (others → `UNSUPPORTED_CMD`), V1 vs V3 message frames, login-response shape
 (legacy `"OK"` vs `RESP_SERVER_LOGIN_OK`), path-hash modes allowed, repeater
-`FIRMWARE_VER_LEVEL`. Ship `fw-1.17` (default) and one older profile whose
-differences are confirmed from firmware history. 1.17 can't be told apart from
+`FIRMWARE_VER_LEVEL`. Ship `fw-1.18` (default) and `fw-1.17`, whose
+differences are confirmed from firmware history (see docs/IMPLEMENTATION.md and
+docs/M3-CONTRACTS.md §6.2). 1.17 can't be told apart from
 1.16 by version code (both 13), so profiles also set the version *string*.
 
 ## 11. Transports
