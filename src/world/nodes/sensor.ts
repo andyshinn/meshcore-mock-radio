@@ -22,7 +22,6 @@ import {
 } from '../../constants/packet.js';
 import { calcTransportCode, hashtagKey } from '../../crypto/hash.js';
 import { createControlData, createDatagram, createPathReturn } from '../../mesh/builders.js';
-import { createSelfAdvert } from '../../mesh/chat.js';
 import { snrToTraceByte } from '../../mesh/router.js';
 import type { InboundPacket, PathRecv, PeerMatch } from '../../mesh/types.js';
 import { isRouteFlood, type Packet, packetPathLen } from '../../packet/packet.js';
@@ -234,13 +233,7 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
     if (opts.flood === false || name === undefined || this.profile.scopedFloodReplies === false) {
       return super.advert(opts);
     }
-    // fw: Mesh.cpp:404-438 createAdvert stamps `_rtc->getCurrentTime()`
-    const packet = createSelfAdvert(this.identity, {
-      advType: this.advertType(),
-      name: this.name,
-      ...(this.location ? { location: this.location } : {}),
-      timestamp: this.rtc.resolve(opts.timestamp),
-    });
+    const packet = this.buildAdvert(opts.timestamp)?.packet;
     if (!packet) {
       this.world.warn(this.id, 'advert failed to build');
       return undefined;

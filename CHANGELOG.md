@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `radio.hears(node, { as?, timestamp?, via?, snr?, rssi? })`: the radio hears a node's advert now, through the same
+  receive path as an on-air advert, so a contact can appear mid-session the way it does on firmware. Connected
+  clients get `LOG_RX_DATA`, then `PUSH_ADVERT` (stored), `PUSH_NEW_ADVERT` (manual add, not stored), or
+  `PUSH_NEW_ADVERT` + `PUSH_CONTACTS_FULL` (table full), with `PUSH_CONTACT_DELETED` when overwrite-oldest
+  evicts a contact. `as: 'auto-add' | 'new-advert'` overrides the radio's auto-add settings for that advert. A
+  known contact is updated. `knows()` is unchanged and still sends no frames (#5).
+- `node.buildAdvert(timestamp?)`: the self advert `node.advert()` sends, built but not sent.
+- The `advert` receiver takes optional per-advert options (`AdvertRecvOptions`) and returns an `AdvertOutcome`;
+  `processAdvert` returns it too.
+
 ## [0.1.0] - 2026-11-29
 
 First release. MeshCore firmware v1.18.0 is the reference (vendored under docs/firmware, cited `// fw: file:line`).
