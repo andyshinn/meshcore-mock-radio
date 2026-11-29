@@ -22,7 +22,7 @@ test('the README world snippet runs', async () => {
     s.channelPost({ from: alice, channel: 'Public', text: 'hi' }).wait('5s').dm({ from: alice, text: 'psst' }).wait('2s'),
   );
   console.log(radio.frameLog.format()); // every companion frame, decoded
-  console.log(world.onAir.map((p) => `${p.from} ${p.payloadType} hops=${p.hops}`)); // every packet on air
+  console.log(world.onAir.map((p) => `${p.from} ${p.payloadType} hops=${p.hops} relays=${p.relays}`)); // every packet on air
   await world.stop();
   // README:end
 

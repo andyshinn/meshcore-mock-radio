@@ -93,7 +93,7 @@ class World extends EventEmitter<WorldEvents> implements WorldPort {
   link(a: NodeRef, b: NodeRef, opts: LinkOptions): Link;   // create or replace; symmetric unless opts.reverse
   unlink(a: NodeRef, b: NodeRef): boolean;
   links(): readonly Link[]; neighbours(node: NodeRef): readonly BaseNode[];
-  transmit(from: BaseNode, packet: Packet | Uint8Array): OnAirEntry | undefined;
+  transmit(from: BaseNode, packet: Packet | Uint8Array, meta?: Partial<TxMeta>): OnAirEntry | undefined;
   warn(source: string, message: string, details?: unknown): void;
   forkPrng(label: string): Prng; register(node: BaseNode): void;
   play(script: ScenarioScript): Promise<void>;             // M3 stub: rejects 'world.play: scenarios land in M3'
@@ -186,13 +186,15 @@ Transmit algorithm (see the `World` class doc):
 1. Sender offline or world stopped → `undefined`, nothing logged, no warning (so scheduled ACKs of a node that
    went offline are silently lost, like a powered-off device).
 2. Normalise: encode a `Packet` (`encodePacket`) / decode bytes. Append `OnAirEntry { seq, at, from, raw, packet,
-   hash: hex(calculatePacketHash), payloadType, routeType, path }` to `world.onAir`; emit `'transmit'`.
+   hash: hex(calculatePacketHash), payloadType, routeType, path, hops, relays }` to `world.onAir`; emit `'transmit'`.
+   `relays = meta.relays ?? 0`: node routers pass the accepted inbound copy's `rx.relays + 1` for every packet they
+   relay and 0 for packets they originate (simulation metadata, never on air; see `TxMeta`).
 3. For each link of the sender in link-creation order, using that link's own PRNG stream
    `forkPrng('link:<a>|<b>')` (a, b in the order given to `link()`), draw in this fixed order: drop roll
    (`float() < drop`), SNR jitter, RSSI jitter, latency jitter. Latency = `link.latency ?? hopLatency` + jitter.ms
    share. Schedule delivery with `world.timers.setTimeout` — **always asynchronous, even at 0 ms**.
 4. At delivery: dropped → `'drop'` `link-drop`; link removed meanwhile → `'drop'` `unlinked`; receiver offline →
-   `'drop'` `offline`; else emit `'deliver'` and call `node.receiveRaw(raw, { snr, rssi, from: sender.id, at })`.
+   `'drop'` `offline`; else emit `'deliver'` and call `node.receiveRaw(raw, { snr, rssi, from: sender.id, at, relays })`.
    Exceptions propagate to the clock (VirtualClock rethrows them from `advance`).
 5. A node never hears its own transmission.
 
@@ -214,7 +216,8 @@ Transmit algorithm (see the `World` class doc):
 
 ### 2.3 What a node receives: `BaseNode.receiveRaw(raw, rx)` → `Mesh.receive`
 
-`RxInfo = { snr: dB float, rssi: dBm, from: NodeId, at: epoch ms }`. Hooks get an
+`RxInfo = { snr: dB float, rssi: dBm, from: NodeId, at: epoch ms, relays?: number }` (`relays`: relays this copy
+crossed, from its `OnAirEntry`; absent on hand-fed copies). Hooks get an
 `InboundPacket = { packet: Packet, raw, rx, markDoNotRetransmit(), doNotRetransmit }`.
 
 **RX log rule (verified):** firmware calls `logRxRaw(snr, rssi, raw, len)` in `Dispatcher::checkRecv`

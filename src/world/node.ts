@@ -168,8 +168,8 @@ export abstract class BaseNode<E extends BaseNodeEvents = BaseNodeEvents, P = un
       self: this.identityValue,
       hooks: this.createHooks(),
       scheduler: world.timers,
-      transmit: (raw) => {
-        const entry = world.transmit(this as unknown as BaseNode, raw);
+      transmit: (raw, _packet, meta) => {
+        const entry = world.transmit(this as unknown as BaseNode, raw, meta);
         if (!entry) return false; // refused (offline / world stopped): not counted as sent (§2.1 step 1)
         this.lastTx = entry;
         this.onTransmitted(entry);
