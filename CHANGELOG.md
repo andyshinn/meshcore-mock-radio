@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- fw-1.17 profile: a repeater answers `power` with "Unknown command", as repeater-v1.17.1 does. The command was added in
+  1.18. New optional `RepeaterProfile.powerCommand` switch (undefined = fw-1.18 behaviour).
+
 ## [0.1.0] - 2026-11-29
 
 First release. MeshCore firmware v1.18.0 is the reference (vendored under docs/firmware, cited `// fw: file:line`).
