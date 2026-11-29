@@ -32,6 +32,7 @@ export const FW_1_18_REPEATER: RepeaterProfile = Object.freeze({
   manufacturer: 'Mock Repeater',
   discoverWhenHidden: false, // fw: simple_repeater-MyMesh.cpp:793 `!isHiddenNode()`, MyMesh.h:190-192
   transportCodeZeroWildcard: true, // fw: helpers-RegionMap.cpp:191
+  powerCommand: true, // fw: helpers-CommonCLI.cpp:287-299
 });
 
 /** simple_sensor @ repeater-v1.18.0 (same tag family). */

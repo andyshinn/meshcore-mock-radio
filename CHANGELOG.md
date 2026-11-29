@@ -13,15 +13,7 @@ All notable changes to this project are documented here. The format follows
 - The doc comments of `hops` on `ReceivedText`, `ReceivedChannelText` and `OnAirEntry` now say what it is: the
   path length on arrival (firmware's view). That is the relay count for floods but the path left (normally 0) for
   direct-routed messages, whose path shrinks at every relay ([#4](https://github.com/andyshinn/meshcore-mock-radio/issues/4)).
-- Names keep their raw bytes like firmware, which copies them with memcpy / `StrHelper::strncpy` and echoes them
-  verbatim. The mock decoded them with TextDecoder, so a name that is not valid UTF-8 (a multi-byte character cut at
-  byte 31, or a Latin-1 byte like 0xE9) came back with U+FFFD (EF BF BD) in place of the bytes, and a later cut could
-  leave a stray 0xEF. Affected: inbound advert names in NEW_ADVERT / CONTACT records, SET_ADVERT_NAME and the CLI's
-  `set name` in SELF_INFO and `get name`, SET_CHANNEL in CHANNEL_INFO, ADD_UPDATE_CONTACT in CONTACT, and
-  SET_DEFAULT_FLOOD_SCOPE in DEFAULT_FLOOD_SCOPE. The node name's raw bytes also go into the self advert (cut to their
-  valid UTF-8 prefix, `helpers-AdvertDataHelpers.cpp:21`) and the `"<name>: "` prefix of channel messages. The CLI's
-  `set name` now cuts at 31 bytes like `StrHelper::strncpy`, not at a UTF-8 boundary. An advert whose name bytes decode
-  to an empty string (a lone BOM) is no longer dropped as nameless.
+
 
 ## [0.1.0] - 2026-11-29
 
