@@ -10,7 +10,7 @@ import { decodeAdvertData } from '../../packet/payloads/advertData.js';
 import { bytesEqual } from '../../util/bytes.js';
 import type { RadioCoreContext } from '../context.js';
 import { RadioState } from '../state.js';
-import type { ContactEntry, RadioReceivers } from '../types.js';
+import type { AdvertOutcome, AdvertRecvOptions, ContactEntry, RadioReceivers } from '../types.js';
 import { allocateContactSlot, blankContact, clampName, contactRecord, shouldAutoAddContactType } from './shared.js';
 
 interface ParsedAdvert {
@@ -63,17 +63,23 @@ function onDiscoveredContact(ctx: RadioCoreContext, contact: ContactEntry, isNew
 
 /**
  * Process a verified advert exactly like `BaseChatMesh::onAdvertRecv`. Also used by IMPORT_CONTACT's loop-back
- * (fw: helpers-BaseChatMesh.cpp:588-600, 995-999).
+ * (fw: helpers-BaseChatMesh.cpp:588-600, 995-999). `MockRadio.hears()` injects its advert through the radio's
+ * on-air receive path and reaches this with `opts.autoAdd`, which stands in for `shouldAutoAddContactType`.
  *
  * `is_new` quirk (fw: helpers-BaseChatMesh.cpp:156, 161, 170, 178, 200): `true` only when the node was NOT
  * stored (auto-add off for its type, too many hops, or table full) → NEW_ADVERT with the would-be record; an
  * existing contact *and* a freshly auto-added one both report `false` → ADVERT (pubkey only).
  */
-export function processAdvert(ctx: RadioCoreContext, packet: Packet, advert: AdvertRecv): void {
+export function processAdvert(
+  ctx: RadioCoreContext,
+  packet: Packet,
+  advert: AdvertRecv,
+  opts: AdvertRecvOptions = {},
+): AdvertOutcome {
   const state = ctx.state;
   const data = decodeAdvertData(advert.appData);
   // fw: helpers-BaseChatMesh.cpp:123-127 — invalid app_data or no name → ignored.
-  if (!(data.valid && data.name !== undefined && data.name.length > 0)) return;
+  if (!(data.valid && data.name !== undefined && data.name.length > 0)) return 'invalid';
   const parsed: ParsedAdvert = { type: data.type, name: clampName(data.name) };
   if (data.location) {
     parsed.latE6 = data.location.latE6;
@@ -88,7 +94,7 @@ export function processAdvert(ctx: RadioCoreContext, packet: Packet, advert: Adv
     anonIdx = -1;
     from = state.contacts.find((c) => bytesEqual(c.publicKey, advert.publicKey));
   }
-  if (from && timestamp <= from.lastAdvertTimestamp) return; // fw: :133-136 replay protection
+  if (from && timestamp <= from.lastAdvertTimestamp) return 'replay'; // fw: :133-136 replay protection
 
   // fw: helpers-BaseChatMesh.cpp:141-149 — raw copy with ROUTE_TYPE_FLOOD (transport codes not saved).
   const advertPacket = encodePacket({ ...packet, routeType: ROUTE_TYPE.FLOOD, transportCodes: undefined });
@@ -107,15 +113,16 @@ export function processAdvert(ctx: RadioCoreContext, packet: Packet, advert: Adv
   }
 
   const isNew = false; // fw: :156
+  const existing = from !== undefined;
   if (!from) {
-    if (!shouldAutoAddContactType(ctx, parsed.type)) {
+    if (!(opts.autoAdd ?? shouldAutoAddContactType(ctx, parsed.type))) {
       onDiscoveredContact(ctx, populateContactFromAdvert(ctx, advert.publicKey, parsed, timestamp), true, packet); // fw: :158-163
-      return;
+      return 'not-stored';
     }
     const maxHops = state.prefs.autoaddMaxHops; // fw: :166-172 (0 = no limit)
     if (maxHops > 0 && pathHashCount(packet) >= maxHops) {
       onDiscoveredContact(ctx, populateContactFromAdvert(ctx, advert.publicKey, parsed, timestamp), true, packet);
-      return;
+      return 'not-stored';
     }
     const fresh = populateContactFromAdvert(ctx, advert.publicKey, parsed, timestamp); // fw: :184-186
     from = allocateContactSlot(ctx, fresh); // fw: :174
@@ -123,7 +130,7 @@ export function processAdvert(ctx: RadioCoreContext, packet: Packet, advert: Adv
       // fw: :175-182 — no room: NEW_ADVERT, then CONTACTS_FULL (fw: companion_radio-MyMesh.cpp:351-356).
       onDiscoveredContact(ctx, fresh, true, packet);
       if (ctx.isConnected()) ctx.push({ type: 'CONTACTS_FULL' });
-      return;
+      return 'contacts-full';
     }
   }
 
@@ -139,8 +146,10 @@ export function processAdvert(ctx: RadioCoreContext, packet: Packet, advert: Adv
   from.lastmod = ctx.rtc.now();
 
   onDiscoveredContact(ctx, from, isNew, packet); // fw: :200
+  return existing ? 'updated' : 'added';
 }
 
 export const receivers: RadioReceivers = {
-  advert: (ctx: RadioCoreContext, inbound: InboundPacket, advert: AdvertRecv) => processAdvert(ctx, inbound.packet, advert),
+  advert: (ctx: RadioCoreContext, inbound: InboundPacket, advert: AdvertRecv, opts?: AdvertRecvOptions) =>
+    processAdvert(ctx, inbound.packet, advert, opts),
 };
