@@ -4,7 +4,9 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [0.1.0] (unreleased)
+## [Unreleased]
+
+## [0.1.0] - 2026-11-29
 
 First release. MeshCore firmware v1.18.0 is the reference (vendored under docs/firmware, cited `// fw: file:line`).
 
@@ -58,3 +60,6 @@ First release. MeshCore firmware v1.18.0 is the reference (vendored under docs/f
 ### Infrastructure
 
 - CI on Node 22 and 24: lint, typecheck, test, build, pack smoke test and publish dry run; npm publishing from GitHub Releases with provenance.
+
+[Unreleased]: https://github.com/andyshinn/meshcore-mock-radio/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/andyshinn/meshcore-mock-radio/releases/tag/v0.1.0

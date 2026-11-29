@@ -1,6 +1,6 @@
 {
   "name": "@andyshinn/meshcore-mock-radio",
-  "version": "0.0.0-dev.0",
+  "version": "0.1.1-dev.0",
   "description": "Scriptable fake MeshCore companion radio with a simulated mesh, for TypeScript tests",
   "license": "MIT",
   "repository": {

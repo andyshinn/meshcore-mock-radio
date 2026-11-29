@@ -96,6 +96,6 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           pnpm version "$TAG" --no-git-tag-version --allow-same-version
           # --no-git-tag-version: a plain `pnpm version` also creates an annotated v*-dev.0 tag, which is not a release.
-          pnpm version prepatch --preid dev --no-git-tag-version
+          pnpm version prepatch --preid dev --no-git-tag-version --no-git-checks
           git commit -am "chore: bump to $(node -p 'require("./package.json").version')"
           git push origin HEAD:main
