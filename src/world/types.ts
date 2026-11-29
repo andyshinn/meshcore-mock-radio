@@ -14,6 +14,7 @@ import type { Prng } from '../util/prng.js';
 import type { LppReading, LppTypeName } from './lpp.js';
 import type { BaseNode } from './node.js';
 import type { CliOverride } from './repeater/cli/types.js';
+import type { DelayedReply } from './repeater/deferred.js';
 import type {
   AclSeed,
   NeighbourSeed,
@@ -425,8 +426,11 @@ export interface RepeaterOptions extends NodeOptions, RepeaterIdentityOptions {
   telemetry?: readonly LppReading[];
   /** M3: SensorManager settings for `sensor get/set/list`. */
   sensorSettings?: Readonly<Record<string, string>>;
-  /** M3: CLI overrides installed at creation: key → reply text, null (no reply) or a handler. */
-  cli?: Readonly<Record<string, string | null | CliOverride>>;
+  /**
+   * M3: CLI overrides installed at creation: key → reply text, null (no reply), `{ reply, delay }` (a late reply) or
+   * a handler (see `RepeaterNode.onCli`).
+   */
+  cli?: Readonly<Record<string, string | null | DelayedReply<string> | CliOverride>>;
 }
 
 export type SensorEvents = BaseNodeEvents & {

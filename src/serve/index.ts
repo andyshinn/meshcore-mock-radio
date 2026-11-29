@@ -482,8 +482,9 @@ export async function serve(opts: ServeOptions): Promise<ServeHandle> {
       }
       case 'cli': {
         const r = repeater(c.node, 'cli');
-        r.onCli(c.key, c.reply);
-        return `ok: ${r.id} cli ${JSON.stringify(c.key)} -> ${c.reply === null ? 'no reply' : JSON.stringify(c.reply)}`;
+        r.onCli(c.key, c.delay === undefined ? c.reply : { reply: c.reply, delay: c.delay });
+        const what = c.reply === null ? 'no reply' : JSON.stringify(c.reply);
+        return `ok: ${r.id} cli ${JSON.stringify(c.key)} -> ${what}${c.delay === undefined ? '' : ` after ${c.delay}`}`;
       }
       case 'wait': {
         waits++;

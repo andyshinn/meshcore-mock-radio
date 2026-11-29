@@ -132,6 +132,15 @@ describe('world.play on the virtual clock', () => {
     expect(logs).toEqual(['installed']);
   });
 
+  it('cli with delay installs a late-reply override ({ reply, delay })', async () => {
+    const w = world();
+    const rpt = w.repeater({ id: 'hill' });
+    await w.play([{ cli: { node: 'hill', command: 'ver', reply: 'v9', delay: '45s' } }]);
+    const ctx = {} as Parameters<NonNullable<ReturnType<typeof rpt.cliHandlers.get>>>[1];
+    expect(rpt.cliHandlers.get('ver')?.('', ctx)).toEqual({ reply: 'v9', delay: '45s' });
+    await expect(w.play([{ cli: { node: 'hill', command: 'ver', reply: 'v9', delay: 'later' } }])).rejects.toThrow(/delay/);
+  });
+
   it('accepts a builder, a ScenarioFile or a step list', async () => {
     const w = world();
     const t0 = w.clock.now();

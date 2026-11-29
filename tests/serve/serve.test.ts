@@ -9,6 +9,7 @@ import type { ScenarioFile } from '../../src/scenario/types.js';
 import { type ServeHandle, type ServeOptions, serve } from '../../src/serve/index.js';
 import { connectWsClient } from '../../src/transports/ws.js';
 import type { CompanionNode } from '../../src/world/nodes/companion.js';
+import type { RepeaterNode } from '../../src/world/nodes/repeater.js';
 import { fixture, tcpClient, u8, waitFor } from './helpers.js';
 
 const cleanups: (() => unknown)[] = [];
@@ -129,6 +130,11 @@ describe('serve', () => {
 
     expect(await h.exec('cli hill "ver" "v9.9.9"')).toBe('ok: hill cli "ver" -> "v9.9.9"');
     expect(await h.exec('cli hill neighbors none')).toBe('ok: hill cli "neighbors" -> no reply');
+    expect(await h.exec('cli hill "get bootloader.ver" "> 0.9.1" delay 45s')).toBe(
+      'ok: hill cli "get bootloader.ver" -> "> 0.9.1" after 45s',
+    );
+    const rpt = h.world.node('hill') as RepeaterNode;
+    expect(rpt.cliHandlers.get('get bootloader.ver')?.('', {} as never)).toEqual({ reply: '> 0.9.1', delay: '45s' });
   });
 
   it('exec errors are clear one-liners (and also written to out)', async () => {

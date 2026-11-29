@@ -16,6 +16,7 @@ import type { NodeRtc } from '../node.js';
 import type { RepeaterNode } from '../nodes/repeater.js';
 import type { NodeRef, TimerScope, WorldPort } from '../types.js';
 import type { ClientAcl } from './acl.js';
+import type { DeferredReplies } from './deferred.js';
 import type { RegionMap } from './regions.js';
 import type { RateLimiter } from './state.js';
 
@@ -285,6 +286,8 @@ export interface RepeaterContext {
   sendZeroHop(packet: Packet, delayMs?: number): void;
   /** World warning with this node as source (throws in strict mode). */
   warn(message: string, details?: unknown): void;
+  /** Late replies (`{ reply, delay }` / promise hooks) on the world timers; a reboot cancels them. */
+  readonly deferred: DeferredReplies;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -299,6 +302,8 @@ export interface RepeaterLoginEvent {
   /** Granted permissions byte when successful. */
   permissions?: number;
   isFlood: boolean;
+  /** Extra delay of the reply in ms (a `loginHook` `{ delay }`); absent when sent at once. */
+  delayMs?: number;
 }
 
 export interface RepeaterRequestEvent {
@@ -307,6 +312,8 @@ export interface RepeaterRequestEvent {
   reqType: number;
   /** False when no reply was sent (unknown type, not permitted, replay). */
   replied: boolean;
+  /** Extra delay of the reply in ms (a handler's `{ reply, delay }`); absent when sent at once. */
+  delayMs?: number;
 }
 
 export interface RepeaterAnonRequestEvent {
@@ -322,6 +329,8 @@ export interface RepeaterCliEvent {
   /** 0 = local console (`rpt.cli(...)`). */
   senderTimestamp: number;
   client?: ClientInfo;
+  /** Extra delay of the reply in ms (an override's `{ reply, delay }`); absent when sent at once. */
+  delayMs?: number;
 }
 
 // ---------------------------------------------------------------------------------------------

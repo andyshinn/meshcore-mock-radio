@@ -16,6 +16,23 @@ All notable changes to this project are documented here. The format follows
   optional third argument of `world.transmit` ([#4](https://github.com/andyshinn/meshcore-mock-radio/issues/4)).
 - On-air log lines (`formatOnAirEntry` in transcripts and `serve` output) show `relays=N` for direct packets that
   already crossed relays; flood lines are unchanged.
+- **Late repeater replies** ([#2](https://github.com/andyshinn/meshcore-mock-radio/issues/2)): a repeater can answer
+  after the client's request timed out, so a client can be tested against a late reply arriving while a second
+  request is pending.
+  - `rpt.onCli(key, { reply, delay })`. A CLI override may also return `{ reply, delay }`, `null` or a promise.
+  - `requestHandlers` entries may return `{ reply, delay }` or a promise (late status, telemetry, ACL, neighbours,
+    owner info and custom requests). The built-in handlers (`handleStatusReq`, …) are typed
+    `RepeaterRequestHandlerSync`, so they are easy to wrap.
+  - `loginHook` may return `{ permissions, delay }` or a promise (late login).
+  - `delay` is a duration (`'45s'` or ms) added to firmware's own reply delay. It runs on the world clock, so
+    virtual, real and `clock: 'vitest'` fake timers all see it. A reboot or `world.stop()` cancels pending replies,
+    and a node that is offline when its reply is due does not send it.
+  - `rpt.pendingReplies` counts pending late replies. `rpt.cliAsync()` runs a console command whose override
+    returns a promise.
+  - The `'cli'`, `'request'` and `'login'` events carry `delayMs` for a late reply.
+  - Scenarios: a `delay` on the `cli` step (YAML / JSON and `s.cli(node, cmd, { reply, delay })`), and
+    `{ reply, delay }` entries in a repeater's `cli` map. The JSON Schema is regenerated.
+  - `serve` stdin: `cli <node> "<key>" "<reply>"|none [delay <duration>]`.
 - `radio.frameLog.mark(label?)`: a "since" marker (also `frameLog.marks`, `frameLog.lastMark`). Failure transcripts
   start at the radio's latest mark, with a note of how many earlier frames were hidden. Mark once a client's
   handshake is done and a failing test shows only what came after it.
@@ -28,6 +45,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- `handleLoginReq(ctx, req, send)` hands the login reply to a callback instead of returning it, since a late
+  `loginHook` decision replies later. `executeCli` returns `{ command, reply, delayMs }` (or a promise of it for an
+  async override). `rpt.cli()` throws a `TypeError` when an override returns a promise; use `rpt.cliAsync()`.
 - Failure transcripts collapse three or more consecutive repeats of the same command / response exchange into one
   line by default. A 40-slot channel sweep, about 80 lines before, is now slot 0 plus
   `#3–#80 … GET_CHANNEL → CHANNEL_INFO ×39 (channelIdx 1–39, name "", secret 0x0000…)`. A slot that differs breaks
@@ -40,8 +60,16 @@ All notable changes to this project are documented here. The format follows
 - The doc comments of `hops` on `ReceivedText`, `ReceivedChannelText` and `OnAirEntry` now say what it is: the
   path length on arrival (firmware's view). That is the relay count for floods but the path left (normally 0) for
   direct-routed messages, whose path shrinks at every relay ([#4](https://github.com/andyshinn/meshcore-mock-radio/issues/4)).
+- fw-1.17 profile: a repeater answers `power` with "Unknown command", as repeater-v1.17.1 does. The command was added in
+  1.18. New optional `RepeaterProfile.powerCommand` switch (undefined = fw-1.18 behaviour).
 - Transcripts and matcher messages print `Buffer` fields (as a client's decoded command can carry) as `0x…` hex
   instead of `{"type":"Buffer","data":[…]}`.
+
+### Documentation
+
+- DESIGN: the default profile is `fw-1.18` (§2, §10 still said `fw-1.17`), and `KEEP_ALIVE` gets no reply and refreshes
+  nothing (§5.2 said it refreshes the login). Fixed stale `Mesh.cpp` line citations, and noted on the sensor advert that
+  an unset location is omitted where firmware sends 0,0 (the repeater already documented this).
 
 ## [0.1.0] - 2026-11-29
 

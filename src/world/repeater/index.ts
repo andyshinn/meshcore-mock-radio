@@ -3,10 +3,19 @@
  */
 export * from './acl.js';
 export * from './anon.js';
-export { CLI_COMMANDS, NOT_IMPLEMENTED_PREFIX, notImplementedCommands, runCli, UNKNOWN_COMMAND_REPLY } from './cli/index.js';
+export {
+  CLI_COMMANDS,
+  type CliResult,
+  NOT_IMPLEMENTED_PREFIX,
+  notImplementedCommands,
+  runCli,
+  runCliResult,
+  UNKNOWN_COMMAND_REPLY,
+} from './cli/index.js';
 export { handleRadioPrefsCommand } from './cli/radioPrefs.js';
 export type * from './cli/types.js';
 export * from './control.js';
+export * from './deferred.js';
 export * from './login.js';
 export * from './neighbours.js';
 export * from './regions.js';

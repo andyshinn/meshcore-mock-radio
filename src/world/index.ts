@@ -18,7 +18,9 @@ export {
   type RepeaterCliHandler,
   type RepeaterLoginHook,
   RepeaterNode,
+  type RepeaterRequest,
   type RepeaterRequestHandler,
+  type RepeaterRequestHandlerSync,
 } from './nodes/repeater.js';
 export {
   type ResolvedSensorProfile,

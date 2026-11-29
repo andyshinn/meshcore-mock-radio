@@ -176,6 +176,17 @@ test('my admin panel logs in to a repeater and runs CLI commands', async ({ worl
 
 - **State.** `hill.state.prefs` is the live prefs table. CLI `get`/`set`, logins, requests and the relay all read and write it.
 - **Hooks.** `hill.requestHandlers` and `hill.loginHook` override binary requests and login decisions.
+- **Late replies.** Any of these hooks can answer late, so a reply can land after your client's request timed out and a second one is pending. Use `{ reply, delay }` (`{ permissions, delay }` for `loginHook`) or return a promise. The delay comes on top of firmware's own reply delay (600 ms CLI, 300 ms responses). It runs on the world clock, so `clock: 'vitest'` with fake timers works. A reboot or `world.stop()` cancels pending replies.
+
+  ```ts
+  hill.onCli('get bootloader.ver', { reply: '> 0.9.1', delay: '45s' });
+  hill.onCli('ping', (args, ctx) => ({ reply: ctx.runDefault() ?? 'pong', delay: 30_000 }));
+  hill.onCli('slow', async () => { await world.timers.sleep('5s'); return '> done'; });
+  hill.requestHandlers.set(REQ_TYPE.GET_STATUS, (req, node) => ({ reply: handleStatusReq(req, node), delay: '45s' }));
+  hill.loginHook = ({ password }) => (password === 'hunter2' ? { permissions: PERM_ACL.ADMIN, delay: '25s' } : null);
+  ```
+
+  The companion matches late responses the way firmware does. CLI replies arrive as ordinary contact messages, with no matching. Telemetry and binary responses are matched by tag, so a late one surfaces as an unmatched `BINARY_RESPONSE`. Status and login responses are matched by the repeater's key only, so a late one is delivered as the newer request's `STATUS_RESPONSE` / `LOGIN_SUCCESS`.
 - **Reboot.** `hill.reboot()` takes the repeater offline. It comes back after `rebootDelay` and sends a zero-hop advert 16 s later.
 - **Events.** The repeater emits `login`, `request`, `anonRequest`, `cli` and `reboot`.
 - **Sensors.** `world.sensor({ telemetry, series })` is a simple_sensor. It has an admin login (default password `password`), CayenneLPP telemetry, a min/max/avg series and an ACL.
@@ -192,6 +203,8 @@ const handle = await serve({ scenario: 'examples/scenarios/busy-channel.yaml', t
 ```
 
 Scenario files are validated against `@andyshinn/meshcore-mock-radio/scenario.schema.json`. Add `# yaml-language-server: $schema=…` to a file for editor completion. Every validation issue names its line and column.
+
+A late CLI reply can be scripted too. Use the `cli: { node: hill, command: ver, reply: '> v1', delay: 45s }` step, a `{ reply, delay }` entry in a repeater's `cli:` map, `s.cli(hill, 'ver', { reply: '> v1', delay: '45s' })` in the builder, or `cli hill "ver" "> v1" delay 45s` on `serve`'s stdin.
 
 ### Entry points
 
