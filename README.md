@@ -194,7 +194,35 @@ pnpm lint && pnpm typecheck && pnpm test && pnpm build
 pnpm pack:smoke   # pack, install the tarball into a temp project, import the ESM entry points, run the bin
 ```
 
-Releases are published to npm from a GitHub Release by CI (OIDC trusted publishing with provenance).
+### Releasing
+
+Releases are published to npm by CI when a GitHub Release is published, using OIDC trusted publishing with
+provenance. No npm token is involved. `main` always carries the next `-dev.0` version; the release tag sets the
+published version.
+
+1. **Update the changelog on `main`.** In [CHANGELOG.md](CHANGELOG.md), rename `## [Unreleased]` to
+   `## [X.Y.Z] - YYYY-MM-DD`, add a fresh empty `## [Unreleased]` above it, and update the link references at the
+   bottom. Commit, push, and wait for CI on `main` to go green.
+2. **Publish a GitHub Release** for a new `vX.Y.Z` tag on `main`, either from the Releases page or with:
+
+   ```bash
+   gh release create vX.Y.Z --target main --title vX.Y.Z --generate-notes
+   ```
+
+   Use a plain `vX.Y.Z` tag. The workflow has no npm dist-tag handling for prereleases.
+3. **CI does the rest** (the `release` run of [ci.yml](.github/workflows/ci.yml)):
+   - `test` runs the full check suite on Node 22 and 24.
+   - `publish` sets `package.json` to the tag's version, builds via `prepublishOnly`, and runs
+     `pnpm publish --provenance`.
+   - `bump-dev-version` pushes `chore: bump to X.Y.(Z+1)-dev.0` to `main`.
+4. **Verify** with `npm view @andyshinn/meshcore-mock-radio version`, then `git pull` to get the bump commit.
+
+If `publish` fails for a transient reason, re-run the failed jobs. If the fix needs a code change, delete the Release
+and its tag, land the fix on `main`, and release again.
+
+**One-time setup:** npm trusted publishing can only be configured for a package that already exists. Once the first
+version is on npm, add a trusted publisher under the package's settings on npmjs.com: GitHub Actions, owner
+`andyshinn`, repository `meshcore-mock-radio`, workflow `ci.yml`, no environment.
 
 ## License
 
