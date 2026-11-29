@@ -83,6 +83,14 @@ export class NodeRtc {
     return t;
   }
 
+  /**
+   * Boot: `last_unique` is a RAM member zeroed by the `RTCClock` constructor (fw: MeshCore.h:99-101), so after a
+   * reboot `getCurrentTimeUnique()` follows the (possibly reset) RTC again. The clock itself keeps running.
+   */
+  resetUnique(): void {
+    this.lastUnique = 0;
+  }
+
   /** `setCurrentTime(secs)`; keeps the skew. */
   set(epochSecs: number): void {
     this.anchorClockMs = this.clock.now();

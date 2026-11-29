@@ -84,6 +84,34 @@ export function defaultRadioPrefs(publicKey: Uint8Array): RadioPrefs {
   };
 }
 
+/** Arduino `constrain(amt, low, high)`: `amt < low ? low : amt > high ? high : amt`. */
+function constrain(amt: number, low: number, high: number): number {
+  return amt < low ? low : amt > high ? high : amt;
+}
+
+/**
+ * The boot-time "sanitise bad pref values" pass of `MyMesh::begin()` (fw: companion_radio-MyMesh.cpp:984-995), run
+ * on the prefs loaded from flash at every boot. Some SET_* paths store values outside these ranges
+ * (SET_TUNING_PARAMS takes any u32, SET_RADIO_PARAMS / `set radio` accept a bandwidth from 7.0 kHz, the CLI's
+ * `set tx` takes any int8): the device keeps and reports them until the next boot, then they are clamped.
+ * Float bounds are float32 like the `NodePrefs` fields. `gps_enabled` / `gps_interval` (fw: :994-995) are not modelled.
+ *
+ * fw-1.17 (upstream companion-v1.17.1 examples/companion_radio/MyMesh.cpp:940-949) has no tx / direct-tx delay
+ * factor constrain; both are clamped here regardless — on fw-1.17 they cannot be read back (RUN_CLI_COMMAND and the
+ * remote CLI are fw-1.18 only) and the mock's tx delays are 0, so the difference is not observable.
+ */
+export function sanitisePrefs(prefs: RadioPrefs, maxTxPowerDbm: number): void {
+  prefs.rxDelayBase = constrain(prefs.rxDelayBase, 0, 20); // fw: :985
+  prefs.txDelayFactor = constrain(prefs.txDelayFactor, 0, 2); // fw: :986
+  prefs.directTxDelayFactor = constrain(prefs.directTxDelayFactor, 0, 2); // fw: :987
+  prefs.airtimeFactor = constrain(prefs.airtimeFactor, 0, 9); // fw: :988
+  prefs.freqMhz = constrain(prefs.freqMhz, 150, 2500); // fw: :989
+  prefs.bwKhz = constrain(prefs.bwKhz, Math.fround(7.8), 500); // fw: :990 (7.8f)
+  prefs.sf = constrain(prefs.sf, 5, 12); // fw: :991
+  prefs.cr = constrain(prefs.cr, 5, 8); // fw: :992
+  prefs.txPowerDbm = constrain(prefs.txPowerDbm, COMPANION_LIMITS.TX_POWER_MIN_DBM, maxTxPowerDbm); // fw: :993 MAX_LORA_TX_POWER
+}
+
 /** A 32-byte secret buffer as firmware stores channel secrets (fw: Mesh.h:7-11). */
 function secret32(secret: Uint8Array): Uint8Array {
   const out = new Uint8Array(PUB_KEY_SIZE);
@@ -171,6 +199,17 @@ export class RadioState {
       pathLen: 0,
       path: new Uint8Array(0),
     }));
+  }
+
+  /**
+   * `bootstrapRTCfromContacts()` value (fw: helpers-BaseChatMesh.cpp:60-70): the largest `lastmod` of the contacts
+   * loaded at boot plus 1, or undefined when every `lastmod` is 0 (the RTC is left alone). Called after
+   * `resetVolatile`, so only the persisted contacts count (the anon slots are zeroed, fw: helpers-BaseChatMesh.h:97-100).
+   */
+  bootstrapRtcSecs(): number | undefined {
+    let latest = 0;
+    for (const c of this.contacts) if (c.lastmod > latest) latest = c.lastmod;
+    return latest !== 0 ? (latest + 1) >>> 0 : undefined;
   }
 
   /**
