@@ -52,6 +52,21 @@ describe('advert app_data', () => {
     expect(decodeAdvertData(accented).name).toBe('B'.repeat(30));
   });
 
+  it('parser keeps raw name bytes (nameBytes) when not valid UTF-8 (fw: helpers-AdvertDataHelpers.cpp:58-66 memcpy)', () => {
+    const cut = decodeAdvertData(fromHex('81414243e282'));
+    expect(cut).toEqual({ flags: 0x81, type: 1, valid: true, name: 'ABC\ufffd', nameBytes: fromHex('414243e282') });
+    expect(decodeAdvertData(fromHex('81436166e900ff')).nameBytes).toEqual(fromHex('436166e9')); // C string: NUL ends it
+    // `hasName()` is `_name[0] != 0`: a lone BOM decodes to '' but is a name (fw: helpers-AdvertDataHelpers.h:60)
+    expect(decodeAdvertData(fromHex('81efbbbf'))).toMatchObject({ name: '', nameBytes: fromHex('efbbbf') });
+    expect(decodeAdvertData(fromHex('8141')).nameBytes).toBeUndefined();
+  });
+
+  it('builder takes raw nameBytes, still cut to their valid UTF-8 prefix (fw: helpers-AdvertDataHelpers.cpp:20-26)', () => {
+    expect(toHex(encodeAdvertData({ type: 1, name: 'x', nameBytes: fromHex('41c3a942') }))).toBe('8141c3a942');
+    expect(toHex(encodeAdvertData({ type: 1, name: 'x', nameBytes: fromHex('4142e94344') }))).toBe('814142');
+    expect(toHex(encodeAdvertData({ type: 1, name: 'x', nameBytes: fromHex('e9') }))).toBe('01'); // empty prefix → no name
+  });
+
   it('validUtf8PrefixLength mirrors UTF8Helpers', () => {
     const bytes = (h: string) => fromHex(h);
     expect(validUtf8PrefixLength(bytes('41c3a942'), 10)).toBe(4);

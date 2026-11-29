@@ -253,6 +253,7 @@ export abstract class BaseNode<E extends BaseNodeEvents = BaseNodeEvents, P = un
     const packet = createSelfAdvert(this.identity, {
       advType: this.advertType(),
       name: this.name,
+      ...this.advertNameBytes(),
       ...(this.location ? { location: this.location } : {}),
       timestamp: this.rtc.resolve(timestamp),
     });
@@ -278,6 +279,11 @@ export abstract class BaseNode<E extends BaseNodeEvents = BaseNodeEvents, P = un
 
   /** ADV_TYPE this node advertises as. */
   protected abstract advertType(): number;
+
+  /** Raw name bytes for the self advert (`{ nameBytes }`) when the node keeps them; default `{}` (= `utf8(name)`). */
+  protected advertNameBytes(): { nameBytes?: Uint8Array } {
+    return {};
+  }
 
   /** Path-hash size for this node's own floods: `opts.pathHashSize`, default 1. */
   protected floodPathHashSize(): PathHashSize {

@@ -27,6 +27,13 @@ export type { RadioProfile } from '../profiles/types.js';
 export interface RadioPrefs {
   /** char node_name[32]; default = hex of the first 4 pubkey bytes (fw: companion_radio-MyMesh.cpp:962-965). */
   nodeName: string;
+  /**
+   * The raw `node_name` bytes when they are not valid UTF-8 (SET_ADVERT_NAME / CLI `set name` store the client's
+   * bytes unchanged — fw: companion_radio-MyMesh.cpp:1262, :2112). Used for SELF_INFO, CLI `get name`, the self
+   * advert and the channel-message sender prefix only while they still decode to `nodeName` (assigning a new
+   * `nodeName` wins).
+   */
+  nodeNameBytes?: Uint8Array;
   nodeLat: number;
   nodeLon: number;
   freqMhz: number;
@@ -93,6 +100,12 @@ export interface ContactEntry {
   publicKey: Uint8Array;
   /** ≤ 31 UTF-8 bytes. */
   name: string;
+  /**
+   * The raw `char name[32]` bytes when they are not valid UTF-8 (firmware copies advert / ADD_UPDATE_CONTACT names
+   * as bytes — fw: helpers-BaseChatMesh.cpp:112, :191, companion_radio-MyMesh.cpp:204). Written to CONTACT /
+   * NEW_ADVERT records instead of `utf8(name)` while they still decode to `name` (assigning a new `name` wins).
+   */
+  nameBytes?: Uint8Array;
   /** ADV_TYPE; ADV_TYPE.NONE marks a transient anon slot (M3). */
   type: number;
   /** CONTACT_FLAG bits (bit 0 favourite; 1..3 telemetry; 4 remote CLI). */
@@ -122,6 +135,11 @@ export interface ContactEntry {
 export interface ChannelEntry {
   index: number;
   name: string;
+  /**
+   * The raw `char name[32]` bytes when they are not valid UTF-8 (SET_CHANNEL strncpy's the client's bytes —
+   * fw: companion_radio-MyMesh.cpp:1772). Echoed by CHANNEL_INFO while they still decode to `name`.
+   */
+  nameBytes?: Uint8Array;
   /** 32-byte buffer as firmware stores it (16-byte PSK zero-padded). */
   secret: Uint8Array;
   hash: number;
@@ -132,6 +150,8 @@ export interface AdvertPathEntry {
   /** First 7 pubkey bytes. */
   pubkeyPrefix: Uint8Array;
   name: string;
+  /** Raw name bytes when they are not valid UTF-8 (`strcpy(p->name, contact.name)`, fw: companion_radio-MyMesh.cpp:384). */
+  nameBytes?: Uint8Array;
   /** Our RTC, unix seconds. */
   recvTimestamp: number;
   pathLen: number;

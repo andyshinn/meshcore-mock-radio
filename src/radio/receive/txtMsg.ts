@@ -14,6 +14,7 @@ import type { InboundPacket } from '../../mesh/types.js';
 import { isRouteFlood, packetPathLen } from '../../packet/packet.js';
 import { cString, cStringBytes } from '../../packet/text.js';
 import { companionFeatures } from '../../profiles/index.js';
+import { concatBytes } from '../../util/bytes.js';
 import { runCompanionCli } from '../cli.js';
 import type { RadioCoreContext } from '../context.js';
 import type { ContactEntry, RadioReceivers } from '../types.js';
@@ -53,6 +54,7 @@ export function queueMessage(
 
 /** `char temp[166]` with the reply at `temp[5]` (fw: helpers-BaseChatMesh.cpp:263-265): at most 160 reply bytes. */
 const CLI_REPLY_MAX = 166 - 5 - 1;
+const enc = new TextEncoder();
 
 /**
  * CLI_COMMAND branch (fw: helpers-BaseChatMesh.cpp:262-289) with the companion's `onCLICommandRecv`
@@ -72,16 +74,16 @@ function onCliCommand(
 ): void {
   const textBytes = cStringBytes(data.subarray(5)); // fw: :264 (data[len] = 0 → C string)
   markConnectionActive(ctx, from); // fw: companion_radio-MyMesh.cpp:540
-  let reply = '';
+  let replyBytes: Uint8Array = new Uint8Array(0);
   if ((from.flags & CONTACT_FLAG.REMOTE_CLI) !== 0) {
-    // fw: companion_radio-MyMesh.cpp:541-544
-    const r = runCompanionCli(ctx, cString(textBytes), senderTimestamp);
+    // fw: companion_radio-MyMesh.cpp:541-544 — the raw char* (a non-UTF-8 `set name` keeps its bytes)
+    const r = runCompanionCli(ctx, cString(textBytes), senderTimestamp, textBytes);
     if (r.rebooted) return;
-    reply = r.handled ? r.reply : `${r.reply}Unknown command`;
+    replyBytes = r.replyBytes ?? enc.encode(r.reply);
+    if (!r.handled) replyBytes = concatBytes(replyBytes, enc.encode('Unknown command'));
   } else {
     queueMessage(ctx, from, TXT_TYPE.CLI_COMMAND, inbound, senderTimestamp, textBytes); // fw: :545-547
   }
-  let replyBytes = new TextEncoder().encode(reply);
   if (replyBytes.length > CLI_REPLY_MAX) replyBytes = replyBytes.subarray(0, CLI_REPLY_MAX);
   if (replyBytes.length === 0) return; // fw: helpers-BaseChatMesh.cpp:271-272
   let timestamp = ctx.rtc.nowUnique(); // fw: :273

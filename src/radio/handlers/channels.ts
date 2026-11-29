@@ -5,7 +5,13 @@
  */
 import { COMPANION_LIMITS, ERR_CODE } from '../../constants/companion.js';
 import { channelHash } from '../../crypto/channel.js';
+import { currentBytes } from '../../packet/text.js';
 import type { HandlerMap } from '../types.js';
+
+/** `{ nameBytes }` (a copy) when set, else `{}`, so frames without raw bytes carry no `nameBytes` key. */
+function nameBytesField(b: Uint8Array | undefined): { nameBytes?: Uint8Array } {
+  return b ? { nameBytes: b.slice() } : {};
+}
 
 export const handlers: HandlerMap = {
   /**
@@ -23,6 +29,7 @@ export const handlers: HandlerMap = {
       type: 'CHANNEL_INFO',
       channelIdx: cmd.channelIdx,
       name: ch.name,
+      ...nameBytesField(currentBytes(ch.name, ch.nameBytes)), // strcpy of the raw bytes (fw: :1759)
       secret: ch.secret.slice(0, COMPANION_LIMITS.CHANNEL_SECRET_SIZE),
     });
   },
@@ -36,7 +43,13 @@ export const handlers: HandlerMap = {
   SET_CHANNEL: (cmd, ctx) => {
     const secret = new Uint8Array(32);
     secret.set(cmd.secret.subarray(0, COMPANION_LIMITS.CHANNEL_SECRET_SIZE)); // fw: :1773-1774
-    const ok = ctx.state.setChannel(cmd.channelIdx, { name: cmd.name, secret, hash: channelHash(secret) });
+    // fw: :1772 — StrHelper::strncpy keeps the client's raw bytes (the codec carries them as `nameBytes`)
+    const ok = ctx.state.setChannel(cmd.channelIdx, {
+      name: cmd.name,
+      nameBytes: cmd.nameBytes,
+      secret,
+      hash: channelHash(secret),
+    });
     if (ok) ctx.ok();
     else ctx.err(ERR_CODE.NOT_FOUND); // fw: :1779
   },

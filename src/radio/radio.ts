@@ -39,6 +39,7 @@ import type {
 } from '../mesh/types.js';
 import { encodePacket, type Packet } from '../packet/packet.js';
 import type { PathHashSize } from '../packet/path.js';
+import { currentBytes } from '../packet/text.js';
 import { Expectations } from '../testing/expect.js';
 import { FrameLog } from '../testing/frameLog.js';
 import { connectInProcess, type InProcessTransport } from '../transports/inProcess.js';
@@ -62,6 +63,7 @@ import type { RadioContext, RadioCoreContext, TransmitRoute } from './context.js
 import { dispatchCommand, HANDLERS, isStrictModeError } from './dispatcher.js';
 import { companionFeatures } from './profile.js';
 import { receivers } from './receive/index.js';
+import { nodeNameBytes } from './receive/shared.js';
 import { defaultRadioPrefs, RadioState, sanitisePrefs } from './state.js';
 import type {
   AdvertOutcome,
@@ -455,6 +457,11 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
     return ADV_TYPE.CHAT;
   }
 
+  /** The raw `node_name` bytes when they are not valid UTF-8 (fw: helpers-BaseChatMesh.cpp:25 passes the char[]). */
+  protected override advertNameBytes(): { nameBytes?: Uint8Array } {
+    return nodeNameBytes(this.state.prefs);
+  }
+
   /** fw: companion_radio-MyMesh.cpp:493 `path_hash_mode + 1`. */
   protected override floodPathHashSize(): 1 | 2 | 3 {
     return (this.state.prefs.pathHashMode + 1) as PathHashSize;
@@ -509,7 +516,8 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
     const out: ChannelMatch<ChannelEntry>[] = [];
     for (const ch of this.state.channels) {
       if (out.length >= max) break;
-      if (skipEmpty && ch.name === '') continue; // fw: :396-401 skip empty slots
+      // fw: :396-401 skip empty slots — `name[0] == 0`, a byte test (a lone-BOM name decodes to '' but is not empty)
+      if (skipEmpty && ch.name === '' && !currentBytes(ch.name, ch.nameBytes)?.length) continue;
       if (ch.hash === hash) out.push({ hash: ch.hash, secret: ch.secret, ref: ch });
     }
     return out;

@@ -325,6 +325,14 @@ describe('ADD_UPDATE_CONTACT (fw: L1328, L194-216)', () => {
   it('golden: 136 bytes → no optional fields', () => {
     goldenCmd(`09${fixedHex}`, base);
   });
+  it('raw name bytes kept as nameBytes when they are not valid UTF-8 (L204 memcpy)', () => {
+    const hex = `09${PK_HEX}010142aabbccdd${z(60)}436166e9c3${z(27)}${TS_HEX}`;
+    const cmd = decodeCmd(hex);
+    expect(cmd.name).toBe('Caf\ufffd\ufffd');
+    expect(cmd.nameBytes).toEqual(fromHex('436166e9c3'));
+    expect(encodeCmd(cmd)).toBe(hex);
+    expect(decodeCmd(`09${fixedHex}`).nameBytes).toBeUndefined(); // valid → name only
+  });
   it('140 bytes (gps incomplete) → no optional fields; 147 → gps only', () => {
     expect(decodeCmd(`09${fixedHex}34664002`)).toEqual(base);
     expect(decodeCmd(`09${fixedHex}346640023807b4f8f4f253`)).toEqual({ ...base, lat: 37.7749, lon: -122.4194 });
@@ -514,6 +522,13 @@ describe('SET_CHANNEL (fw: L1767-1780)', () => {
   it('51..65 bytes accepted; extra bytes ignored', () => {
     expect(decodeCmd(`2003${hexOf('Test')}${z(28)}${toHex(secret)}ffff`).secret).toEqual(secret);
   });
+  it('name: the strncpy cut is a plain byte cut; raw bytes kept as nameBytes (L1772)', () => {
+    // 30 'b' + "€" (e2 82 ac) → 31 bytes: 30 'b' + e2
+    const cmd = decodeCmd(`2001${hexOf('b'.repeat(30))}e282${toHex(secret)}`);
+    expect(cmd.name).toBe(`${'b'.repeat(30)}\ufffd`);
+    expect(cmd.nameBytes).toEqual(fromHex(`${hexOf('b'.repeat(30))}e2`));
+    expect(encodeCmd(cmd)).toBe(`2001${hexOf('b'.repeat(30))}e200${toHex(secret)}`);
+  });
   it('name: StrHelper::strncpy keeps ≤31 bytes up to NUL (L1772)', () => {
     expect(decodeCmd(`2003${hexOf('X'.repeat(32))}${toHex(secret)}`).name).toBe('X'.repeat(31));
     expect(decodeCmd(`2003${hexOf('ab')}00${hexOf('c'.repeat(29))}${toHex(secret)}`).name).toBe('ab');
@@ -672,6 +687,25 @@ describe('response frames', () => {
   });
 
   it('NO_MORE_MESSAGES: empty (L1421-1422)', () => goldenFrame('0a', { type: 'NO_MORE_MESSAGES' }));
+
+  it('CHANNEL_INFO / CONTACT: raw name bytes (nameBytes) echoed verbatim when not valid UTF-8 (L1759 strcpy, L181 strzcpy)', () => {
+    const secret = new Uint8Array(16).fill(7);
+    const nameBytes = fromHex(`${hexOf('b'.repeat(30))}e2`);
+    goldenFrame(`1201${toHex(nameBytes)}00${toHex(secret)}`, {
+      type: 'CHANNEL_INFO',
+      channelIdx: 1,
+      name: `${'b'.repeat(30)}\ufffd`,
+      nameBytes,
+      secret,
+    });
+    const latin1 = fromHex('436166e9');
+    const hex = `03${RECORD_HEX.slice(0, 99 * 2)}436166e9${z(28)}${RECORD_HEX.slice(131 * 2)}`; // name at body 99 (L181)
+    goldenFrame(hex, { type: 'CONTACT', ...RECORD, name: 'Caf\ufffd', nameBytes: latin1 });
+    // encode cuts nameBytes to 31 bytes (char[32] + NUL)
+    expect(encodeFrame({ type: 'CONTACT', ...RECORD, nameBytes: new Uint8Array(40).fill(0xe9) }).slice(200, 264)).toBe(
+      `${'e9'.repeat(31)}00`,
+    );
+  });
 
   it('EXPORT_CONTACT: raw advert packet bytes (L1391-1394, L1402-1404)', () => {
     goldenFrame('0b1100aabbcc', { type: 'EXPORT_CONTACT', advertPacket: fromHex('1100aabbcc') });

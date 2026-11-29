@@ -1,7 +1,7 @@
 import { ADV_FLAG, MAX_ADVERT_DATA_SIZE } from '../../constants/packet.js';
 import { ByteWriter } from '../../util/bytes.js';
 import { check } from '../errors.js';
-import { utf8, validUtf8PrefixLength } from '../text.js';
+import { cStringBytes, lossyBytes, utf8, validUtf8PrefixLength } from '../text.js';
 
 /**
  * Advert app_data (AdvertDataBuilder / AdvertDataParser).
@@ -17,6 +17,13 @@ export interface AdvertData {
   feat1?: number;
   feat2?: number;
   name?: string;
+  /**
+   * The raw name bytes (firmware keeps `char _name[]` as bytes: memcpy in, memcpy out —
+   * fw: helpers-AdvertDataHelpers.cpp:24, :62-63). Decode sets it only when the bytes do not survive a UTF-8 round
+   * trip through `name` (e.g. a sender that cut a multi-byte character, or a Latin-1 byte); encode uses it instead
+   * of `utf8(name)`, still cut to its longest valid UTF-8 prefix like AdvertDataBuilder.
+   */
+  nameBytes?: Uint8Array;
 }
 
 export interface DecodedAdvertData extends AdvertData {
@@ -64,8 +71,9 @@ export function encodeAdvertData(d: AdvertData): Uint8Array {
     flags |= ADV_FLAG.HAS_FEATURE2; // fw: helpers-AdvertDataHelpers.cpp:17
     body.u16(d.feat2); // fw: helpers-AdvertDataHelpers.cpp:18
   }
-  if (d.name) {
-    const nameBytes = utf8(d.name);
+  // fw: helpers-AdvertDataHelpers.cpp:20 — `_name && *_name != 0`
+  const nameBytes = d.nameBytes ?? (d.name ? utf8(d.name) : undefined);
+  if (nameBytes && nameBytes.length > 0 && nameBytes[0] !== 0) {
     const i = 1 + body.length;
     const n = validUtf8PrefixLength(nameBytes, MAX_ADVERT_DATA_SIZE - i); // fw: helpers-AdvertDataHelpers.cpp:21
     if (n > 0) {
@@ -104,12 +112,16 @@ export function decodeAdvertData(fullAppData: Uint8Array): DecodedAdvertData {
     out.feat2 = view.getUint16(i, true); // fw: helpers-AdvertDataHelpers.cpp:55
     i += 2;
   }
-  // fw: helpers-AdvertDataHelpers.cpp:58-67 — name is the remainder, used as a C string (stops at NUL).
+  // fw: helpers-AdvertDataHelpers.cpp:58-67 — name is the remainder, memcpy'd raw and used as a C string (stops at
+  // NUL); `hasName()` is `_name[0] != 0` (fw: helpers-AdvertDataHelpers.h:60), a byte test, so a name whose
+  // bytes decode to '' (a lone BOM) still counts — `name` is then '' with `nameBytes` set.
   if (flags & ADV_FLAG.HAS_NAME && appData.length > i) {
-    const raw = appData.subarray(i);
-    const nul = raw.indexOf(0);
-    const name = new TextDecoder().decode(nul >= 0 ? raw.subarray(0, nul) : raw);
-    if (name.length > 0) out.name = name;
+    const raw = cStringBytes(appData.subarray(i));
+    if (raw.length > 0) {
+      out.name = new TextDecoder().decode(raw);
+      const lossy = lossyBytes(raw);
+      if (lossy) out.nameBytes = lossy;
+    }
   }
   out.valid = true;
   return out;

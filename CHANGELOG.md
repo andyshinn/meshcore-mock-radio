@@ -51,6 +51,11 @@ All notable changes to this project are documented here. The format follows
   counts what was left out by type.
 - `TranscriptOptions.collapse` (default `true`) and `formatFrameLogLines(log, opts)` / `formatFrameLogMark` from
   `/vitest`.
+- Raw name bytes alongside the decoded strings, set only when the bytes are not valid UTF-8: `nameBytes` on
+  `ContactRecord` (CONTACT / NEW_ADVERT), `AddUpdateContactCommand`, `SetChannelCommand`, `ChannelInfoFrame`,
+  `SetAdvertNameCommand`, `SelfInfoFrame`, `FloodScope` and `AdvertData`; `commandBytes` on `RunCliCommandCommand`;
+  `replyBytes` on `CliReplyFrame`; `nameBytes` on the `ContactEntry`, `ChannelEntry` and `AdvertPathEntry` state
+  records and `RadioPrefs.nodeNameBytes`. Encoders write the bytes instead of the string, like `textBytes`.
 
 ### Changed
 
@@ -91,6 +96,15 @@ All notable changes to this project are documented here. The format follows
   real contact drops out of GET_CONTACTS. On fw-1.17 the 8 empty slots use up every hash-0x00 peer candidate. When
   every anon slot has been retyped (e.g. by `ADD_UPDATE_CONTACT`), `SEND_ANON_REQ` to an unknown key answers
   ERR TABLE_FULL instead of overwriting a slot.
+- Names keep their raw bytes like firmware, which copies them with memcpy / `StrHelper::strncpy` and echoes them
+  verbatim. The mock decoded them with TextDecoder, so a name that is not valid UTF-8 (a multi-byte character cut at
+  byte 31, or a Latin-1 byte like 0xE9) came back with U+FFFD (EF BF BD) in place of the bytes, and a later cut could
+  leave a stray 0xEF. Affected: inbound advert names in NEW_ADVERT / CONTACT records, SET_ADVERT_NAME and the CLI's
+  `set name` in SELF_INFO and `get name`, SET_CHANNEL in CHANNEL_INFO, ADD_UPDATE_CONTACT in CONTACT, and
+  SET_DEFAULT_FLOOD_SCOPE in DEFAULT_FLOOD_SCOPE. The node name's raw bytes also go into the self advert (cut to their
+  valid UTF-8 prefix, `helpers-AdvertDataHelpers.cpp:21`) and the `"<name>: "` prefix of channel messages. The CLI's
+  `set name` now cuts at 31 bytes like `StrHelper::strncpy`, not at a UTF-8 boundary. An advert whose name bytes decode
+  to an empty string (a lone BOM) is no longer dropped as nameless.
 
 ### Documentation
 

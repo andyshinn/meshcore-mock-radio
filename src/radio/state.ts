@@ -430,9 +430,15 @@ export class RadioState {
   // ---- channels --------------------------------------------------------------------------------
 
   /** Store a channel in a slot (fw: helpers-BaseChatMesh.cpp:933-945). Returns false for a bad index. */
-  setChannel(index: number, ch: Pick<ResolvedChannel, 'name' | 'secret' | 'hash'>): boolean {
+  setChannel(index: number, ch: Pick<ResolvedChannel, 'name' | 'secret' | 'hash'> & { nameBytes?: Uint8Array }): boolean {
     if (!Number.isInteger(index) || index < 0 || index >= this.channels.length) return false;
-    this.channels[index] = { index, name: ch.name, secret: secret32(ch.secret), hash: ch.hash };
+    this.channels[index] = {
+      index,
+      name: ch.name,
+      ...(ch.nameBytes ? { nameBytes: ch.nameBytes.slice() } : {}),
+      secret: secret32(ch.secret),
+      hash: ch.hash,
+    };
     return true;
   }
 
@@ -492,7 +498,14 @@ export class RadioState {
   // ---- advert paths (fw: companion_radio-MyMesh.cpp:370-389, :1893-1910) ------------------------
 
   /** Insert/update: same 7-byte prefix wins, else the slot with the oldest recv_timestamp. */
-  putAdvertPath(publicKey: Uint8Array, name: string, recvTimestamp: number, pathLen: number, path: Uint8Array): void {
+  putAdvertPath(
+    publicKey: Uint8Array,
+    name: string,
+    recvTimestamp: number,
+    pathLen: number,
+    path: Uint8Array,
+    nameBytes?: Uint8Array,
+  ): void {
     const prefix = publicKey.subarray(0, COMPANION_LIMITS.ADVERT_PATH_PREFIX_SIZE);
     let target = this.advertPaths[0] as AdvertPathEntry;
     let oldest = 0xffffffff;
@@ -508,6 +521,8 @@ export class RadioState {
     }
     target.pubkeyPrefix = prefix.slice();
     target.name = name;
+    if (nameBytes) target.nameBytes = nameBytes.slice();
+    else delete target.nameBytes;
     target.recvTimestamp = recvTimestamp;
     target.pathLen = pathLen;
     target.path = path.slice();

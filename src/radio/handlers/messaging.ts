@@ -8,8 +8,9 @@
 import { ERR_CODE } from '../../constants/companion.js';
 import { MAX_TEXT_LEN, OUT_PATH_UNKNOWN, PAYLOAD_TYPE, TXT_TYPE } from '../../constants/packet.js';
 import { composeTextMessage, createGroupDatagram } from '../../mesh/index.js';
+import { cStringBytes, nameBytesOf } from '../../packet/text.js';
 import { companionFeatures } from '../../profiles/index.js';
-import { ByteWriter } from '../../util/bytes.js';
+import { ByteWriter, concatBytes } from '../../util/bytes.js';
 import { builderRawLength, calcDirectTimeoutMillis, calcFloodTimeoutMillis, lookupContact } from '../receive/shared.js';
 import type { HandlerMap } from '../types.js';
 
@@ -18,9 +19,11 @@ const enc = new TextEncoder();
 /**
  * `BaseChatMesh::sendGroupMessage` plaintext (fw: helpers-BaseChatMesh.cpp:518-531): timestamp, TXT_TYPE_PLAIN,
  * `"<sender>: "` then the text bytes, truncated (bytewise, like memcpy) so prefix + text ≤ MAX_TEXT_LEN.
+ * `senderName` may be the raw name bytes (sprintf "%s" copies them unchanged).
  */
-export function groupMessagePlaintext(timestamp: number, senderName: string, text: Uint8Array): Uint8Array {
-  const prefix = enc.encode(`${senderName}: `); // fw: :523-525
+export function groupMessagePlaintext(timestamp: number, senderName: string | Uint8Array, text: Uint8Array): Uint8Array {
+  const name = typeof senderName === 'string' ? enc.encode(senderName) : cStringBytes(senderName);
+  const prefix = concatBytes(name, enc.encode(': ')); // fw: :523-525
   let textLen = text.length;
   if (textLen + prefix.length > MAX_TEXT_LEN) textLen = Math.max(0, MAX_TEXT_LEN - prefix.length); // fw: :527
   return new ByteWriter(5 + prefix.length + textLen)
@@ -101,7 +104,11 @@ export const handlers: HandlerMap = {
       ? createGroupDatagram(
           PAYLOAD_TYPE.GRP_TXT,
           channel,
-          groupMessagePlaintext(cmd.timestamp, ctx.state.prefs.nodeName, cmd.textBytes ?? enc.encode(cmd.text)), // raw, fw: :527-528
+          groupMessagePlaintext(
+            cmd.timestamp,
+            nameBytesOf(ctx.state.prefs.nodeName, ctx.state.prefs.nodeNameBytes), // raw node_name, fw: :523
+            cmd.textBytes ?? enc.encode(cmd.text), // raw, fw: :527-528
+          ),
         )
       : undefined;
     if (!pkt) {

@@ -34,7 +34,7 @@ import {
 } from '../../mesh/index.js';
 import type { Packet } from '../../packet/packet.js';
 import { companionFeatures } from '../../profiles/index.js';
-import { ByteWriter } from '../../util/bytes.js';
+import { ByteWriter, concatBytes } from '../../util/bytes.js';
 import { runCompanionCli } from '../cli.js';
 import type { RadioContext } from '../context.js';
 import { selfTelemetry } from '../receive/remote.js';
@@ -402,9 +402,15 @@ export const handlers: HandlerMap = {
    * `reboot` reboots before any reply is written (`board.reboot()` does not return).
    */
   RUN_CLI_COMMAND: (cmd, ctx) => {
-    const r = runCompanionCli(ctx, cmd.command, 0); // fw: :1125 handleCommand(text, 0, reply_buf)
+    const r = runCompanionCli(ctx, cmd.command, 0, cmd.commandBytes); // fw: :1125 handleCommand(text, 0, reply_buf)
     if (r.rebooted) return;
     const reply = r.handled ? r.reply : `${r.reply}Unknown command`; // fw: :1126
-    ctx.reply({ type: 'CLI_REPLY', reply }); // fw: :1128-1130
+    if (r.replyBytes) {
+      // raw reply_buf bytes (e.g. `get name` of a non-UTF-8 node name), fw: :1128-1130 memcpy
+      const replyBytes = r.handled ? r.replyBytes : concatBytes(r.replyBytes, enc.encode('Unknown command'));
+      ctx.reply({ type: 'CLI_REPLY', reply, replyBytes });
+    } else {
+      ctx.reply({ type: 'CLI_REPLY', reply }); // fw: :1128-1130
+    }
   },
 };

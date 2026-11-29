@@ -17,6 +17,7 @@ import {
   blankContact,
   contactRecord,
   lookupContact,
+  nodeNameBytes,
   removeContactEntry,
   toE6,
 } from '../receive/shared.js';
@@ -36,6 +37,7 @@ export function buildSelfAdvert(ctx: RadioContext): Packet | undefined {
   return createSelfAdvert(ctx.identity, {
     advType: ADV_TYPE.CHAT,
     name: prefs.nodeName,
+    ...nodeNameBytes(prefs), // raw node_name bytes (fw: helpers-BaseChatMesh.cpp:25)
     ...(prefs.advertLocPolicy === ADVERT_LOC.NONE ? {} : { location: { lat: prefs.nodeLat, lon: prefs.nodeLon } }),
     timestamp: ctx.rtc.now(),
   });
@@ -110,7 +112,9 @@ export const handlers: HandlerMap = {
       c.flags = cmd.flags; // fw: :200
       c.outPathLen = cmd.outPathLen; // fw: :201
       c.outPath = outPathFrom(cmd.outPathLen, cmd.outPath); // fw: :202-203
-      c.name = cmd.name; // fw: :204-205
+      c.name = cmd.name; // fw: :204-205 — memcpy: the raw bytes are kept (and echoed by CONTACT)
+      if (cmd.nameBytes) c.nameBytes = cmd.nameBytes.slice();
+      else delete c.nameBytes;
       c.lastAdvertTimestamp = cmd.lastAdvertTimestamp >>> 0; // fw: :206-207
       if (cmd.lat !== undefined && cmd.lon !== undefined) {
         c.gpsLatE6 = toE6(cmd.lat); // fw: :208-212
