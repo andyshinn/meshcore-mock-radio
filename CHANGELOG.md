@@ -50,6 +50,9 @@ All notable changes to this project are documented here. The format follows
 - Repeater `clear stats` no longer zeroes `last_rssi` / `last_snr` in `stats-radio` and GET_STATUS. Firmware resets only
   the packet and error counters; the last RSSI/SNR are read from the radio (upstream `RadioLibWrappers.h:71`). A reboot
   still clears them.
+- Companion FACTORY_RESET also restores the CLI-only prefs (`tz.offset`, `cad`, `int.thresh`, `agc.reset.interval`,
+  `radio.rxgain`, `radio.fem.rxgain` / `txgain`) to their defaults. Firmware formats the filesystem, so every NodePrefs
+  field comes back as the constructor default; these values survived the reset before.
 
 ### Documentation
 
