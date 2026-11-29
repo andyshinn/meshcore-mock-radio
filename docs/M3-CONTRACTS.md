@@ -452,8 +452,9 @@ cmp:1581) (room: + `sync_since`); `createAnonDatagram`; flood (scope auto) when 
 
 ### 5.2 State additions (src/radio/state.ts, implemented)
 
-`clearPendingReqs()` (cmp.h:192-194) and `allocateAnonContact(publicKey, rtcSecs): ContactEntry` (bcm:72-85,
-882-890: append while < MAX_ANON_CONTACTS 8, else overwrite the oldest `lastmod`). `pending`, `connections`
+`clearPendingReqs()` (cmp.h:192-194) and `allocateAnonContact(publicKey, rtcSecs): ContactEntry | undefined` (bcm:75-86,
+882-890: overwrite the reserved slot of type NONE with the oldest `lastmod`, the free all-zero slots first; none of
+type NONE → undefined, and SEND_ANON_REQ answers ERR TABLE_FULL, cmp:1626-1627). `pending`, `connections`
 (`startConnection` / `stopConnection` / `hasConnectionTo`) exist from M2. radio-remote may add helpers (additive).
 
 ### 5.3 Receivers (`receive/remote.ts`)

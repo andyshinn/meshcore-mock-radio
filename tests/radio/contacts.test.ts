@@ -63,7 +63,7 @@ describe('GET_CONTACTS (fw: companion_radio-MyMesh.cpp:1238-1258, :2392-2409)', 
       contact(bob, { name: 'B', lastmod: 300 }),
       contact(carol, { name: 'C', lastmod: 200 }),
     );
-    h.state.anonContacts.push(contact(createIdentity(prng.fork('anon')), { type: ADV_TYPE.NONE, lastmod: 999 }));
+    h.state.anonContacts[0] = contact(createIdentity(prng.fork('anon')), { type: ADV_TYPE.NONE, lastmod: 999 });
     run(h, { type: 'GET_CONTACTS', since: 150 });
     expect(h.replies.map((r) => r.type)).toEqual(['CONTACTS_START', 'CONTACT', 'CONTACT', 'END_OF_CONTACTS']);
     expect(h.replies[0]).toEqual({ type: 'CONTACTS_START', totalCount: 3 });
@@ -216,7 +216,8 @@ describe('ADD_UPDATE_CONTACT (fw: companion_radio-MyMesh.cpp:1328-1348, :194-217
     const h = makeTestContext();
     run(h, { ...base, advType: ADV_TYPE.NONE, publicKey: alice.publicKey });
     expect(h.state.contacts).toEqual([]);
-    expect(h.state.anonContacts).toHaveLength(1);
+    expect(h.state.anonContacts[0]?.publicKey).toEqual(alice.publicKey); // the first free (all-zero) reserved slot
+    expect(h.state.anonContacts.slice(1)).toEqual(RadioState.emptyAnonSlots().slice(1));
     // still found by key lookups (firmware scans the anon slots too)
     run(h, { type: 'GET_CONTACT_BY_KEY', publicKey: alice.publicKey });
     expect(h.replies[1]).toMatchObject({ type: 'CONTACT', advType: ADV_TYPE.NONE });
@@ -254,6 +255,104 @@ describe('ADD_UPDATE_CONTACT (fw: companion_radio-MyMesh.cpp:1328-1348, :194-217
     // every anon slot holds a non-NONE type → NULL (fw: :105)
     for (const c of h.state.anonContacts) c.type = ADV_TYPE.CHAT;
     expect(allocateContactSlot(h.ctx, anon(10, 0), true)).toBeUndefined();
+  });
+});
+
+describe('reserved anon slots (fw: helpers-BaseChatMesh.h:97-100 resetContacts)', () => {
+  const ZERO_KEY = new Uint8Array(32);
+  /** The CONTACT record of a memset-zero `ContactInfo` (fw: companion_radio-MyMesh.cpp:171-191). */
+  const ZERO_CONTACT = {
+    type: 'CONTACT',
+    publicKey: ZERO_KEY,
+    advType: ADV_TYPE.NONE,
+    flags: 0,
+    outPathLen: 0,
+    outPath: new Uint8Array(0),
+    name: '',
+    lastAdvertTimestamp: 0,
+    lat: 0,
+    lon: 0,
+    lastmod: 0,
+  };
+  const addBase = (id: { publicKey: Uint8Array }) => ({
+    type: 'ADD_UPDATE_CONTACT' as const,
+    publicKey: id.publicKey,
+    advType: ADV_TYPE.CHAT,
+    flags: 0,
+    outPathLen: OUT_PATH_UNKNOWN,
+    outPath: new Uint8Array(0),
+    name: 'x',
+    lastAdvertTimestamp: 0,
+  });
+
+  it('all 8 exist from boot as all-zero type-NONE records, outside GET_CONTACTS', () => {
+    const h = makeTestContext();
+    expect(h.state.anonContacts).toHaveLength(COMPANION_LIMITS.MAX_ANON_CONTACTS);
+    expect(h.state.anonContacts.every((c) => c.type === ADV_TYPE.NONE && c.publicKey.every((b) => b === 0))).toBe(true);
+    run(h, { type: 'GET_CONTACTS' });
+    expect(h.replies[0]).toEqual({ type: 'CONTACTS_START', totalCount: 0 }); // num_contacts - MAX_ANON_CONTACTS (fw: .h:177)
+  });
+
+  it('GET_CONTACT_BY_KEY(32 zero bytes) → the all-zero CONTACT of slot 0 (lookupContactByPubKey scans every slot, fw: helpers-BaseChatMesh.cpp:874-880)', () => {
+    const h = makeTestContext();
+    run(h, { type: 'GET_CONTACT_BY_KEY', publicKey: ZERO_KEY });
+    expect(h.replies).toEqual([ZERO_CONTACT]);
+  });
+
+  it('SHARE_CONTACT(zeros) finds slot 0 but it has no stored advert → ERR TABLE_FULL (fw: companion_radio-MyMesh.cpp:1361-1366)', () => {
+    const h = makeTestContext();
+    run(h, { type: 'SHARE_CONTACT', publicKey: ZERO_KEY });
+    expect(h.replies).toEqual([{ type: 'ERR', errCode: ERR_CODE.TABLE_FULL }]);
+  });
+
+  it('REMOVE_CONTACT(zeros) → OK and the shift pulls the first real contact into slot 7, out of GET_CONTACTS (fw: helpers-BaseChatMesh.cpp:892-906, :975-976)', () => {
+    const h = makeTestContext();
+    h.state.contacts.push(contact(alice, { name: 'A', lastmod: 1 }), contact(bob, { name: 'B', lastmod: 2 }));
+    run(h, { type: 'REMOVE_CONTACT', publicKey: ZERO_KEY });
+    expect(h.replies).toEqual([{ type: 'OK' }]);
+    expect(h.state.anonContacts[7]?.name).toBe('A');
+    h.replies.length = 0;
+    run(h, { type: 'GET_CONTACTS' });
+    expect(h.replies).toEqual([
+      { type: 'CONTACTS_START', totalCount: 1 },
+      expect.objectContaining({ type: 'CONTACT', name: 'B' }),
+      { type: 'END_OF_CONTACTS', mostRecentLastmod: 2 },
+    ]);
+    // still a contact for key lookups
+    h.replies.length = 0;
+    run(h, { type: 'GET_CONTACT_BY_KEY', publicKey: alice.publicKey });
+    expect(h.replies[0]).toMatchObject({ type: 'CONTACT', name: 'A' });
+    // it is saved (type != NONE, fw: companion_radio-MyMesh.cpp:2065-2067) and reloaded at the end on the next boot
+    h.state.resetContacts();
+    expect(h.state.anonContacts).toEqual(RadioState.emptyAnonSlots());
+    expect(h.state.contacts.map((c) => c.name)).toEqual(['A', 'B']);
+  });
+
+  it('REMOVE_CONTACT(zeros) with no real contacts: 8 × OK, then NOT_FOUND; the count wraps as uint32 (fw: helpers-BaseChatMesh.h:177)', () => {
+    const h = makeTestContext();
+    for (let i = 0; i < 9; i++) run(h, { type: 'REMOVE_CONTACT', publicKey: ZERO_KEY });
+    expect(h.replies).toEqual([...Array(8).fill({ type: 'OK' }), { type: 'ERR', errCode: ERR_CODE.NOT_FOUND }]);
+    h.replies.length = 0;
+    run(h, { type: 'GET_CONTACTS' });
+    expect(h.replies[0]).toEqual({ type: 'CONTACTS_START', totalCount: 0xffffffff - 7 }); // 0 - 8
+    // a new contact now lands in a reserved position (`contacts[num_contacts++]`, fw: helpers-BaseChatMesh.cpp:88-89)
+    h.replies.length = 0;
+    run(h, addBase(alice));
+    expect(h.replies).toEqual([{ type: 'OK' }]);
+    expect(h.state.anonContacts.map((c) => c.publicKey)).toEqual([alice.publicKey]);
+    expect(h.state.contacts).toEqual([]);
+  });
+
+  it('ADD_UPDATE_CONTACT(zeros) updates slot 0 in place (found by lookup), so it is no longer free (fw: companion_radio-MyMesh.cpp:1328-1336)', () => {
+    const h = makeTestContext();
+    run(h, { ...addBase({ publicKey: ZERO_KEY }), name: 'Zero' });
+    expect(h.replies).toEqual([{ type: 'OK' }]);
+    expect(h.state.anonContacts[0]).toMatchObject({ name: 'Zero', type: ADV_TYPE.CHAT });
+    expect(h.state.contacts).toEqual([]);
+    // the next transient allocation skips it (type != NONE, fw: helpers-BaseChatMesh.cpp:78)
+    const anon = RadioState.newContact(alice.publicKey.slice(), { type: ADV_TYPE.NONE, lastmod: 5 });
+    expect(h.state.allocateTransientSlot(anon)).toBe(anon);
+    expect(h.state.anonContacts[1]).toBe(anon);
   });
 });
 

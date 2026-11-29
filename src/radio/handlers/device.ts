@@ -43,7 +43,7 @@ function factoryDefaults(ctx: RadioContext): void {
   ctx.setIdentity(id);
   s.prefs = defaultRadioPrefs(id.publicKey); // fw: :913-935 defaults, :962-965 hex name
   s.contacts = []; // fw: :999-1000 resetContacts(), nothing to load
-  s.anonContacts = [];
+  s.resetContacts();
   s.channels = s.channels.map((_, index) => ({ index, name: '', secret: new Uint8Array(LIM.PUB_KEY_SIZE), hash: 0 }));
   // fw: :1002 addChannel("Public", PUBLIC_GROUP_PSK)
   s.setChannel(0, { name: PUBLIC_CHANNEL.name, secret: PUBLIC_CHANNEL.secret, hash: channelHash(PUBLIC_CHANNEL.secret) });
@@ -265,8 +265,8 @@ export const handlers: HandlerMap = {
     // fw: :1548-1549 resetContacts() + loadContacts() — invalidates the cached ECDH secrets of the stored
     // contacts, and resetContacts() memsets the MAX_ANON_CONTACTS transient slots (fw: helpers-BaseChatMesh.h:97-100),
     // which are never saved (save_filter skips ADV_TYPE_NONE, fw: companion_radio-MyMesh.cpp:2066-2068): they are gone.
+    ctx.state.resetContacts();
     for (const c of ctx.state.contacts) c.sharedSecret = undefined;
-    ctx.state.anonContacts = [];
   },
 
   // fw: companion_radio-MyMesh.cpp:1741-1747

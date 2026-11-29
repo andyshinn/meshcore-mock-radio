@@ -322,7 +322,8 @@ fw: helpers-BaseChatMesh.cpp:243-249), `signedTextAck`, `resolveChannel(ChannelI
 Fields: `profile`, `limits {maxContacts, maxGroupChannels, offlineQueueSize}`, `prefs: RadioPrefs` (NodePrefs
 subset, defaults from `defaultRadioPrefs(pub)`: name = uppercase hex of pub[0..4], 915 MHz/250 kHz/SF10/CR5,
 20 dBm, airtime 1.0, tx delay 0.5, direct 0.2, client repeat off), `battery`, `contacts: ContactEntry[]` (real
-contacts only; `anonContacts` reserved for M3), `channels: ChannelEntry[]` (fixed size, empty name = free, 32-byte
+contacts only, firmware `contacts[8..]`; `anonContacts` holds the 8 reserved slots `contacts[0..8)`, all-zero type
+NONE records from boot, which `contactTable` / `lookupContact` / `searchPeersByHash` scan first), `channels: ChannelEntry[]` (fixed size, empty name = free, 32-byte
 secret), `offlineQueue: Uint8Array[]`, `expectedAcks` (8, circular) + `nextAckIdx`, `advertPaths` (16),
 `pending {login,status,telemetry,discovery,req}`, `appTargetVer` (0 at boot), `sendScope`, `sendUnscoped`,
 `customVars`, `signData`, `errFlags`. The radio **identity** lives on the node (`ctx.identity`), the **RTC** on the

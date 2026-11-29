@@ -101,10 +101,18 @@ export class RadioState {
   prefs: RadioPrefs;
   battery: BatteryInfo;
 
-  /** Real contacts (excludes the MAX_ANON_CONTACTS reserved slots), firmware table order. */
+  /**
+   * Real contacts: firmware `contacts[MAX_ANON_CONTACTS..num_contacts)`, table order. Together with `anonContacts` this
+   * is the firmware table `[...anonContacts, ...contacts]` (see `contactTable`).
+   */
   contacts: ContactEntry[] = [];
-  /** M3: transient ANON_REQ slots (fw: helpers-BaseChatMesh.h:41, 97-100). Searched before `contacts`. */
-  anonContacts: ContactEntry[] = [];
+  /**
+   * The reserved `contacts[0..MAX_ANON_CONTACTS)` slots (fw: helpers-BaseChatMesh.h:41, :97-100). `resetContacts()`
+   * memsets all 8 and counts them in `num_contacts`, so they always exist: a free slot is an all-zero record of type
+   * ADV_TYPE.NONE (`emptyContactSlot`) that key lookups and `searchPeersByHash` match like any other. Normally exactly
+   * MAX_ANON_CONTACTS long; `removeContact` shifting the table can shorten it or pull a real contact in (see there).
+   */
+  anonContacts: ContactEntry[] = RadioState.emptyAnonSlots();
   /** Fixed-size channel table; empty slot = name ''. */
   channels: ChannelEntry[];
   /** Encoded frames waiting for SYNC_NEXT_MESSAGE (fw: companion_radio-MyMesh.h:271-272). */
@@ -177,7 +185,7 @@ export class RadioState {
    * Reboot: drop everything the firmware keeps only in RAM (fw: companion_radio-MyMesh.cpp:897-912 ctor —
    * offline queue, app_target_ver, pending requests, ACK table, sign buffer, advert paths, send scope;
    * helpers-BaseChatMesh connections; Dispatcher air-time counters). Contacts, channels, prefs and custom vars
-   * persist (flash). `now` = world-clock ms of the boot.
+   * persist (flash); the reserved anon slots are memset again (`resetContacts`). `now` = world-clock ms of the boot.
    */
   resetVolatile(now: number): void {
     this.offlineQueue = [];
@@ -194,7 +202,7 @@ export class RadioState {
     this.sendScope = null;
     this.sendUnscoped = false;
     this.connections = this.connections.map(emptyConnection);
-    this.anonContacts = [];
+    this.resetContacts();
     this.errFlags = 0;
     this.txAirMs = 0;
     this.rxAirMs = 0;
@@ -251,44 +259,115 @@ export class RadioState {
 
   /**
    * `addContact(anon)` for a transient ANON_REQ recipient (fw: companion_radio-MyMesh.cpp:1603-1611,
-   * helpers-BaseChatMesh.cpp:72-85 `allocateContactSlot(true)`, :882-890): the record gets `type` ADV_TYPE.NONE,
-   * `outPathLen` 0 (zero-hop direct) and `lastmod` = `rtcSecs`. While fewer than MAX_ANON_CONTACTS (8) slots are in
-   * use a new one is appended; otherwise the slot with the oldest `lastmod` is overwritten (no CONTACT_DELETED).
-   * Returns the stored record (searched by `searchPeersByHash` before real contacts).
+   * helpers-BaseChatMesh.cpp:882-890): the record gets `type` ADV_TYPE.NONE, `outPathLen` 0 (zero-hop direct) and
+   * `lastmod` = `rtcSecs`, stored by `allocateTransientSlot`. Returns the stored record, or undefined when no anon slot
+   * is of type NONE (the companion then answers ERR TABLE_FULL, fw: companion_radio-MyMesh.cpp:1626-1627).
    */
-  allocateAnonContact(publicKey: Uint8Array, rtcSecs: number): ContactEntry {
+  allocateAnonContact(publicKey: Uint8Array, rtcSecs: number): ContactEntry | undefined {
     const entry = RadioState.newContact(publicKey.slice(0, PUB_KEY_SIZE), { type: 0, outPathLen: 0, lastmod: rtcSecs });
-    if (this.anonContacts.length < COMPANION_LIMITS.MAX_ANON_CONTACTS) {
-      this.anonContacts.push(entry);
-      return entry;
+    return this.allocateTransientSlot(entry);
+  }
+
+  /**
+   * `allocateContactSlot(true)` + store (fw: helpers-BaseChatMesh.cpp:75-86): the anon slot of type ADV_TYPE.NONE with
+   * the smallest `lastmod` (strict `<`, so the first wins on ties; a free all-zero slot has lastmod 0) is overwritten in
+   * place with `entry`; no CONTACT_DELETED (fw: :84). Slots of any other type are never taken: when every anon slot
+   * has been retyped (e.g. by ADD_UPDATE_CONTACT), returns undefined (fw: :105).
+   */
+  allocateTransientSlot(entry: ContactEntry): ContactEntry | undefined {
+    let oldestIdx = -1;
+    let oldest = 0xffffffff;
+    for (const [i, c] of this.anonContacts.entries()) {
+      if (c.type === 0 && c.lastmod < oldest) {
+        oldest = c.lastmod;
+        oldestIdx = i;
+      }
     }
-    let oldest = 0;
-    for (let i = 1; i < this.anonContacts.length; i++) {
-      if ((this.anonContacts[i] as ContactEntry).lastmod < (this.anonContacts[oldest] as ContactEntry).lastmod) oldest = i;
-    }
-    this.anonContacts[oldest] = entry;
+    if (oldestIdx < 0) return undefined;
+    this.anonContacts[oldestIdx] = entry;
     return entry;
+  }
+
+  /**
+   * `allocateContactSlot(false)` append (fw: helpers-BaseChatMesh.cpp:88-89 `&contacts[num_contacts++]`). The caller
+   * checks `contactsFull` first. Normally this is `contacts.push`; only after `removeContact` shifted the table below
+   * MAX_ANON_CONTACTS does the new record land in a reserved slot (hidden from GET_CONTACTS, like firmware).
+   */
+  appendContact(entry: ContactEntry): ContactEntry {
+    if (this.anonContacts.length < COMPANION_LIMITS.MAX_ANON_CONTACTS) this.anonContacts.push(entry);
+    else this.contacts.push(entry);
+    return entry;
+  }
+
+  /**
+   * `resetContacts()` + `loadContacts()` (fw: helpers-BaseChatMesh.h:97-100; companion_radio-MyMesh.cpp:999-1000 boot,
+   * :1548-1549 IMPORT_PRIVATE_KEY): the 8 reserved slots are memset again. Saved contacts are every table entry whose
+   * type is not NONE (save_filter, fw: companion_radio-MyMesh.cpp:2065-2067), so a real contact that a table shift had
+   * moved into a reserved slot is reloaded at the end of `contacts` (loadContacts → addContact appends).
+   */
+  resetContacts(): void {
+    const carried = this.anonContacts.filter((c) => c.type !== 0);
+    this.anonContacts = RadioState.emptyAnonSlots();
+    if (carried.length > 0) this.contacts = [...carried, ...this.contacts];
   }
 
   // ---- contacts --------------------------------------------------------------------------------
 
-  /** `lookupContactByPubKey(key, prefixLen)` (fw: helpers-BaseChatMesh.cpp:874-880). Searches real contacts only. */
+  /**
+   * Firmware `contacts[0..num_contacts)`: the reserved anon slots, then the real contacts. Every BaseChatMesh scan
+   * (`lookupContactByPubKey`, `searchPeersByHash`, the advert lookup) walks this whole table. A fresh array.
+   */
+  get contactTable(): ContactEntry[] {
+    return [...this.anonContacts, ...this.contacts];
+  }
+
+  /** `getNumContacts()` = `num_contacts - MAX_ANON_CONTACTS` (fw: helpers-BaseChatMesh.h:177); negative after a shift. */
+  get numContacts(): number {
+    return this.anonContacts.length + this.contacts.length - COMPANION_LIMITS.MAX_ANON_CONTACTS;
+  }
+
+  /**
+   * `lookupContactByPubKey(key, prefixLen)` restricted to the real contacts (fw: helpers-BaseChatMesh.cpp:874-880 scans
+   * the reserved slots too: use `lookupContact` in src/radio/receive/shared.ts for firmware lookups).
+   */
   findContact(key: Uint8Array, prefixLen: number = PUB_KEY_SIZE): ContactEntry | undefined {
     const prefix = key.subarray(0, prefixLen);
     return this.contacts.find((c) => hasPrefix(c.publicKey, prefix));
   }
 
-  /** Remove by identity (fw: helpers-BaseChatMesh.cpp:892-909 shifts the table). Returns whether it existed. */
+  /**
+   * `removeContact` (fw: helpers-BaseChatMesh.cpp:892-906): the first table entry with the same 32-byte key is removed
+   * and every later entry shifts down one. Removing a reserved slot therefore pulls the first real contact into slot 7,
+   * where the ContactsIterator (fw: :975-976) no longer reports it. Returns whether it existed.
+   */
   removeContact(entry: ContactEntry): boolean {
-    const i = this.contacts.indexOf(entry);
+    const key = entry.publicKey;
+    const ai = this.anonContacts.findIndex((c) => bytesEqual(c.publicKey, key));
+    if (ai >= 0) {
+      this.anonContacts.splice(ai, 1);
+      const shifted = this.contacts.shift();
+      if (shifted) this.anonContacts.push(shifted);
+      return true;
+    }
+    const i = this.contacts.findIndex((c) => bytesEqual(c.publicKey, key));
     if (i < 0) return false;
     this.contacts.splice(i, 1);
     return true;
   }
 
-  /** True when no more contacts fit (`num_contacts >= MAX_ANON_CONTACTS + MAX_CONTACTS`). */
+  /** True when no more contacts fit (`num_contacts >= MAX_ANON_CONTACTS + MAX_CONTACTS`, fw: helpers-BaseChatMesh.cpp:88). */
   get contactsFull(): boolean {
-    return this.contacts.length >= this.limits.maxContacts;
+    return this.anonContacts.length + this.contacts.length >= COMPANION_LIMITS.MAX_ANON_CONTACTS + this.limits.maxContacts;
+  }
+
+  /** A memset-zero `ContactInfo` (fw: helpers-BaseChatMesh.h:98): zero key, type NONE, out_path_len 0, lastmod 0. */
+  static emptyContactSlot(): ContactEntry {
+    return RadioState.newContact(new Uint8Array(PUB_KEY_SIZE), { outPathLen: 0 });
+  }
+
+  /** MAX_ANON_CONTACTS fresh `emptyContactSlot()`s. */
+  static emptyAnonSlots(): ContactEntry[] {
+    return Array.from({ length: COMPANION_LIMITS.MAX_ANON_CONTACTS }, RadioState.emptyContactSlot);
   }
 
   /** A fresh contact record with firmware zero/unknown defaults. */

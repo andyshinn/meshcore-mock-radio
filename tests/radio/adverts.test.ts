@@ -225,9 +225,9 @@ describe('advert receiver (manual add / limits)', () => {
 
   it('a contact known only via a transient anon slot is re-added normally (fw: :151-154)', () => {
     const h = makeTestContext();
-    h.state.anonContacts.push(RadioState.newContact(alice.publicKey, { type: ADV_TYPE.NONE }));
+    h.state.anonContacts[0] = RadioState.newContact(alice.publicKey, { type: ADV_TYPE.NONE });
     hear(h, alice);
-    expect(h.state.anonContacts).toEqual([]);
+    expect(h.state.anonContacts).toEqual(RadioState.emptyAnonSlots()); // memset back to a free reserved slot
     expect(h.state.contacts).toHaveLength(1);
     expect(h.pushes.map((p) => p.type)).toEqual(['ADVERT']);
   });
