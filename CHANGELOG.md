@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-11-29
+
 ### Added
 
 - `relays` on `ReceivedText` and `ReceivedChannelText` (companion `messages` / `channelMessages` and their events):
@@ -115,6 +117,21 @@ All notable changes to this project are documented here. The format follows
   nothing (§5.2 said it refreshes the login). Fixed stale `Mesh.cpp` line citations, and noted on the sensor advert that
   an unset location is omitted where firmware sends 0,0 (the repeater already documented this).
 
+## [0.1.1] - 2026-11-29
+
+No library changes since 0.1.0. This is the first release published from CI through npm trusted publishing (OIDC),
+with a provenance attestation.
+
+### Fixed
+
+- CI: the post-release job that bumps `main` to the next `-dev.0` version no longer fails pnpm's clean-tree check
+  after its first `pnpm version` call.
+
+### Documentation
+
+- README: release steps (changelog, GitHub Release, what CI does, verification, one-time trusted-publisher setup) and
+  a "Vibe Coded" section with AI disclaimers.
+
 ## [0.1.0] - 2026-11-29
 
 First release. MeshCore firmware v1.18.0 is the reference (vendored under docs/firmware, cited `// fw: file:line`).
@@ -170,5 +187,7 @@ First release. MeshCore firmware v1.18.0 is the reference (vendored under docs/f
 
 - CI on Node 22 and 24: lint, typecheck, test, build, pack smoke test and publish dry run; npm publishing from GitHub Releases with provenance.
 
-[Unreleased]: https://github.com/andyshinn/meshcore-mock-radio/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/andyshinn/meshcore-mock-radio/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/andyshinn/meshcore-mock-radio/compare/v0.1.1...v0.1.2
+[0.1.1]: https://github.com/andyshinn/meshcore-mock-radio/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/andyshinn/meshcore-mock-radio/releases/tag/v0.1.0
