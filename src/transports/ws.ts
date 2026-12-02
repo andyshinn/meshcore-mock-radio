@@ -266,8 +266,8 @@ function hostForUrl(host: string): string {
  *
  * Contract (mirrors `listenTcp`): each accepted upgrade → a `ClientConnection` (`link.allocConnectionId('ws')`),
  * `link.attach`; frames → `link.handleFrame` sequenced per connection (`dropNextIn` drops →
- * `link.handleDroppedFrame`; `dropNext` drops and disconnect discards → the `write` caller's `onDropped`); a rejected `handleFrame` is appended to
- * `handle.errors` and closes that connection (code 1011). Client close → `link.detach` once. `faults.refuse` →
+ * `link.handleDroppedFrame`; `dropNext` drops and disconnect discards → the `write` caller's `onDropped`); a
+ * rejected `handleFrame` is appended to `handle.errors` and closes that connection (code 1011). Client close → `link.detach` once. `faults.refuse` →
  * HTTP 503; a `path` mismatch → HTTP 404; plain HTTP requests → 426. `handle.close()` stops listening, sends every
  * connection a 1001 close frame and then ends and destroys its socket without waiting for the peer's close reply; a
  * socket with a backlog the peer is not reading (`writableNeedDrain`) is destroyed at once (that peer loses the 1001

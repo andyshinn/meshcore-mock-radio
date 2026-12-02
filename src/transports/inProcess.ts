@@ -23,8 +23,8 @@ const NOT_CONNECTED = 'in-process transport: not connected';
  *   src/helpers/nrf52/SerialBLEInterface.cpp:387-393 @ companion-v1.18.0); either way `send` still resolves.
  *   A frame dropped by `faults.dropNextIn` goes to `link.handleDroppedFrame` (logged, never dispatched) instead.
  *   Otherwise calls `link.handleFrame(bytes.slice(), conn)` and resolves after it resolves AND after every frame
- *   written meanwhile (without `delay`) has been handed to `onData` — so `await t.send(x)` returns with the replies already delivered. Sends are processed one at a
- *   time in call order, even when not awaited.
+ *   written meanwhile (without `delay`) has been handed to `onData` — so `await t.send(x)` returns with the replies
+ *   already delivered. Sends are processed one at a time in call order, even when not awaited.
  * - Radio → client frames are delivered in FIFO order via `queueMicrotask` (never synchronously inside
  *   `ClientConnection.write`), each as its own `Uint8Array` copy. With `faults.delay` they are delivered
  *   via `link.clock.setTimeout`, still FIFO (an undelayed frame waits behind a delayed one). Frames written
