@@ -642,7 +642,8 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
   /**
    * Encode (if needed), drop with a warning when > MAX_FRAME_SIZE (fw: helpers-ArduinoSerialInterface.cpp:25-28),
    * write to every open target, then log. A target whose transport drops the frame is listed in the entry's
-   * `dropped`: before the entry is logged for a synchronous fault drop, added to it later for a discard.
+   * `dropped`: before the entry is logged for a synchronous fault drop, added to it later for a discard or a
+   * `cutNext` cut (which also goes in `cut`, with the byte count).
    */
   private writeFrame(frame: Frame | Uint8Array, targets: readonly ClientConnection[]): void {
     const codec = this.codecContext();
@@ -667,11 +668,15 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
         ? this.replyFault
         : undefined;
     const dropped: string[] = [];
+    const cut: { conn: string; bytes: number }[] = [];
     let entry: FrameLogEntry | undefined;
-    const onDropped = (id: string) => () => {
+    const onDropped = (id: string) => (cutAfter?: number) => {
       if (entry !== undefined && entry.dropped === undefined) entry.dropped = [];
       const list = entry?.dropped ?? dropped;
       if (!list.includes(id)) list.push(id);
+      if (cutAfter === undefined) return;
+      if (entry !== undefined && entry.cut === undefined) entry.cut = [];
+      (entry?.cut ?? cut).push({ conn: id, bytes: cutAfter });
     };
     // Transports never deliver or re-enter the radio inside `write`, so logging after it keeps the log in order.
     for (const c of open) c.write(bytes, c === rf?.conn ? rf.fault : undefined, onDropped(c.id));
@@ -684,6 +689,7 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
       conns: open.map((c) => c.id),
       ...(rf !== undefined ? { fault: rf.fault } : {}),
       ...(dropped.length > 0 ? { dropped } : {}),
+      ...(cut.length > 0 ? { cut } : {}),
     });
   }
 

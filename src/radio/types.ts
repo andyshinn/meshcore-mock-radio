@@ -212,6 +212,11 @@ export interface FrameLogEntry {
    * logged here but was never dispatched.
    */
   dropped?: string[];
+  /**
+   * 'out' only: connections whose copy a `faults.cutNext` cut short, with the framed bytes the client did get. Each
+   * connection is also in `dropped` (the client never got the frame whole). Set after the write, like a late discard.
+   */
+  cut?: { conn: string; bytes: number }[];
 }
 
 // ---------------------------------------------------------------------------------------------

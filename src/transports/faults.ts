@@ -9,7 +9,7 @@ import type { Clock, TimerHandle } from '../clock/types.js';
 import type { Command } from '../codec/index.js';
 import { canonicalCmdName } from '../constants/companion.js';
 import { matchesPartial } from '../testing/expect.js';
-import type { FaultSettings, Faults, ReplyFault } from './types.js';
+import type { FaultSettings, Faults, OnDropped, ReplyFault } from './types.js';
 
 function count(n: number | undefined): number {
   return n !== undefined && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
@@ -53,6 +53,7 @@ export function createFaults(init: FaultSettings | undefined, disconnect: () => 
     dropNextIn: count(s.dropNextIn),
     delay: s.delay ?? 0,
     splitWrites: count(s.splitWrites),
+    cutNext: count(s.cutNext),
     refuse: s.refuse === true,
     replyTo(command: string, fault: ReplyFault, where?: unknown): () => void {
       const type = canonicalCmdName(command);
@@ -70,6 +71,7 @@ export function createFaults(init: FaultSettings | undefined, disconnect: () => 
       this.dropNextIn = 0;
       this.delay = 0;
       this.splitWrites = 0;
+      this.cutNext = 0;
       this.refuse = false;
       replies.length = 0;
     },
@@ -117,6 +119,7 @@ export function connectionSettings(listener: Faults): FaultSettings {
     dropNextIn: listener.dropNextIn,
     delay: listener.delay,
     splitWrites: listener.splitWrites,
+    cutNext: listener.cutNext,
   };
 }
 
@@ -127,6 +130,13 @@ export function takeDrop(faults: Faults, key: 'dropNext' | 'dropNextIn'): boolea
     return true;
   }
   return false;
+}
+
+/** Consume the one-shot `cutNext` setting: the byte count to write before closing, or 0 when off. */
+export function takeCut(faults: Faults): number {
+  const n = count(faults.cutNext);
+  faults.cutNext = 0;
+  return n;
 }
 
 /** Current `delay` in ms, clamped to ≥ 0 (an invalid Duration counts as 0 rather than throwing inside `write`). */
@@ -143,14 +153,15 @@ interface Pending {
   frame: Uint8Array;
   ready: boolean;
   timer?: TimerHandle;
-  onDiscard?: () => void;
+  onDiscard?: OnDropped;
 }
 
 /**
  * Order-preserving radio→client delivery queue. Each frame becomes ready after its own delay (a microtask when 0, else
  * a timer on `clock`), but frames are always handed to `deliver` in the order they were pushed: a ready frame waits
  * behind an earlier frame that is still delayed. `clear()` discards everything pending (disconnect) and calls each
- * discarded frame's `onDiscard`.
+ * discarded frame's `onDiscard`. `deliver` also gets the frame's `onDiscard`, so a later stage that drops it (a
+ * `cutNext` cut) can still report it.
  *
  * Errors thrown by `deliver` do not break the queue: the remaining ready frames are still delivered and the first
  * error is re-thrown from a fresh microtask, so it surfaces as an uncaught error instead of being swallowed.
@@ -160,7 +171,7 @@ export class OrderedDelivery {
 
   constructor(
     private readonly clock: Clock,
-    private readonly deliver: (frame: Uint8Array) => void,
+    private readonly deliver: (frame: Uint8Array, onDiscard?: OnDropped) => void,
   ) {}
 
   /** Frames pushed but not yet delivered. */
@@ -168,7 +179,7 @@ export class OrderedDelivery {
     return this.queue.length;
   }
 
-  push(frame: Uint8Array, delay: number, onDiscard?: () => void): void {
+  push(frame: Uint8Array, delay: number, onDiscard?: OnDropped): void {
     const entry: Pending = onDiscard ? { frame, ready: false, onDiscard } : { frame, ready: false };
     this.queue.push(entry);
     const fire = () => {
@@ -195,7 +206,7 @@ export class OrderedDelivery {
     while (this.queue.length > 0 && (this.queue[0] as Pending).ready) {
       const e = this.queue.shift() as Pending;
       try {
-        this.deliver(e.frame);
+        this.deliver(e.frame, e.onDiscard);
       } catch (err) {
         if (!failed) {
           failed = true;

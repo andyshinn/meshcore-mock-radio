@@ -562,7 +562,8 @@ ListenOptions.ws?: number | WsListenOptions;  ListenHandle.ws?: WsServerHandle;
 Same contract as TCP (M2 §4.4): `ClientConnection` kind `'ws'`, per-connection sequential `handleFrame`, pushes to
 all, rejection closes the connection and is kept in `errors`. `'frame'`: one binary message per frame (text messages,
 empty and > 176-byte frames dropped with `link.warn`). `'serial'`: messages feed `RadioSerialDeframer`; radio frames
-are `encodeRadioSerialFrame`d (`splitWrites` splits them over messages). `refuse` → HTTP 503 on upgrade.
+are `encodeRadioSerialFrame`d (`splitWrites` splits them over messages; `cutNext` sends only the first N bytes, then
+drops the socket like `disconnect()`, reason `'fault: cut'`). `refuse` → HTTP 503 on upgrade.
 `close()` is bounded: sockets whose peer stopped reading (`writableNeedDrain`) are destroyed at once (no 1001 frame for
 them) and ws's close timeout is 1 s instead of 30 s. Both TCP and WS drop a connection whose unread radio→client
 backlog exceeds `maxBufferedBytes` (default `DEFAULT_MAX_BUFFERED_BYTES`, 1 MiB; close reason `write buffer overflow

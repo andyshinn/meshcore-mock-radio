@@ -168,14 +168,14 @@ always updates a stored contact and sends `PUSH_ADVERT`.
 
 ## Link faults
 
-Every transport has live `faults`: `dropNext` / `dropNextIn` (lose the next N frames out / in), `delay` (latency on the radio clock, order kept), `splitWrites` (TCP / serial WebSocket), `refuse`, `disconnect()` and `reset()`. They apply to every frame on the connection. To fault the reply to one command, use `faults.replyTo`:
+Every transport has live `faults`: `dropNext` / `dropNextIn` (lose the next N frames out / in), `delay` (latency on the radio clock, order kept), `splitWrites` (TCP / serial WebSocket), `cutNext` (TCP / serial WebSocket: write only the first N bytes of the next frame, then close), `refuse`, `disconnect()` and `reset()`. They apply to every frame on the connection. To fault the reply to one command, use `faults.replyTo`:
 
 ```ts
 transport.faults.replyTo('SEND_CHANNEL_TXT_MSG', { delay: '7s' }); // the OK is 7 s late; later frames wait behind it
 const disarm = transport.faults.replyTo('SEND_CHANNEL_TXT_MSG', { drop: true }, { text: 'a' }); // lost, only for "a"
 ```
 
-It takes the response frames the radio writes while it handles the next matching command from that connection. Pushes are not affected. The command name and the optional partial (or predicate) are the ones `toHaveReceivedCommand` takes. It is one-shot, `reset()` clears it, and the returned function disarms it if it has not fired yet. Faulted responses carry `fault` in `radio.frames`, and the transcript marks them `(dropped by fault: in-process-1)` / `(delayed by fault: 7s)`. On a TCP / WebSocket listener's `faults` it applies to the next matching command on any of its connections.
+It takes the response frames the radio writes while it handles the next matching command from that connection. Pushes are not affected. The command name and the optional partial (or predicate) are the ones `toHaveReceivedCommand` takes. It is one-shot, `reset()` clears it, and the returned function disarms it if it has not fired yet. Faulted responses carry `fault` in `radio.frames`, and the transcript marks them `(dropped by fault: in-process-1)` / `(delayed by fault: 7s)`. A frame `cutNext` cut short is marked `(cut by fault: tcp-1 after 3 bytes)`; a `replyTo` drop does not use up `cutNext`, and a `replyTo` delay is waited out before it. On a TCP / WebSocket listener's `faults` it applies to the next matching command on any of its connections.
 
 ## Repeater and sensor admin
 

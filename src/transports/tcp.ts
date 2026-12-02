@@ -18,10 +18,19 @@
  */
 import { createServer, type Server, type Socket } from 'node:net';
 import { COMPANION_LIMITS } from '../constants/companion.js';
-import { connectionSettings, createFaults, frameDelayMs, OrderedDelivery, takeDrop, takeReplyFault } from './faults.js';
+import {
+  connectionSettings,
+  createFaults,
+  frameDelayMs,
+  OrderedDelivery,
+  takeCut,
+  takeDrop,
+  takeReplyFault,
+} from './faults.js';
 import type {
   ClientConnection,
   Faults,
+  OnDropped,
   RadioLink,
   ReplyFault,
   TcpConnectionInfo,
@@ -156,6 +165,11 @@ interface OutChunk {
   bytes: Uint8Array;
   /** Wait for the kernel to take this chunk before writing the next one (split writes). */
   waitDrain: boolean;
+  /**
+   * `cutNext`: the last bytes of a cut frame; close the connection once they are written. Called with true when
+   * written, false when a close discards them first.
+   */
+  cut?: (written: boolean) => void;
 }
 
 /** One accepted socket. */
@@ -171,6 +185,8 @@ class TcpConnection implements TcpConnectionInfo {
   private inbound: Promise<void> = Promise.resolve();
   private readonly outQueue: OutChunk[] = [];
   private pumping = false;
+  /** A `cutNext` frame is queued: later frames are never written. */
+  private cutting = false;
 
   constructor(
     private readonly link: RadioLink,
@@ -183,7 +199,7 @@ class TcpConnection implements TcpConnectionInfo {
     this.remoteAddress = socket.remoteAddress;
     this.remotePort = socket.remotePort;
     this.faults = createFaults(connectionSettings(listenerFaults), () => this.shutdown('fault: disconnect'), listenerFaults);
-    this.delivery = new OrderedDelivery(link.clock, (bytes) => this.writeSerial(bytes));
+    this.delivery = new OrderedDelivery(link.clock, (bytes, onDropped) => this.writeSerial(bytes, onDropped));
     const self = this;
     this.connection = {
       id: link.allocConnectionId('tcp'),
@@ -223,8 +239,12 @@ class TcpConnection implements TcpConnectionInfo {
     }
   }
 
-  private radioWrite(frame: Uint8Array, fault?: ReplyFault, onDropped?: () => void): void {
+  private radioWrite(frame: Uint8Array, fault?: ReplyFault, onDropped?: OnDropped): void {
     if (!this.isOpen) return;
+    if (this.cutting) {
+      onDropped?.(); // behind a cut: never written
+      return;
+    }
     const delay = frameDelayMs(this.faults, fault);
     // faults.replyTo drop (dropNext is not consumed), then dropNext
     if (delay === undefined || takeDrop(this.faults, 'dropNext')) {
@@ -237,18 +257,37 @@ class TcpConnection implements TcpConnectionInfo {
     this.delivery.push(framed, delay, onDropped);
   }
 
-  private writeSerial(framed: Uint8Array): void {
+  private writeSerial(framed: Uint8Array, onDropped?: OnDropped): void {
     if (!this.isOpen) return;
+    if (this.cutting) {
+      onDropped?.();
+      return;
+    }
     const buffered = this.socket.writableLength;
     if (buffered > this.maxBuffered) {
       this.shutdown(overflowReason(buffered, this.maxBuffered));
       return;
     }
+    let bytes = framed;
+    const cut = takeCut(this.faults);
+    if (cut > 0) {
+      this.cutting = true;
+      this.delivery.clear(); // frames behind the cut one are never written
+      bytes = framed.slice(0, cut);
+    }
     const n = this.faults.splitWrites;
-    if (n > 0 && framed.length > n) {
-      for (let i = 0; i < framed.length; i += n) this.outQueue.push({ bytes: framed.slice(i, i + n), waitDrain: true });
+    if (n > 0 && bytes.length > n) {
+      for (let i = 0; i < bytes.length; i += n) this.outQueue.push({ bytes: bytes.slice(i, i + n), waitDrain: true });
     } else {
-      this.outQueue.push({ bytes: framed, waitDrain: false });
+      this.outQueue.push({ bytes, waitDrain: false });
+    }
+    if (cut > 0) {
+      // Truncated: dropped, with the byte count. Whole (cutNext ≥ framed length): delivered, unless a close comes first.
+      const cutAfter = bytes.length < framed.length ? bytes.length : undefined;
+      (this.outQueue[this.outQueue.length - 1] as OutChunk).cut = (written) => {
+        if (!written) onDropped?.();
+        else if (cutAfter !== undefined) onDropped?.(cutAfter);
+      };
     }
     this.pump();
   }
@@ -259,10 +298,18 @@ class TcpConnection implements TcpConnectionInfo {
     this.pumping = true;
     while (this.outQueue.length > 0) {
       if (!this.isOpen || this.socket.destroyed) {
-        this.outQueue.length = 0;
+        this.discardOutQueue();
         break;
       }
       const chunk = this.outQueue.shift() as OutChunk;
+      if (chunk.cut) {
+        // end() rather than destroy(): destroy() would discard bytes Node has not yet handed to the kernel. The
+        // socket is destroyed once they are flushed, so a peer that ignores the FIN cannot hold handle.close() open.
+        this.socket.end(chunk.bytes, () => this.socket.destroy());
+        chunk.cut(true);
+        this.shutdown('fault: cut', false);
+        break;
+      }
       if (chunk.waitDrain) {
         this.socket.write(chunk.bytes, () => {
           this.pumping = false;
@@ -275,13 +322,19 @@ class TcpConnection implements TcpConnectionInfo {
     this.pumping = false;
   }
 
-  shutdown(reason: string): void {
+  private discardOutQueue(): void {
+    const q = this.outQueue.splice(0);
+    for (const c of q) c.cut?.(false);
+  }
+
+  /** Close once. `destroy` false: the caller already ended the socket (`cutNext`). */
+  shutdown(reason: string, destroy = true): void {
     if (!this.isOpen) return;
     this.isOpen = false;
     this.delivery.clear();
-    this.outQueue.length = 0;
+    this.discardOutQueue();
     this.deframer.reset();
-    if (!this.socket.destroyed) this.socket.destroy();
+    if (destroy && !this.socket.destroyed) this.socket.destroy();
     this.onClosed(this);
     this.link.detach(this.connection, reason);
   }
@@ -300,9 +353,9 @@ class TcpConnection implements TcpConnectionInfo {
  *   `'error: <message>'`; nothing is logged to the console. A frame dropped by `faults.dropNextIn` goes to
  *   `link.handleDroppedFrame` instead, in the same sequence.
  * - `conn.write(frame, fault, onDropped)` → `encodeRadioSerialFrame`, faults applied (`replyTo` `fault`, `dropNext`,
- *   `delay` on `link.clock`, `splitWrites` chunking), `socket.write`. `onDropped` runs when a `replyTo` drop or
- *   `dropNext` drops the frame or a disconnect
- *   discards it before delivery.
+ *   `delay` on `link.clock`, `splitWrites` chunking, `cutNext` truncation then `socket.end()`, reason
+ *   `'fault: cut'`), `socket.write`. `onDropped` runs when a `replyTo` drop or `dropNext` drops the frame, a disconnect
+ *   discards it before delivery, or `cutNext` cuts it (with the byte count written) or discards it behind a cut.
  * - Socket close/error → `link.detach(conn)` once. `faults.refuse` → accept then `destroy()` immediately.
  * - `handle.close()` stops listening, destroys sockets, detaches all.
  * Uses only `node:net` (real I/O; no timers — `delay` uses the radio clock).
@@ -316,6 +369,8 @@ export function listenTcp(link: RadioLink, opts: TcpListenOptions): Promise<TcpS
     return Promise.reject(err);
   }
   const conns: TcpConnection[] = [];
+  /** Every accepted socket until it closes (a `cutNext` socket outlives its connection while it flushes). */
+  const sockets = new Set<Socket>();
   const errors: unknown[] = [];
   const server: Server = createServer();
   let closing: Promise<void> | undefined;
@@ -326,6 +381,8 @@ export function listenTcp(link: RadioLink, opts: TcpListenOptions): Promise<TcpS
   const faults = createFaults(opts.faults, () => closeAll('fault: disconnect'));
 
   server.on('connection', (socket: Socket) => {
+    sockets.add(socket);
+    socket.once('close', () => sockets.delete(socket));
     if (closing || faults.refuse) {
       socket.on('error', () => {});
       socket.destroy();
@@ -367,6 +424,7 @@ export function listenTcp(link: RadioLink, opts: TcpListenOptions): Promise<TcpS
             closing = new Promise<void>((done) => {
               server.close(() => done());
               closeAll('listener closed');
+              for (const socket of sockets) socket.destroy();
             });
           }
           return closing;

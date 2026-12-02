@@ -471,12 +471,21 @@ undefined for frames > 176 (fw: :25-28). Oracle: meshcore-ts `Transports.Tcp` + 
 
 ### 4.5 Faults
 
-`FaultSettings { dropNext?, dropNextIn?, delay?, splitWrites?, refuse? }` at creation; live `Faults` object
+`FaultSettings { dropNext?, dropNextIn?, delay?, splitWrites?, cutNext?, refuse? }` at creation; live `Faults` object
 (mutable numbers + `disconnect()`, `reset()`) on each in-process transport, each TCP connection, and each TCP
-listener (`refuse`, defaults for new connections, `disconnect()` = all). In-process ignores `splitWrites`.
+listener (`refuse`, defaults for new connections, `disconnect()` = all). In-process ignores `splitWrites` and
+`cutNext`.
 Drops are reported to the radio so its frame log can mark them: a frame `dropNext` drops (synchronously) or a
 disconnect discards before delivery (later) calls the `onDropped` callback passed to `write`; a frame `dropNextIn`
 drops goes to `link.handleDroppedFrame` instead of `handleFrame`, in the same per-connection sequence.
+
+`cutNext = N` (TCP and WS `'serial'`, one-shot): the next radio→client frame written gets only its first N framed
+bytes (`'>'` + len16 + frame), then the socket is ended and the connection detached with reason `'fault: cut'`.
+It fires after `dropNext`, a `replyTo` drop (neither uses it up) and any `delay` / `replyTo` delay, behind any frame
+still being split-written, and the cut bytes are themselves split by `splitWrites`. The cut frame calls
+`onDropped(N)` (its frame log entry lists the connection in `dropped` and `{ conn, bytes: N }` in `cut`); frames
+queued behind it are never written and call `onDropped()`. N ≥ the framed length writes the whole frame, which is
+then not dropped.
 
 `faults.replyTo(command, { delay } | { drop: true }, where?)` (issue #25) faults the response frames of one command:
 when the radio starts handling a decoded command it calls the optional `ClientConnection.takeReplyFault(command)`,
