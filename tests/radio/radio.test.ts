@@ -8,7 +8,7 @@ import { VirtualClock } from '../../src/clock/virtual.js';
 import { CodecError, type Command, decodeFrame, encodeCommand, type Frame } from '../../src/codec/index.js';
 import { CMD, COMPANION_LIMITS, ERR_CODE, PUSH, RESP } from '../../src/constants/companion.js';
 import { ADV_TYPE, PAYLOAD_TYPE, ROUTE_TYPE, TXT_TYPE } from '../../src/constants/packet.js';
-import { calcTransportCode } from '../../src/crypto/hash.js';
+import { calcTransportCode, hashtagKey } from '../../src/crypto/hash.js';
 import { createIdentity } from '../../src/crypto/identity.js';
 import { createAdvert } from '../../src/mesh/index.js';
 import { decodePacket, encodePacket } from '../../src/packet/packet.js';
@@ -223,6 +223,35 @@ describe('command path', () => {
     await send({ type: 'GET_DEVICE_TIME' });
     expect(radio.frames).toEqual([]);
     expect(radio.isConnected()).toBe(false);
+  });
+
+  it('a Buffer frame is copied into a plain Uint8Array: decoded bytes, frames and state compare with toEqual (#38)', async () => {
+    const { radio, send } = setup();
+    const key = hashtagKey('#portland');
+    const setScope = Buffer.from(encodeCommand({ type: 'SET_FLOOD_SCOPE_KEY', op: 0, key }));
+    const pending = send(setScope);
+    setScope.fill(0); // the radio took its copy when handleFrame was called, not when the frame was processed
+    await pending;
+    await send(Buffer.from(encodeCommand({ type: 'SET_DEFAULT_FLOOD_SCOPE', scope: { name: 'portland', key } })));
+    expect(radio.state.sendScope).toEqual(key);
+    expect(radio.state.prefs.defaultScope).toMatchObject({ name: 'portland', key });
+    const ins = radio.frames.filter((e) => e.dir === 'in');
+    expect(ins.map((e) => e.type)).toEqual(['SET_FLOOD_SCOPE_KEY', 'SET_DEFAULT_FLOOD_SCOPE']);
+    expect(ins[0]?.frame).toEqual({ type: 'SET_FLOOD_SCOPE_KEY', op: 0, key });
+    expect(ins[0]?.bytes).toEqual(encodeCommand({ type: 'SET_FLOOD_SCOPE_KEY', op: 0, key }));
+    for (const e of ins) expect(Buffer.isBuffer(e.bytes)).toBe(false);
+  });
+
+  it('the same holds end to end over connectInProcess (meshcore-ts sends Buffers)', async () => {
+    const world = makeWorld();
+    const radio = world.radio();
+    const t = radio.connectInProcess();
+    const key = hashtagKey('#portland');
+    await t.send(Buffer.from(encodeCommand({ type: 'SET_FLOOD_SCOPE_KEY', op: 0, key })));
+    await t.send(Buffer.from(encodeCommand({ type: 'SET_DEFAULT_FLOOD_SCOPE', scope: { name: 'portland', key } })));
+    expect(radio.state.sendScope).toEqual(key);
+    expect(radio.state.prefs.defaultScope).toMatchObject({ name: 'portland', key });
+    expect(radio.frames.find((e) => e.dir === 'in')?.frame).toEqual({ type: 'SET_FLOOD_SCOPE_KEY', op: 0, key });
   });
 });
 

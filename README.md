@@ -77,6 +77,8 @@ test('my client receives a DM', async ({ world, radio, transport }) => {
 
 If it fails, the error carries a transcript: every companion frame decoded, every packet on air, every warning. More matchers, fixtures and options: [`/vitest`](src/integrations/vitest.ts).
 
+Byte fields the radio decodes from your client's commands (`radio.frames`, `radio.state.sendScope`, `radio.state.prefs.defaultScope.key`, …) are plain `Uint8Array`s even when the client sends Node `Buffer`s, so `expect(radio.state.sendScope).toEqual(hashtagKey('#portland'))` works.
+
 The transcript keeps the noise down so the frames that matter fit in a terminal or CI log:
 
 - **Repeats collapse.** Three or more consecutive repeats of the same command / response exchange print as one line. A client walking 40 channel slots becomes slot 0 in full plus `#3–#80 @… [in-process-1] GET_CHANNEL → CHANNEL_INFO ×39 (channelIdx 1–39, name "", secret 0x0000…)`. A slot that differs (a named channel) breaks the run and prints in full. A run whose frames all differ, like the `CONTACT`s of a `GET_CONTACTS` reply, prints as one line that lists the values that vary.

@@ -127,6 +127,13 @@ All notable changes to this project are documented here. The format follows
   valid UTF-8 prefix, `helpers-AdvertDataHelpers.cpp:21`) and the `"<name>: "` prefix of channel messages. The CLI's
   `set name` now cuts at 31 bytes like `StrHelper::strncpy`, not at a UTF-8 boundary. An advert whose name bytes decode
   to an empty string (a lone BOM) is no longer dropped as nameless.
+- Client frames are copied into plain `Uint8Array`s, so the bytes the radio decodes are never Node `Buffer`s. A client
+  that sends `Buffer`s over the in-process transport (meshcore-ts does) used to get `Buffer`s back in `radio.frames`,
+  `radio.state.sendScope`, `radio.state.prefs.defaultScope.key` and the other byte fields of decoded commands, and
+  Vitest's `toEqual` / `toMatchObject` against a `Uint8Array` (e.g. `hashtagKey('#portland')`) failed on the
+  constructor. The copy is also taken when `send` / `handleFrame` is called, not later: a `Buffer`'s `slice()` is a
+  view, so changing the client's buffer after `send` used to change what the radio read
+  ([#38](https://github.com/andyshinn/meshcore-mock-radio/issues/38)).
 
 ### Documentation
 
