@@ -38,7 +38,7 @@ import type { OnAirEntry, WorldOptions } from '../world/types.js';
 import type { World } from '../world/world.js';
 import * as checks from './matchers.js';
 import { type MockRadioAddress, type MockRadioServeOptions, type ScenarioSource, startMockRadio } from './server.js';
-import { formatTranscript, radiosOf, type TranscriptOptions } from './transcript.js';
+import { formatTranscript, formatWarning, radiosOf, type TranscriptOptions } from './transcript.js';
 
 export {
   addressOf,
@@ -115,6 +115,14 @@ export interface MockRadioTestOptions {
    * fake time; if an `afterEach` already restored real timers, the newest time the world logged).
    */
   transcript?: boolean | TranscriptOptions;
+  /**
+   * After the test, fail it if `world.warnings` is not empty, listing the warnings. Default `world.strict`: a strict
+   * world throws `StrictModeError` where the warning is raised, which a client that catches its write errors (or a
+   * reconnecting TCP client) swallows, so this makes the test fail anyway. Set `true` to check a non-strict world, or
+   * `false` for a test that provokes warnings on purpose and asserts `world.warnings` itself. Skipped when the test
+   * already failed (the transcript lists the warnings).
+   */
+  failOnWarnings?: boolean;
 }
 
 export interface MockRadioFixtures {
@@ -148,10 +156,26 @@ export function resolveWorldOptions(o: MockRadioTestOptions): WorldOptions {
   return w;
 }
 
+/**
+ * The error `failOnWarnings` fails a test with: every warning (`formatWarning`), oldest first. `formatTranscript`
+ * shows them again (with the frames around them) when the transcript is on.
+ */
+function warningsError(world: World): Error {
+  const n = world.warnings.length;
+  const lines = world.warnings.map((w) => `  ${formatWarning(w)}`);
+  return new Error(
+    `meshcore-mock-radio: the world recorded ${n} warning${n === 1 ? '' : 's'} (failOnWarnings):\n${lines.join('\n')}\n` +
+      'Set `mockRadioOptions.failOnWarnings: false` for a test that expects warnings and checks `world.warnings` itself.',
+  );
+}
+
 /** The part of the test context the transcript hook touches (Vitest 4 / 5 `TestContext`, `TestError`). */
 interface FailedContext {
   readonly task: {
-    readonly result?: { readonly errors?: ReadonlyArray<{ message?: string; stack?: string; stackStr?: string }> };
+    readonly result?: {
+      readonly state?: string;
+      readonly errors?: ReadonlyArray<{ message?: string; stack?: string; stackStr?: string }>;
+    };
   };
 }
 
@@ -203,13 +227,14 @@ function lastLoggedTime(world: World, from: number): number {
 
 /**
  * A `test` with the fixtures; `defaults` are merged under each test's `mockRadioOptions`. Installs the matchers.
- * The `world` fixture registers the transcript hook (`onTestFailed`) and stops the world in teardown.
+ * The `world` fixture registers the transcript hook (`onTestFailed`) and the `failOnWarnings` check
+ * (`onTestFinished`), and stops the world in teardown.
  */
 export function createMockRadioTest(defaults: MockRadioTestOptions = {}): TestAPI<MockRadioFixtures> {
   installMatchers();
   return baseTest.extend<MockRadioFixtures>({
     mockRadioOptions: [{}, { injected: false }],
-    world: async ({ mockRadioOptions, onTestFailed }, use) => {
+    world: async ({ mockRadioOptions, onTestFailed, onTestFinished }, use) => {
       installMatchers();
       const o = mergeTestOptions(defaults, mockRadioOptions);
       const worldOpts = resolveWorldOptions(o);
@@ -250,6 +275,17 @@ export function createMockRadioTest(defaults: MockRadioTestOptions = {}): TestAP
       if (o.transcript !== false) {
         const topts = typeof o.transcript === 'object' ? o.transcript : {};
         onTestFailed((ctx) => attachTranscript(ctx as FailedContext, world, { ...topts, at: topts.at ?? endedAt }));
+      }
+      if (o.failOnWarnings ?? world.strict) {
+        // A hook rather than a throw from this fixture's teardown: Vitest 5 reports a teardown error twice. It runs
+        // after the fixtures' teardown (so warnings from `transport.close()` / `world.stop()` count) and before
+        // `onTestFailed` (so the transcript is appended, its header at `endedAt`). A test that already failed keeps its
+        // own error.
+        onTestFinished((ctx) => {
+          if (world.warnings.length > 0 && (ctx as FailedContext).task.result?.state !== 'fail') {
+            throw warningsError(world);
+          }
+        });
       }
       try {
         await use(world);
