@@ -111,5 +111,6 @@ export function formatFrameLogEntry(e: FrameLogEntry): string {
   const conns = e.conns.length === 0 ? '[-]' : `[${e.conns.join(',')}]`;
   const body = e.frame !== undefined ? describeValue(e.frame) : `0x${toHex(e.bytes)}`;
   const err = e.error ? ` error: ${e.error}` : '';
-  return `#${e.seq} @${e.at} ${arrow} ${conns} ${e.kind} ${e.type} ${body}${err}`;
+  const fault = e.fault === undefined ? '' : 'drop' in e.fault ? ' fault: drop' : ` fault: delay ${String(e.fault.delay)}`;
+  return `#${e.seq} @${e.at} ${arrow} ${conns} ${e.kind} ${e.type} ${body}${err}${fault}`;
 }

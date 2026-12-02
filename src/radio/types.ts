@@ -9,7 +9,7 @@ import type { FloodScope, TelemetryModes } from '../codec/device.js';
 import type { Command, CommandOf, CommandType, Frame, FrameType } from '../codec/index.js';
 import type { CMD_ALIASES, CmdAlias, PushName } from '../constants/companion.js';
 import type { AdvertRecv, ChannelInput, InboundPacket, PathRecv, TraceRecv } from '../mesh/types.js';
-import type { ClientConnection } from '../transports/types.js';
+import type { ClientConnection, ReplyFault } from '../transports/types.js';
 import type { BaseNodeEvents, NodeOptions, NodeRef } from '../world/types.js';
 import type { RadioContext, RadioCoreContext } from './context.js';
 
@@ -199,6 +199,8 @@ export interface FrameLogEntry {
   conns: string[];
   /** Decode error message for 'in' frames that failed to decode. */
   error?: string;
+  /** 'out' responses only: the `faults.replyTo` fault applied to this frame (dropped, or delivered late). */
+  fault?: ReplyFault;
 }
 
 // ---------------------------------------------------------------------------------------------

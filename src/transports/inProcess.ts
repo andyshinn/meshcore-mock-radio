@@ -3,8 +3,16 @@
  * like BLE notifications. No sockets, no framing.
  */
 import { COMPANION_LIMITS } from '../constants/companion.js';
-import { createFaults, delayMs, OrderedDelivery, takeDrop } from './faults.js';
-import type { ClientConnection, Faults, InProcessOptions, RadioLink, Transport, TransportState } from './types.js';
+import { createFaults, frameDelayMs, OrderedDelivery, takeDrop, takeReplyFault } from './faults.js';
+import type {
+  ClientConnection,
+  Faults,
+  InProcessOptions,
+  RadioLink,
+  ReplyFault,
+  Transport,
+  TransportState,
+} from './types.js';
 
 const NOT_CONNECTED = 'in-process transport: not connected';
 
@@ -60,7 +68,8 @@ export class InProcessTransport implements Transport {
       get open() {
         return self.isOpen;
       },
-      write: (frame) => this.radioWrite(frame),
+      write: (frame, fault) => this.radioWrite(frame, fault),
+      takeReplyFault: (command) => takeReplyFault(this.faults, command),
       close: (reason) => this.shutdown(reason ?? 'closed by radio'),
     };
     if (!refused) link.attach(this.connection);
@@ -109,10 +118,12 @@ export class InProcessTransport implements Transport {
     return Promise.resolve();
   }
 
-  private radioWrite(frame: Uint8Array): void {
+  private radioWrite(frame: Uint8Array, fault?: ReplyFault): void {
     if (!this.isOpen) return;
+    const delay = frameDelayMs(this.faults, fault);
+    if (delay === undefined) return; // faults.replyTo drop
     if (takeDrop(this.faults, 'dropNext')) return;
-    this.delivery.push(frame.slice(), delayMs(this.faults));
+    this.delivery.push(frame.slice(), delay);
   }
 
   private shutdown(reason: string): void {

@@ -8,6 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `faults.replyTo(command, { delay } | { drop: true }, where?)` on every transport's `faults`: delay or drop the
+  response frame(s) to the next matching command from that connection, without touching pushes, other commands or
+  other connections ([#25](https://github.com/andyshinn/meshcore-mock-radio/issues/25)). `where` is a partial or a
+  predicate, as `toHaveReceivedCommand` takes, and meshcore-ts command aliases work. A delayed reply keeps
+  radio→client order (later frames wait behind it). One-shot, cleared by `reset()`, and the returned function
+  disarms it. Faulted frames carry `fault` in `radio.frames` and transcripts show `fault: drop` / `fault: delay …`.
+  On a TCP / WebSocket listener it applies to any of the listener's connections. `ClientConnection.write` takes an
+  optional `ReplyFault`, and `ClientConnection` has an optional `takeReplyFault(command)` the radio calls.
 - `relays` on `ReceivedText` and `ReceivedChannelText` (companion `messages` / `channelMessages` and their events):
   how many relays the accepted copy actually crossed, whatever its route. With several routes to the receiver it
   describes the copy that was accepted. Also on `OnAirEntry` (`world.onAir`, so `toHaveSentOnAir` can match it) and,

@@ -6,7 +6,8 @@
  * a single loop) by `dispatchCommand` (./dispatcher.ts): log 'in' → `decodeCommand`; CodecError with errCode →
  * ERR(errCode), without → no reply + warning; command not in `profile.commands` → ERR UNSUPPORTED_CMD; no handler
  * → ERR UNSUPPORTED_CMD + warning `mock: not implemented: <TYPE>` (fw: companion_radio-MyMesh.cpp:2059-2060); else
- * the handler runs with a fresh `RadioContext`.
+ * the handler runs with a fresh `RadioContext`. A `faults.replyTo` fault armed on the sending connection that matches
+ * the decoded command is passed with every response frame written to that connection until the command is handled.
  *
  * On-air path: the inherited `Mesh` calls the overridden hooks below; payload semantics live in
  * `src/radio/receive/**` (`receivers`), called with the shared `RadioCoreContext`.
@@ -51,6 +52,7 @@ import type {
   ListenHandle,
   ListenOptions,
   RadioLink,
+  ReplyFault,
   TcpServerHandle,
   WsServerHandle,
 } from '../transports/types.js';
@@ -151,6 +153,8 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
   private stoppedFlag = false;
   private stopPromise: Promise<void> | undefined;
   private hearing: PendingHear | undefined;
+  /** The `faults.replyTo` fault for the command being handled (set once it decoded, cleared when it is handled). */
+  private replyFault: { conn: ClientConnection; fault: ReplyFault } | undefined;
 
   constructor(world: WorldPort, opts: RadioOptions = {}) {
     super(world, 'radio', { ...opts, id: opts.id ?? 'radio' }, { name: (id) => defaultRadioPrefs(id.publicKey).nodeName });
@@ -645,38 +649,64 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
       return;
     }
     const open = targets.filter((c) => c.open);
+    const kind = isPushCode(bytes[0] ?? 0) ? 'push' : 'response';
+    const rf =
+      kind === 'response' && this.replyFault !== undefined && open.includes(this.replyFault.conn)
+        ? this.replyFault
+        : undefined;
     this.frameLog.append({
       dir: 'out',
-      kind: isPushCode(bytes[0] ?? 0) ? 'push' : 'response',
+      kind,
       type,
       frame: decoded,
       bytes,
       conns: open.map((c) => c.id),
+      ...(rf !== undefined ? { fault: rf.fault } : {}),
     });
-    for (const c of open) c.write(bytes);
+    for (const c of open) {
+      if (c === rf?.conn) c.write(bytes, rf.fault);
+      else c.write(bytes);
+    }
+  }
+
+  /** Take the connection's armed `faults.replyTo` fault matching `command`, if any; a throwing `where` warns. */
+  private takeReplyFault(conn: ClientConnection, command: Command): ReplyFault | undefined {
+    try {
+      return conn.takeReplyFault?.(command);
+    } catch (err) {
+      if (isStrictModeError(err)) throw err;
+      this.warn(`faults.replyTo matcher threw: ${err instanceof Error ? err.message : String(err)}`, err);
+      return undefined;
+    }
   }
 
   private async processFrame(bytes: Uint8Array, conn: ClientConnection): Promise<void> {
     if (this.stoppedFlag || !this.conns.includes(conn)) return;
-    await dispatchCommand(bytes, {
-      codec: this.codecContext(),
-      profile: this.world.profile,
-      handlers: this.handlers,
-      logIn: (command: Command | undefined, error?: string) => {
-        this.frameLog.append({
-          dir: 'in',
-          kind: 'command',
-          type: command?.type ?? 'UNKNOWN',
-          frame: command,
-          bytes,
-          conns: [conn.id],
-          ...(error !== undefined ? { error } : {}),
-        });
-      },
-      replyErr: (errCode) => this.writeFrame({ type: 'ERR', errCode }, [conn]),
-      warn: (message, details) => this.warn(message, details),
-      context: (command) => this.commandContext(conn, command),
-    });
+    try {
+      await dispatchCommand(bytes, {
+        codec: this.codecContext(),
+        profile: this.world.profile,
+        handlers: this.handlers,
+        logIn: (command: Command | undefined, error?: string) => {
+          this.frameLog.append({
+            dir: 'in',
+            kind: 'command',
+            type: command?.type ?? 'UNKNOWN',
+            frame: command,
+            bytes,
+            conns: [conn.id],
+            ...(error !== undefined ? { error } : {}),
+          });
+          const fault = command !== undefined ? this.takeReplyFault(conn, command) : undefined;
+          if (fault !== undefined) this.replyFault = { conn, fault };
+        },
+        replyErr: (errCode) => this.writeFrame({ type: 'ERR', errCode }, [conn]),
+        warn: (message, details) => this.warn(message, details),
+        context: (command) => this.commandContext(conn, command),
+      });
+    } finally {
+      this.replyFault = undefined;
+    }
     this.syncFromPrefs();
   }
 
