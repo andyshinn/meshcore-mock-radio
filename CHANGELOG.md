@@ -72,7 +72,6 @@ All notable changes to this project are documented here. The format follows
 - `clockOptions.startTime` with `clock: 'vitest'` is no longer silently ignored: `createClock('vitest', { startTime })`
   without a `setSystemTime` hook throws a `TypeError`, and the fixture throws for `startTime` with
   `fakeTimers: false` while fake timers are off.
-
 - `handleLoginReq(ctx, req, send)` hands the login reply to a callback instead of returning it, since a late
   `loginHook` decision replies later. `executeCli` returns `{ command, reply, delayMs }` (or a promise of it for an
   async override). `rpt.cli()` throws a `TypeError` when an override returns a promise; use `rpt.cliAsync()`.
