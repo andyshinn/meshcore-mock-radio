@@ -614,6 +614,34 @@ describe('transports', () => {
     expect(radio.isConnected()).toBe(false);
   });
 
+  it('in-process: reconnect() after a REBOOT talks to the radio again on a new connection', async () => {
+    const world = makeWorld();
+    const radio = world.radio({ name: 'Base' });
+    const events: string[] = [];
+    radio.on('connect', (c) => events.push(`+${c.id}`));
+    radio.on('disconnect', (c, r) => events.push(`-${c.id}:${r}`));
+    const t = radio.connectInProcess();
+    const got: Frame[] = [];
+    t.onData((b) => got.push(decodeFrame(b)));
+    await t.send(encodeCommand({ type: 'REBOOT' }));
+    t.reconnect();
+    expect(radio.connections).toEqual([t.connection]);
+    await t.send(encodeCommand({ type: 'DEVICE_QUERY', appTargetVer: 3 }));
+    expect(got.map((f) => f.type)).toEqual(['DEVICE_INFO']); // REBOOT's OK was still pending when the link dropped
+    expect(events).toEqual(['+in-process-1', '-in-process-1:reboot', '+in-process-2']);
+  });
+
+  it('in-process: reconnect() to a stopped radio stays idle', async () => {
+    const world = makeWorld();
+    const radio = world.radio();
+    const t = radio.connectInProcess();
+    await radio.stop();
+    expect(t.getState()).toBe('idle');
+    t.reconnect();
+    expect(t.getState()).toBe('idle');
+    expect(radio.connections).toEqual([]);
+  });
+
   it('in-process: empty frames are ignored and oversize frames dropped with a warning — no reply, no state change (BLE onWrite; fw: :2388-2391)', async () => {
     const world = makeWorld();
     const radio = world.radio({ name: 'Base' });

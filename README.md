@@ -165,6 +165,22 @@ newer than the stored contact's, as when you call `hears` right after `knows` wi
 it has already heard. It also throws for `as: 'new-advert'` on a node that is already a contact, because firmware
 always updates a stored contact and sends `PUSH_ADVERT`.
 
+## Disconnects and reconnects
+
+The in-process `transport` can drop and come back, so a client is tested across a reconnect with the same session
+and transport, on the same (fake) timeline:
+
+```ts
+transport.faults.disconnect(); // radio side drops the link: state 'idle', onStateChange('idle')
+// (or transport.close() from the client side, or a REBOOT / radio.stop() closing it)
+transport.reconnect(); // a new link: state 'connected', onStateChange('connected'); your client re-handshakes
+transport.connection.id; // 'in-process-2': each link gets the next id, so the frame log tells them apart
+```
+
+`reconnect()` keeps the `onData` / `onStateChange` callbacks and the `faults` object, and throws when the transport is
+already connected. Frames still in flight on the old link are dropped, and sends queued on it reject. With
+`faults.refuse = true` it goes to `'error'` instead; clear `refuse` and call it again.
+
 ## Repeater and sensor admin
 
 `world.repeater()` answers a client's admin panel the way simple_repeater firmware does. That covers login (admin, guest, ACL, and silence for a wrong password), GET_STATUS, telemetry, neighbours, the ACL list, owner info, anonymous REGIONS / OWNER / CLOCK requests, and the remote CLI with firmware reply strings. Each CLI command can be overridden.

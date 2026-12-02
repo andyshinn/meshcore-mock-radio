@@ -452,7 +452,9 @@ Connection ids are `${kind}-${n}` per radio (deterministic frame logs).
 Starts `'connected'` and attached. `send` → `handleFrame`; resolves after the radio handled the frame and the
 frames it wrote (without `delay`) were delivered to `onData`. Delivery: FIFO via `queueMicrotask`, a copy per
 frame, never synchronous inside `write`; with `delay` via `link.clock`/timers. `close()` / `faults.disconnect()`:
-state `'idle'`, `detach` once. `send` when not connected rejects.
+state `'idle'`, `detach` once. `send` when not connected rejects. `reconnect()` (from `'idle'` / `'error'`; throws
+when connected): a new `connection` (next `in-process-N`), attached, state `'connected'` notified through
+`onStateChange`; same `faults` object and callbacks; `faults.refuse` → `'error'`.
 
 ### 4.4 TCP (`listenTcp`, framing)
 

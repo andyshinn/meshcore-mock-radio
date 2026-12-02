@@ -56,6 +56,13 @@ All notable changes to this project are documented here. The format follows
   `SetAdvertNameCommand`, `SelfInfoFrame`, `FloodScope` and `AdvertData`; `commandBytes` on `RunCliCommandCommand`;
   `replyBytes` on `CliReplyFrame`; `nameBytes` on the `ContactEntry`, `ChannelEntry` and `AdvertPathEntry` state
   records and `RadioPrefs.nodeNameBytes`. Encoders write the bytes instead of the string, like `textBytes`.
+- `InProcessTransport.reconnect()`: after `faults.disconnect()`, `close()` or a radio-side close (REBOOT,
+  `radio.stop()`), the same transport opens a new link: the next `in-process-N` connection is attached, the state goes
+  `'connected'` and `onStateChange('connected')` fires, so a client session that keeps its transport re-runs its
+  handshake. The `faults` object and the `onData` / `onStateChange` callbacks carry over; `faults.refuse` → `'error'`
+  (also from a transport created refused). `transport.connection` is the current link. Sends still queued on a
+  link that dropped reject rather than reach the new one. Throws when already connected
+  ([#26](https://github.com/andyshinn/meshcore-mock-radio/issues/26)).
 
 ### Changed
 

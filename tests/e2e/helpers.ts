@@ -12,6 +12,7 @@ import { MeshCoreSession, Transports } from '@andyshinn/meshcore-ts';
 import { vi } from 'vitest';
 import type { MockRadio } from '../../src/radio/radio.js';
 import type { RadioOptions } from '../../src/radio/types.js';
+import type { InProcessTransport } from '../../src/transports/inProcess.js';
 import { connectWsClient } from '../../src/transports/ws.js';
 import { toHex } from '../../src/util/bytes.js';
 import { createWorld } from '../../src/world/createWorld.js';
@@ -72,6 +73,8 @@ export interface E2e {
   /** Present when `E2eOptions.ridge` was given. */
   ridge: RepeaterNode | undefined;
   session: MeshCoreSession;
+  /** The session's transport when `kind` is `'in-process'` (fault / reconnect controls). */
+  inProcess: InProcessTransport | undefined;
   /** `c:<pubkey hex>` — meshcore-ts contact key of a node. */
   key(node: { publicKey: Uint8Array }): string;
   /**
@@ -125,8 +128,10 @@ export async function connectE2e(kind: TransportKind, opts: E2eOptions = {}): Pr
 
   let transport: ConstructorParameters<typeof MeshCoreSession>[0]['transport'];
   let closeTcp: (() => Promise<void>) | undefined;
+  let inProcess: InProcessTransport | undefined;
   if (kind === 'in-process') {
-    transport = radio.connectInProcess();
+    inProcess = radio.connectInProcess();
+    transport = inProcess;
   } else if (kind === 'ws') {
     const handle = await radio.listen({ ws: { port: 0, host: '127.0.0.1' } });
     const ws = handle.ws;
@@ -191,6 +196,7 @@ export async function connectE2e(kind: TransportKind, opts: E2eOptions = {}): Pr
     sensor,
     ridge,
     session,
+    inProcess,
     key: (n) => `c:${toHex(n.publicKey)}`,
     advance,
     until,

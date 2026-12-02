@@ -233,3 +233,143 @@ describe('InProcessTransport faults', () => {
     expect(errors).toHaveLength(1);
   });
 });
+
+describe('InProcessTransport reconnect', () => {
+  it('from idle: a new connection id, attached, connected, notified; callbacks and faults carry over', async () => {
+    const { link, t, rx, states } = setup();
+    const first = t.connection;
+    const faults = t.faults;
+    t.faults.disconnect();
+    expect(t.getState()).toBe('idle');
+    t.reconnect();
+    expect(t.getState()).toBe('connected');
+    expect(states).toEqual(['idle', 'connected']);
+    expect(t.connection).not.toBe(first);
+    expect(t.connection.id).toBe('in-process-2');
+    expect(t.connection.open).toBe(true);
+    expect(first.open).toBe(false);
+    expect(link.attached.map((c) => c.id)).toEqual(['in-process-1', 'in-process-2']);
+    expect(t.faults).toBe(faults);
+    await t.send(u8(1));
+    expect(link.handled).toEqual([{ bytes: u8(1), conn: 'in-process-2' }]);
+    expect(rx).toEqual([u8(0x81)]);
+  });
+
+  it('works after close() and after a radio-side close, any number of times', () => {
+    const { link, t, states } = setup();
+    void t.close();
+    t.reconnect();
+    t.connection.close('reboot');
+    t.reconnect();
+    t.faults.disconnect();
+    t.reconnect();
+    expect(t.connection.id).toBe('in-process-4');
+    expect(states).toEqual(['idle', 'connected', 'idle', 'connected', 'idle', 'connected']);
+    expect(link.detached).toEqual([
+      { id: 'in-process-1', reason: 'closed by client' },
+      { id: 'in-process-2', reason: 'reboot' },
+      { id: 'in-process-3', reason: 'fault: disconnect' },
+    ]);
+  });
+
+  it('throws when already connected, without allocating an id or notifying', () => {
+    const { link, t, states } = setup();
+    expect(() => t.reconnect()).toThrow('in-process transport: already connected');
+    expect(t.connection.id).toBe('in-process-1');
+    expect(link.attached).toHaveLength(1);
+    expect(states).toEqual([]);
+  });
+
+  it('the old connection stays dead: its writes are dropped and closing it does not touch the new link', async () => {
+    const { link, t, rx, states } = setup();
+    const old = t.connection;
+    void t.close();
+    t.reconnect();
+    old.write(u8(0x90));
+    old.close('late');
+    await Promise.resolve();
+    expect(rx).toEqual([]);
+    expect(t.getState()).toBe('connected');
+    expect(t.connection.open).toBe(true);
+    expect(states).toEqual(['idle', 'connected']);
+    expect(link.detached).toEqual([{ id: 'in-process-1', reason: 'closed by client' }]);
+    t.connection.write(u8(0x91));
+    await Promise.resolve();
+    expect(rx).toEqual([u8(0x91)]);
+  });
+
+  it('frames pending on the old link are discarded, and sends queued on it reject rather than reach the new one', async () => {
+    const { clock, link, t, rx } = setup({ faults: { delay: 50 } });
+    t.connection.write(u8(0x90)); // delayed, discarded by the disconnect
+    link.handler = (_b, conn) => {
+      if (conn.id === 'in-process-1') {
+        conn.close('bye');
+        t.reconnect(); // reconnects while b is still queued behind a
+      }
+    };
+    const a = t.send(u8(1));
+    const b = t.send(u8(2));
+    await expect(a).resolves.toBeUndefined();
+    await expect(b).rejects.toThrow('not connected');
+    expect(link.handled.map((h) => h.conn)).toEqual(['in-process-1']);
+    await clock.advance(100);
+    expect(rx).toEqual([]);
+    await t.send(u8(3));
+    expect(link.handled.map((h) => h.conn)).toEqual(['in-process-1', 'in-process-2']);
+  });
+
+  it('can be called from inside the idle notification', () => {
+    const clock = new VirtualClock();
+    const link = new FakeLink(clock);
+    const t = connectInProcess(link);
+    const states: TransportState[] = [];
+    t.onStateChange((s) => {
+      states.push(s);
+      if (s === 'idle') t.reconnect();
+    });
+    t.faults.disconnect();
+    expect(states).toEqual(['idle', 'connected']);
+    expect(t.getState()).toBe('connected');
+    expect(t.connection.id).toBe('in-process-2');
+  });
+
+  it('honours faults.refuse: error (notified), nothing attached, no id; reconnects once refuse is cleared', async () => {
+    const { link, t, states } = setup();
+    void t.close();
+    t.faults.refuse = true;
+    t.reconnect();
+    expect(t.getState()).toBe('error');
+    expect(t.connection.id).toBe('in-process-refused');
+    expect(t.connection.open).toBe(false);
+    t.reconnect(); // still refused: no change, no notification
+    expect(states).toEqual(['idle', 'error']);
+    expect(link.attached).toHaveLength(1);
+    await expect(t.send(u8(1))).rejects.toThrow('not connected');
+    t.faults.refuse = false;
+    t.reconnect();
+    expect(t.getState()).toBe('connected');
+    expect(t.connection.id).toBe('in-process-2');
+    expect(states).toEqual(['idle', 'error', 'connected']);
+  });
+
+  it('a transport created refused can connect later', () => {
+    const { link, t, states } = setup({ faults: { refuse: true } });
+    t.faults.refuse = false;
+    t.reconnect();
+    expect(t.getState()).toBe('connected');
+    expect(t.connection.id).toBe('in-process-1');
+    expect(link.attached).toEqual([t.connection]);
+    expect(states).toEqual(['connected']);
+  });
+
+  it('a radio that closes the connection while attaching leaves the transport idle, without notifying', () => {
+    const { link, t, states } = setup();
+    void t.close();
+    link.attach = (conn) => conn.close('radio stopped');
+    t.reconnect();
+    expect(t.getState()).toBe('idle');
+    expect(t.connection.open).toBe(false);
+    expect(states).toEqual(['idle']);
+    expect(link.detached.at(-1)).toEqual({ id: 'in-process-2', reason: 'radio stopped' });
+  });
+});
