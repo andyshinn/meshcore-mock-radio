@@ -35,6 +35,11 @@ export interface TranscriptOptions {
    * A note per radio counts what was left out, by type. The on-air log and warnings are not affected.
    */
   omit?: FrameOmit | readonly FrameOmit[];
+  /**
+   * The time printed in the header (`clock vitest @…`). Default `world.clock.now()`. The Vitest fixture sets it to
+   * the time the test ended, because its `onTestFailed` hook runs after teardown has restored real timers.
+   */
+  at?: number;
 }
 
 /** Default per-section line limit of {@link formatTranscript}. */
@@ -189,14 +194,14 @@ export function formatFrameLogLines(log: Pick<FrameLog, 'entries' | 'marks'>, op
 }
 
 /**
- * The whole story of a world as text: a header (seed, profile, clock time), then per radio its decoded frame log
+ * The whole story of a world as text: a header (seed, profile, clock time: `opts.at`, else the clock's now), then per radio its decoded frame log
  * (`formatFrameLogLines`: since the latest mark, `omit` applied, repeats collapsed), the on-air log
  * (`formatOnAirEntry`) and the warnings.
  */
 export function formatTranscript(world: World, opts: TranscriptOptions = {}): string {
   const limit = opts.limit ?? DEFAULT_TRANSCRIPT_LIMIT;
   const lines = [
-    `meshcore-mock-radio transcript: seed ${world.seed}, profile ${world.profile.id}, clock ${world.clock.kind} @${world.clock.now()}`,
+    `meshcore-mock-radio transcript: seed ${world.seed}, profile ${world.profile.id}, clock ${world.clock.kind} @${opts.at ?? world.clock.now()}`,
   ];
   const radios = radiosOf(world);
   if (radios.length === 0) lines.push('--- no radio ---');

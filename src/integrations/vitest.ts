@@ -38,7 +38,7 @@ import type { OnAirEntry, WorldOptions } from '../world/types.js';
 import type { World } from '../world/world.js';
 import * as checks from './matchers.js';
 import { type MockRadioAddress, type MockRadioServeOptions, type ScenarioSource, startMockRadio } from './server.js';
-import { formatTranscript, type TranscriptOptions } from './transcript.js';
+import { formatTranscript, radiosOf, type TranscriptOptions } from './transcript.js';
 
 export {
   addressOf,
@@ -102,7 +102,9 @@ export interface MockRadioTestOptions {
    * Append the decoded frame log + on-air log + warnings to a failing test's error (`onTestFailed`). Default
    * true; an object sets {@link TranscriptOptions}: `limit` (lines per section, default 200), `collapse` (repeated
    * command / response runs as one line, default true), `since` (`'mark'` default: only frames after the latest
-   * `radio.frameLog.mark()`; `'start'`: all) and `omit` (frame type names / predicates to leave out).
+   * `radio.frameLog.mark()`; `'start'`: all) and `omit` (frame type names / predicates to leave out). The header's
+   * time (`at`) defaults to the world time when the test and its `afterEach` hooks ended (with `clock: 'vitest'`, the
+   * fake time; if an `afterEach` already restored real timers, the newest time the world logged).
    */
   transcript?: boolean | TranscriptOptions;
 }
@@ -173,6 +175,25 @@ function attachTranscript(ctx: FailedContext, world: World, opts: TranscriptOpti
 }
 
 /**
+ * The newest time `world` logged (a frame, mark, on-air packet or warning), at least `from`. The fixture's
+ * transcript header uses it when the test's own `afterEach` already restored real timers, since the clock then reads
+ * real time rather than the fake time the logs are stamped with.
+ */
+function lastLoggedTime(world: World, from: number): number {
+  let newest = from;
+  const see = (at: number) => {
+    if (at > newest) newest = at;
+  };
+  for (const radio of radiosOf(world)) {
+    for (const e of radio.frameLog.entries) see(e.at);
+    for (const m of radio.frameLog.marks) see(m.at);
+  }
+  for (const e of world.onAir) see(e.at);
+  for (const w of world.warnings) see(w.at);
+  return newest;
+}
+
+/**
  * A `test` with the fixtures; `defaults` are merged under each test's `mockRadioOptions`. Installs the matchers.
  * The `world` fixture registers the transcript hook (`onTestFailed`) and stops the world in teardown.
  */
@@ -202,13 +223,18 @@ export function createMockRadioTest(defaults: MockRadioTestOptions = {}): TestAP
         if (ownTimers) vi.useRealTimers();
         throw err;
       }
+      // `onTestFailed` runs after teardown, when real timers may be back, so the header's time is taken before
+      // `world.stop()`. `fakeStart` notes that the test began on fake time.
+      const fakeStart = world.clock.kind === 'vitest' && vi.isFakeTimers() ? world.clock.now() : undefined;
+      let endedAt: number | undefined;
       if (o.transcript !== false) {
         const topts = typeof o.transcript === 'object' ? o.transcript : {};
-        onTestFailed((ctx) => attachTranscript(ctx as FailedContext, world, topts));
+        onTestFailed((ctx) => attachTranscript(ctx as FailedContext, world, { ...topts, at: topts.at ?? endedAt }));
       }
       try {
         await use(world);
       } finally {
+        endedAt = fakeStart !== undefined && !vi.isFakeTimers() ? lastLoggedTime(world, fakeStart) : world.clock.now();
         try {
           await world.stop();
         } finally {

@@ -230,6 +230,19 @@ describe('formatFrameLogLines', () => {
   });
 });
 
+describe('header time', () => {
+  test("the clock's now by default; `at` replaces it", async ({ world }) => {
+    await world.advance('3s');
+    const now = world.clock.now();
+    expect(formatTranscript(world).split('\n')[0]).toBe(
+      `meshcore-mock-radio transcript: seed 1, profile fw-1.18, clock virtual @${now}`,
+    );
+    expect(formatTranscript(world, { at: 42 }).split('\n')[0]).toBe(
+      'meshcore-mock-radio transcript: seed 1, profile fw-1.18, clock virtual @42',
+    );
+  });
+});
+
 describe('fixture options', () => {
   test('mergeTestOptions merges transcript objects field by field', () => {
     const omit = ['GET_CHANNEL'];
