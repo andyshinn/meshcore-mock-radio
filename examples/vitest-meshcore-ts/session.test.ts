@@ -6,10 +6,9 @@
  *
  * `clock: 'vitest'` puts the mock on Vitest's fake timers, so meshcore-ts's own timers (handshake write gaps,
  * the drain back-off, request timeouts) and the mock's timers (hop latency, ACK delays) share one timeline:
- * advancing fake time moves both.
+ * advancing fake time moves both. `world.advanceUntil` steps that fake time until a condition holds.
  */
 import { MeshCoreSession } from '@andyshinn/meshcore-ts';
-import { vi } from 'vitest';
 import { createMockRadioTest, expect } from '../../src/integrations/vitest.js';
 import { toHex } from '../../src/util/bytes.js';
 
@@ -18,12 +17,6 @@ const test = createMockRadioTest({
   clock: 'vitest',
   fakeTimers: { now: Date.UTC(2026, 0, 1), toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] },
 });
-
-/** Advance fake time in 10 ms steps until `cond()` holds (or give up after `maxMs`). */
-async function until(cond: () => boolean, maxMs = 30_000): Promise<void> {
-  for (let t = 0; t <= maxMs && !cond(); t += 10) await vi.advanceTimersByTimeAsync(10);
-  if (!cond()) throw new Error(`condition not met within ${maxMs} ms of fake time`);
-}
 
 test('handshake, inbound DM and outbound DM', async ({ world, radio, transport }) => {
   // The mesh: radio (Base) —— Hilltop (repeater) —— Alice (companion).
@@ -36,7 +29,7 @@ test('handshake, inbound DM and outbound DM', async ({ world, radio, transport }
   // Handshake: DEVICE_QUERY → APP_START → GET_CONTACTS → channels → drain.
   const session = new MeshCoreSession({ transport });
   session.start();
-  await until(() => session.getSyncProgress().phase === 'done');
+  await world.advanceUntil(() => session.getSyncProgress().phase === 'done', { timeout: '30s', what: 'the handshake' });
   expect(radio).toHaveReceivedCommand('DEVICE_QUERY', { appTargetVer: 4 });
   expect(radio).toHaveReceivedCommand('APP_START', { appName: 'meshcore-ts' });
   expect(session.state.getContacts().map((c) => c.name)).toEqual(expect.arrayContaining(['Alice', 'Hilltop']));
@@ -44,7 +37,7 @@ test('handshake, inbound DM and outbound DM', async ({ world, radio, transport }
   // Inbound: Alice DMs the radio; it floods through Hilltop, the radio pushes MSG_WAITING, meshcore-ts pulls it.
   const aliceKey = `c:${toHex(alice.publicKey)}`;
   alice.dm(radio, 'psst');
-  await until(() => session.state.getMessagesForKey(aliceKey).length > 0);
+  await world.advanceUntil(() => session.state.getMessagesForKey(aliceKey).length > 0, { timeout: '30s' });
   expect(radio).toHavePushed('MSG_WAITING');
   expect(session.state.getMessagesForKey(aliceKey)[0]).toMatchObject({ body: 'psst', state: 'received' });
   expect(radio).toHaveSentOnAir('PATH'); // the ACK rides back on a PATH return
@@ -53,7 +46,7 @@ test('handshake, inbound DM and outbound DM', async ({ world, radio, transport }
   const states: string[] = [];
   session.events.on('messageState', (id, s) => states.push(`${id}:${s}`));
   await session.sendDmText(aliceKey, 'hello', 'm1');
-  await until(() => states.includes('m1:ack'));
+  await world.advanceUntil(() => states.includes('m1:ack'), { timeout: '30s' });
   expect(radio).toHaveReceivedCommand('SEND_TXT_MSG', { text: 'hello' });
   expect(radio).toHavePushed('SEND_CONFIRMED');
   expect(alice.messages.map((m) => m.text)).toEqual(['hello']);

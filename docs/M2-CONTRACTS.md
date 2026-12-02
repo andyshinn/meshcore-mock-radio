@@ -98,10 +98,18 @@ class World extends EventEmitter<WorldEvents> implements WorldPort {
   forkPrng(label: string): Prng; register(node: BaseNode): void;
   play(script: ScenarioScript): Promise<void>;             // M3 stub: rejects 'world.play: scenarios land in M3'
   advance(by: Duration): Promise<void>;                     // = clock.advance
+  advanceUntil(condition: () => boolean, opts?: AdvanceUntilOptions): Promise<void>;   // step until it holds
+  advanceUntil<T>(promise: PromiseLike<T>, opts?: AdvanceUntilOptions): Promise<T>;    // step until it settles
   stop(): Promise<void>;
 }
 type WorldEvents = { node; transmit; deliver; drop; warning; stop; error };   // see src/world/types.ts
 ```
+
+`AdvanceUntilOptions = { timeout?: Duration /* 5000 ms */, step?: Duration /* 25 ms */, what?: string | (() => string) }`.
+`advanceUntil` checks before the first step (after one microtask, so an already-settled promise counts) and after each
+`clock.advance(step)`; the last step is cut short so the clock never passes `timeout`. A promise's handlers are
+attached at once. Timeout → `ExpectationError` naming `what`. Errors from the condition or from `clock.advance`
+reject it unchanged.
 
 `LinkOptions = { snr, rssi, jitter?: number | { snr?, rssi?, ms? }, drop?: 0..1, latency?: Duration, reverse?: Partial<…> }`.
 A bare `jitter` number is ± SNR dB.

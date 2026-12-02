@@ -8,6 +8,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `world.advanceUntil(condition | promise, { timeout?, step?, what? })`
+  ([#29](https://github.com/andyshinn/meshcore-mock-radio/issues/29)): moves the world clock in steps (default 25 ms)
+  until a condition holds or a promise settles, so a test can await `radio.expectCommand`, `waitForPush`,
+  `waitForFrame` or a client call on the `'vitest'` and `'virtual'` clocks without picking a fixed duration. The
+  promise form resolves or rejects with the promise's own value or error. After `timeout` of clock time (default
+  5000 ms, like `ExpectOptions.timeout`) it rejects with an `ExpectationError` naming `what`. Works on every clock
+  kind; on the real clock it waits in real time. Exports `AdvanceUntilOptions` and `DEFAULT_ADVANCE_STEP_MS`. The
+  quick start and the meshcore-ts example use it in place of fixed or hand-written waits.
+
 - `relays` on `ReceivedText` and `ReceivedChannelText` (companion `messages` / `channelMessages` and their events):
   how many relays the accepted copy actually crossed, whatever its route. With several routes to the receiver it
   describes the copy that was accepted. Also on `OnAirEntry` (`world.onAir`, so `toHaveSentOnAir` can match it) and,
