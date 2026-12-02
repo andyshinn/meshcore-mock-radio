@@ -53,7 +53,7 @@ Companion to [DESIGN.md](DESIGN.md). Every contributor (human or agent) follows 
 | `src/crypto/` | identities, ECDH, AES/HMAC, channels, advert signing |
 | `src/mesh/` | composition of packet + crypto: build/open encrypted payloads, adverts |
 | `src/radio/` | MockRadio (device under test): dispatcher, `handlers/{device,contacts,channels,messaging,remote}.ts`, on-air receivers `receive/**`, the companion's own CLI (`cli.ts`), state, air time |
-| `src/profiles/` | firmware profiles: `fw-1.18` (default) and `fw-1.17` data + `companionFeatures` / `repeaterProfile` / `sensorProfile` / `pathHashModes` switches (`src/radio/profile.ts` re-exports) |
+| `src/profiles/` | firmware profiles: `fw-1.18` (default) and `fw-1.17` data + `companionFeatures` / `repeaterProfile` / `sensorProfile` / `pathHashModes` switches, `withoutCommands` (`src/radio/profile.ts` re-exports) |
 | `src/world/` | World medium, links, timers, `BaseNode`, `createWorld` |
 | `src/world/nodes/` | `CompanionNode`, `RepeaterNode` (relay + remote-admin glue), `SensorNode` (simple_sensor) |
 | `src/world/repeater/` | repeater remote admin by concern: `state`, `acl` (ClientACL), `login`, `anon`, `requests` (GET_STATUS, telemetry, ACL, neighbours, owner), `text` (CLI transport), `neighbours`, `regions` (RegionMap), `control` (discovery), `routing` (reply route / scope) |

@@ -4,8 +4,9 @@
  * Implemented by the architect; owner after hand-off: profiles. `src/radio/profile.ts` re-exports this module
  * for M2 compatibility.
  */
+import type { CommandType } from '../codec/index.js';
 import { FW_1_17_PROFILE } from './fw-1.17.js';
-import { FW_1_18_FEATURES, FW_1_18_PROFILE, FW_1_18_REPEATER, FW_1_18_SENSOR } from './fw-1.18.js';
+import { FW_1_18_COMMANDS, FW_1_18_FEATURES, FW_1_18_PROFILE, FW_1_18_REPEATER, FW_1_18_SENSOR } from './fw-1.18.js';
 import type { CompanionFeatures, RadioProfile, RepeaterProfile, SensorProfile } from './types.js';
 
 export {
@@ -15,7 +16,13 @@ export {
   FW_1_17_REPEATER,
   FW_1_17_SENSOR,
 } from './fw-1.17.js';
-export { FW_1_18_FEATURES, FW_1_18_PROFILE, FW_1_18_REPEATER, FW_1_18_SENSOR } from './fw-1.18.js';
+export {
+  FW_1_18_COMMANDS,
+  FW_1_18_FEATURES,
+  FW_1_18_PROFILE,
+  FW_1_18_REPEATER,
+  FW_1_18_SENSOR,
+} from './fw-1.18.js';
 export type * from './types.js';
 
 export const DEFAULT_RADIO_PROFILE: RadioProfile = FW_1_18_PROFILE;
@@ -53,4 +60,22 @@ export function sensorProfile(profile: RadioProfile): SensorProfile {
 /** SET_PATH_HASH_MODE values the profile accepts (default 0..2). */
 export function pathHashModes(profile: RadioProfile): readonly number[] {
   return profile.pathHashModes ?? [0, 1, 2];
+}
+
+/**
+ * A copy of `profile` (name or object) whose firmware lacks `types`: the dispatcher answers them ERR UNSUPPORTED_CMD
+ * with no warning, as firmware does for a command it does not have. The base set is the profile's own `commands`
+ * (every codec command when undefined), so `withoutCommands('fw-1.18', ['GET_STATS'])` keeps RUN_CLI_COMMAND and
+ * `withoutCommands('fw-1.17', …)` does not add it. The id gets one `-TYPE` suffix per removed command (e.g.
+ * `'fw-1.18-GET_STATS'`); types the base already lacks change nothing. Throws for names the codec does not know.
+ */
+export function withoutCommands(profile: string | RadioProfile, types: readonly CommandType[]): RadioProfile {
+  const base = resolveProfile(profile);
+  const commands = new Set(base.commands ?? FW_1_18_COMMANDS);
+  const removed: CommandType[] = [];
+  for (const type of types) {
+    if (!FW_1_18_COMMANDS.has(type)) throw new TypeError(`unknown command type "${type}"`);
+    if (commands.delete(type)) removed.push(type);
+  }
+  return Object.freeze({ ...base, id: [base.id, ...removed].join('-'), commands });
 }
