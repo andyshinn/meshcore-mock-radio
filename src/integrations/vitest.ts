@@ -25,7 +25,7 @@
 import { isAbsolute, resolve } from 'node:path';
 import type { TestAPI } from 'vitest';
 import { test as baseTest, expect, inject, vi } from 'vitest';
-import type { ClockKind } from '../clock/index.js';
+import { type ClockKind, DEFAULT_VIRTUAL_START_TIME } from '../clock/index.js';
 import type { Clock } from '../clock/types.js';
 import type { FrameOf } from '../codec/index.js';
 import type { PayloadTypeName } from '../constants/packet.js';
@@ -92,9 +92,17 @@ export interface MockRadioTestOptions {
    * `clockOptions.advance = (ms) => vi.advanceTimersByTimeAsync(ms)` (so `world.advance()` works too) and, unless
    * fake timers are already on or `fakeTimers: false`, calls `vi.useFakeTimers(...)` before building the world
    * and `vi.useRealTimers()` after the test.
+   *
+   * Fake time starts at `world.clockOptions.startTime`, default {@link DEFAULT_VIRTUAL_START_TIME} (2026-01-01, the
+   * same instant as the `'virtual'` clock), so timestamps repeat from run to run. An explicit `fakeTimers.now` wins.
+   * When fake timers are already on, a given `startTime` is applied with `vi.setSystemTime`; without one the
+   * caller's fake time is left alone.
    */
   clock?: ClockKind | Clock;
-  /** Fake-timer config used for `clock: 'vitest'` when fake timers are off. Default {@link DEFAULT_FAKE_TIMERS}. */
+  /**
+   * Fake-timer config used for `clock: 'vitest'` when fake timers are off. Default {@link DEFAULT_FAKE_TIMERS}, with
+   * `now` set to the start time (see {@link clock}) unless the config has its own.
+   */
   fakeTimers?: boolean | FakeTimersConfig;
   /** `world.radio(...)` options. Default `{ name: 'Base' }`. */
   radio?: RadioOptions;
@@ -186,13 +194,25 @@ export function createMockRadioTest(defaults: MockRadioTestOptions = {}): TestAP
       const worldOpts = resolveWorldOptions(o);
       let ownTimers = false;
       if (worldOpts.clock === 'vitest') {
+        // The fixture applies `startTime` here (VitestClock would need a setSystemTime hook for it).
+        const { startTime, ...clockOptions } = worldOpts.clockOptions ?? {};
         if (o.fakeTimers !== false && !vi.isFakeTimers()) {
-          vi.useFakeTimers(typeof o.fakeTimers === 'object' ? o.fakeTimers : DEFAULT_FAKE_TIMERS);
+          const config = typeof o.fakeTimers === 'object' ? o.fakeTimers : DEFAULT_FAKE_TIMERS;
+          vi.useFakeTimers({ ...config, now: config.now ?? startTime ?? DEFAULT_VIRTUAL_START_TIME });
           ownTimers = true;
+        } else if (startTime !== undefined) {
+          if (!vi.isFakeTimers()) {
+            throw new Error(
+              "meshcore-mock-radio: clockOptions.startTime with clock: 'vitest' needs fake timers, but they are off " +
+                'and fakeTimers is false. Turn fake timers on before the fixture runs (e.g. in beforeEach) or drop ' +
+                'fakeTimers: false.',
+            );
+          }
+          vi.setSystemTime(startTime);
         }
         worldOpts.clockOptions = {
           advance: (ms: number) => vi.advanceTimersByTimeAsync(ms),
-          ...worldOpts.clockOptions,
+          ...clockOptions,
         };
       }
       let world: World;
