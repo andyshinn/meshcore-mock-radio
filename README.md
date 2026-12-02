@@ -165,6 +165,21 @@ newer than the stored contact's, as when you call `hears` right after `knows` wi
 it has already heard. It also throws for `as: 'new-advert'` on a node that is already a contact, because firmware
 always updates a stored contact and sends `PUSH_ADVERT`.
 
+`radio.forgets(...nodes)` removes contacts as if another client had sent `REMOVE_CONTACT` for each one, and sends no
+frames: firmware pushes nothing when a contact is removed, so a connected client keeps listing it until it syncs
+again. Use it to test a client against a contact the radio lost behind its back. A node that is not stored is
+skipped, and the calls chain like `knows`:
+
+```ts
+const bob = world.companion({ name: 'Bob' });
+const carol = world.companion({ name: 'Carol' });
+radio.knows(bob); // the client syncs and lists Bob
+
+radio.forgets(bob).knows(carol); // another client removed Bob: no frames, the client still lists him
+expect(radio.state.findContact(bob.publicKey)).toBeUndefined();
+// RESET_PATH / REMOVE_CONTACT / a DM for Bob now get ERR NOT_FOUND; the next GET_CONTACTS lists only Carol
+```
+
 ## Repeater and sensor admin
 
 `world.repeater()` answers a client's admin panel the way simple_repeater firmware does. That covers login (admin, guest, ACL, and silence for a wrong password), GET_STATUS, telemetry, neighbours, the ACL list, owner info, anonymous REGIONS / OWNER / CLOCK requests, and the remote CLI with firmware reply strings. Each CLI command can be overridden.
