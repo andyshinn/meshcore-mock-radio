@@ -201,6 +201,9 @@ export interface FrameLogEntry {
   error?: string;
 }
 
+/** A decoded {@link FrameLogEntry} whose `frame` is known to be `F` (what the typed `FrameLog.ofType` returns). */
+export type LoggedFrame<F extends Command | Frame> = Omit<FrameLogEntry, 'frame'> & { frame: F };
+
 // ---------------------------------------------------------------------------------------------
 // Expectations (DESIGN §8; implemented in src/testing/)
 // ---------------------------------------------------------------------------------------------

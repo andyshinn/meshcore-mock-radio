@@ -110,6 +110,31 @@ describe('command path', () => {
     expect(radio.frames[0]?.at).toBe(radio.clock.now());
   });
 
+  it('frameLog.ofType returns typed, decoded entries; a raw reply that does not decode is left out', async () => {
+    const { radio, send } = setup({ name: 'Base' });
+    radio.handlers = {
+      ...radio.handlers,
+      GET_DEVICE_TIME: (_cmd, ctx) => ctx.reply(Uint8Array.of(RESP.CURR_TIME, 1)), // body too short to decode
+    };
+    // A connection that does not decode what it is sent, so the malformed reply reaches the log.
+    const raw: ClientConnection = {
+      id: radio.allocConnectionId('in-process'),
+      kind: 'in-process',
+      open: true,
+      write() {},
+      close() {},
+    };
+    radio.attach(raw);
+    await send({ type: 'DEVICE_QUERY', appTargetVer: 3 });
+    await send({ type: 'GET_DEVICE_TIME' }, raw);
+    expect(radio.frameLog.ofType('DEVICE_INFO').map((e) => [e.dir, e.frame.fwVerCode])).toEqual([
+      ['out', FW_1_18_PROFILE.fwVerCode],
+    ]);
+    expect(radio.frameLog.ofType('DEVICE_QUERY', 'in').map((e) => e.frame.appTargetVer)).toEqual([3]);
+    expect(radio.frames.at(-1)).toMatchObject({ dir: 'out', type: 'CURR_TIME', frame: undefined });
+    expect(radio.frameLog.ofType('CURR_TIME')).toEqual([]);
+  });
+
   it('undecodable frames are logged as UNKNOWN and get the codec ERR code (fw: :2059-2060)', async () => {
     const { radio, conn, send, world } = setup();
     await send(fromHex('01 00 00'));

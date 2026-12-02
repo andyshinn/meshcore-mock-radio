@@ -79,9 +79,16 @@ All notable changes to this project are documented here. The format follows
   `SetAdvertNameCommand`, `SelfInfoFrame`, `FloodScope` and `AdvertData`; `commandBytes` on `RunCliCommandCommand`;
   `replyBytes` on `CliReplyFrame`; `nameBytes` on the `ContactEntry`, `ChannelEntry` and `AdvertPathEntry` state
   records and `RadioPrefs.nodeNameBytes`. Encoders write the bytes instead of the string, like `textBytes`.
+- `frameLog.ofType(type, dir?)` is typed by name, like `waitForFrame` and `expectCommand`: a frame name returns
+  `LoggedFrame<FrameOf<K>>[]` and a command name (meshcore-ts aliases included) `LoggedFrame<CommandOfName<N>>[]`,
+  so `ofType('SENT')[0]?.frame.expectedAck` needs no cast. `LoggedFrame<F>` is exported. A plain `string` still
+  returns `FrameLogEntry[]` ([#36](https://github.com/andyshinn/meshcore-mock-radio/issues/36)).
 
 ### Changed
 
+- `frameLog.ofType` resolves meshcore-ts command aliases (`ofType('SEND_CHAN_TXT_MSG')` used to return nothing) and
+  leaves out pre-encoded outbound frames that did not decode (logged under their code's name with
+  `frame: undefined`); they are still in `entries` ([#36](https://github.com/andyshinn/meshcore-mock-radio/issues/36)).
 - `handleLoginReq(ctx, req, send)` hands the login reply to a callback instead of returning it, since a late
   `loginHook` decision replies later. `executeCli` returns `{ command, reply, delayMs }` (or a promise of it for an
   async override). `rpt.cli()` throws a `TypeError` when an override returns a promise; use `rpt.cliAsync()`.
