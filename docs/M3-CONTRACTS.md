@@ -614,7 +614,8 @@ whitespace; `"…"` groups (`\"` escapes); `#` starts a comment. `parseServeComm
 
 ```ts
 export { expect };                         // vitest's
-interface MockRadioTestOptions { world?: WorldOptions; radio?: RadioOptions; transcript?: boolean | TranscriptOptions }
+interface MockRadioTestOptions { world?: WorldOptions; radio?: RadioOptions; transcript?: boolean | TranscriptOptions;
+  failOnWarnings?: boolean /* default world.strict */ }
 interface TranscriptOptions { limit?: number /* lines per section, 200 */; collapse?: boolean /* true */;
   since?: 'mark' | 'start' /* 'mark' */; omit?: FrameOmit | FrameOmit[]   // FrameOmit = type name | (entry) => boolean
   at?: number /* header time; world.clock.now() */ }
@@ -636,6 +637,10 @@ transcript (`formatTranscript`: each radio's frame log + `world.onAir` lines + w
 appended to the first
 failing error's message and stack (`context.annotate` is not available once a test has failed), falling
 back to stderr when no error can carry it;
+when `failOnWarnings ?? world.strict`, registers `onTestFinished` → fail the test with every `world.warnings` entry
+(`formatWarning`) unless it already failed (an `onTestFinished` hook rather than a teardown throw: Vitest 5 reports a
+fixture-teardown error twice; it runs after the fixtures' teardown and before `onTestFailed`, so the transcript is
+appended, with the header's `at` below);
 teardown `await world.stop()`. `onTestFailed` runs after teardown (Vitest: `afterEach`, fixture cleanup, `onFinished`,
 `onFailed`), so the fixture takes the header's `at` before `world.stop()`: `world.clock.now()`, or, when the clock is
 `'vitest'` and fake timers were on at setup but are off by then (the test's `afterEach` restored them), the newest
