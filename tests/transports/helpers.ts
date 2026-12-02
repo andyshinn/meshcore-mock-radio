@@ -21,6 +21,8 @@ export class FakeLink implements RadioLink {
   readonly attached: ClientConnection[] = [];
   readonly detached: { id: string; reason?: string }[] = [];
   readonly handled: Handled[] = [];
+  /** Frames a `dropNextIn` fault dropped (`handleDroppedFrame`). */
+  readonly droppedIn: Handled[] = [];
   readonly warnings: string[] = [];
   private counters = new Map<ConnectionKind, number>();
   handler: FrameHandler;
@@ -55,13 +57,17 @@ export class FakeLink implements RadioLink {
     await this.handler(bytes, conn, this);
   }
 
+  async handleDroppedFrame(bytes: Uint8Array, conn: ClientConnection): Promise<void> {
+    this.droppedIn.push({ bytes, conn: conn.id });
+  }
+
   warn(message: string): void {
     this.warnings.push(message);
   }
 
-  /** Radio push: write to every open connection. */
-  push(frame: Uint8Array): void {
-    for (const c of this.open) c.write(frame);
+  /** Radio push: write to every open connection; `onDropped` gets the id of each connection that dropped it. */
+  push(frame: Uint8Array, onDropped?: (id: string) => void): void {
+    for (const c of this.open) c.write(frame, undefined, onDropped && (() => onDropped(c.id)));
   }
 }
 

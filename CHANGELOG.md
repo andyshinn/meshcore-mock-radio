@@ -13,7 +13,8 @@ All notable changes to this project are documented here. The format follows
   other connections ([#25](https://github.com/andyshinn/meshcore-mock-radio/issues/25)). `where` is a partial or a
   predicate, as `toHaveReceivedCommand` takes, and meshcore-ts command aliases work. A delayed reply keeps
   radio→client order (later frames wait behind it). One-shot, cleared by `reset()`, and the returned function
-  disarms it. Faulted frames carry `fault` in `radio.frames` and transcripts show `fault: drop` / `fault: delay …`.
+  disarms it. Faulted frames carry `fault` in `radio.frames` and transcripts show `(dropped by fault: …)` /
+  `(delayed by fault: …)`.
   On a TCP / WebSocket listener it applies to any of the listener's connections. `ClientConnection.write` takes an
   optional `ReplyFault`, and `ClientConnection` has an optional `takeReplyFault(command)` the radio calls.
 - `relays` on `ReceivedText` and `ReceivedChannelText` (companion `messages` / `channelMessages` and their events):
@@ -64,6 +65,21 @@ All notable changes to this project are documented here. The format follows
   `SetAdvertNameCommand`, `SelfInfoFrame`, `FloodScope` and `AdvertData`; `commandBytes` on `RunCliCommandCommand`;
   `replyBytes` on `CliReplyFrame`; `nameBytes` on the `ContactEntry`, `ChannelEntry` and `AdvertPathEntry` state
   records and `RadioPrefs.nodeNameBytes`. Encoders write the bytes instead of the string, like `textBytes`.
+
+- Frames a transport fault dropped are marked in the frame log
+  ([#28](https://github.com/andyshinn/meshcore-mock-radio/issues/28)). `FrameLogEntry.dropped` lists the connection
+  ids (a subset of `conns`) that never got the frame, and its frame log / transcript line ends in
+  ` (dropped by fault: in-process-1)`.
+  - Outgoing frames dropped by `faults.dropNext` or a `faults.replyTo` drop, and delayed frames (`faults.delay` or a
+    `replyTo` delay) thrown away by a disconnect, marked when the discard happens. A `replyTo` delay shows as
+    `(delayed by fault: 7s)` in the same marker. A push written to two clients and dropped on one lists only that one.
+  - Commands dropped by `faults.dropNextIn` are now logged as an `in` entry, decoded as usual, with `dropped`. The
+    radio still never handles them.
+  - `toHavePushed` skips a push that no connection got, and `toHaveReceivedCommand` and `expectCommand` skip dropped
+    commands. When nothing matches, the failure message counts the dropped frames of that type
+    (`Dropped by fault: ADVERT ×1`).
+  - Transports report drops through an optional `onDropped` callback, the new third argument of
+    `ClientConnection.write` (after `fault`), and an optional `RadioLink.handleDroppedFrame(bytes, conn)`.
 
 ### Changed
 

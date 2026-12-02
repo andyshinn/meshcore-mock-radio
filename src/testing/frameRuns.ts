@@ -30,11 +30,13 @@ type Fields = Record<string, unknown>;
 
 /**
  * Frames that may be grouped share a signature: direction, kind, type and connections. A frame that did not
- * decode (or carries a decode error), or a response a `faults.replyTo` fault dropped or delayed, never groups, so
- * its line (and its `fault:` marker) stays in the transcript.
+ * decode (or carries a decode error), or that a fault dropped (`dropped`) or a `faults.replyTo` fault dropped or
+ * delayed (`fault`), never groups, so its line (and its `… by fault` marker) stays in the transcript.
  */
 function signature(e: FrameLogEntry): string {
-  if (e.frame === undefined || e.error !== undefined || e.fault !== undefined) return `#${e.seq}`;
+  if (e.frame === undefined || e.error !== undefined || e.dropped !== undefined || e.fault !== undefined) {
+    return `#${e.seq}`;
+  }
   return `${e.dir} ${e.kind} ${e.type} ${e.conns.join(',')}`;
 }
 

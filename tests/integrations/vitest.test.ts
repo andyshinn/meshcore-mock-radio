@@ -181,6 +181,41 @@ describe('matchers', () => {
     );
   });
 
+  test('toHavePushed skips a push every client lost to a fault; one client dropping it is not enough', async ({
+    world,
+    radio,
+    transport,
+  }) => {
+    const alice = world.companion({ name: 'Alice' });
+    const bob = world.companion({ name: 'Bob' });
+    const other = radio.connectInProcess();
+    transport.faults.dropNext = 10;
+    radio.hears(alice);
+    expect(radio).toHavePushed('ADVERT'); // `other` got it
+    other.faults.dropNext = 10;
+    radio.hears(bob);
+    expect(radio).toHavePushed('ADVERT', { publicKey: alice.publicKey });
+    expect(radio).not.toHavePushed('ADVERT', { publicKey: bob.publicKey });
+  });
+
+  test('toHavePushed / toHaveReceivedCommand failures mention frames a fault dropped', async ({
+    world,
+    radio,
+    transport,
+  }) => {
+    transport.faults.dropNextIn = 1;
+    await transport.send(encodeCommand({ type: 'DEVICE_QUERY', appTargetVer: 3 }));
+    expect(radio).not.toHaveReceivedCommand('DEVICE_QUERY');
+    expect(() => expect(radio).toHaveReceivedCommand('DEVICE_QUERY')).toThrowError(
+      'expected radio "Base" to have received command DEVICE_QUERY, but there were no DEVICE_QUERY commands.\nCommands received: none\nDropped by fault: DEVICE_QUERY ×1',
+    );
+    transport.faults.dropNext = 10;
+    radio.hears(world.companion({ name: 'Alice' }));
+    expect(() => expect(radio).toHavePushed('ADVERT')).toThrowError(
+      /there were no ADVERT pushes\.\nPushes sent: none\nDropped by fault: ADVERT ×1$/,
+    );
+  });
+
   test('toHaveSentOnAir: world or node receiver, partial or predicate', ({ world, radio }) => {
     const alice = world.companion({ name: 'Alice' });
     const bob = world.companion({ name: 'Bob' });

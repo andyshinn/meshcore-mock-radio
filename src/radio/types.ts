@@ -199,8 +199,19 @@ export interface FrameLogEntry {
   conns: string[];
   /** Decode error message for 'in' frames that failed to decode. */
   error?: string;
-  /** 'out' responses only: the `faults.replyTo` fault applied to this frame (dropped, or delivered late). */
+  /**
+   * 'out' responses only: the `faults.replyTo` fault applied to this frame (delivered late, or dropped; a dropped
+   * frame's connection is also in `dropped`).
+   */
   fault?: ReplyFault;
+  /**
+   * Connection ids (a subset of `conns`) whose copy never reached the other side. 'out': a transport fault dropped
+   * it (`faults.dropNext`, a `faults.replyTo` drop), or a disconnect discarded it while it was still waiting for
+   * delivery (`faults.delay`, a `faults.replyTo` delay). Set after the write, so a late discard adds its id to an
+   * entry that is already logged. 'in': the transport's `faults.dropNextIn` dropped the frame; it is decoded and
+   * logged here but was never dispatched.
+   */
+  dropped?: string[];
 }
 
 // ---------------------------------------------------------------------------------------------
