@@ -234,8 +234,8 @@ export function createMockRadioTest(defaults: MockRadioTestOptions = {}): TestAP
       try {
         await use(world);
       } finally {
-        endedAt = fakeStart !== undefined && !vi.isFakeTimers() ? lastLoggedTime(world, fakeStart) : world.clock.now();
         try {
+          endedAt = fakeStart !== undefined && !vi.isFakeTimers() ? lastLoggedTime(world, fakeStart) : world.clock.now();
           await world.stop();
         } finally {
           if (ownTimers) vi.useRealTimers();

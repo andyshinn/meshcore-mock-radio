@@ -194,9 +194,9 @@ export function formatFrameLogLines(log: Pick<FrameLog, 'entries' | 'marks'>, op
 }
 
 /**
- * The whole story of a world as text: a header (seed, profile, clock time: `opts.at`, else the clock's now), then per radio its decoded frame log
- * (`formatFrameLogLines`: since the latest mark, `omit` applied, repeats collapsed), the on-air log
- * (`formatOnAirEntry`) and the warnings.
+ * The whole story of a world as text: a header (seed, profile, clock time: `opts.at`, else the clock's now), then
+ * per radio its decoded frame log (`formatFrameLogLines`: since the latest mark, `omit` applied, repeats collapsed),
+ * the on-air log (`formatOnAirEntry`) and the warnings.
  */
 export function formatTranscript(world: World, opts: TranscriptOptions = {}): string {
   const limit = opts.limit ?? DEFAULT_TRANSCRIPT_LIMIT;
