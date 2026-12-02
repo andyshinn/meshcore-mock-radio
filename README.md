@@ -74,7 +74,7 @@ test('my client receives a DM', async ({ world, radio, transport }) => {
 });
 ```
 
-If it fails, the error carries a transcript: every companion frame decoded, every packet on air, every warning. More matchers, fixtures and options: [`/vitest`](src/integrations/vitest.ts).
+If it fails, the error carries a transcript: every companion frame decoded, every packet on air, every warning. To assert on a command's reply, use `expect(radio).toHaveResponded('ERR', { errCode: ERR_CODE.NOT_FOUND })` (add `{ since: 'mark' }` as a third argument to check only the replies after `radio.frameLog.mark()`, see below). More matchers, fixtures and options: [`/vitest`](src/integrations/vitest.ts).
 
 The transcript keeps the noise down so the frames that matter fit in a terminal or CI log:
 
@@ -91,7 +91,7 @@ The transcript keeps the noise down so the frames that matter fit in a terminal 
 
 Every hidden frame is announced with a `… ` line that says what was hidden and why (`… 80 frames before the latest mark hidden`, `… 12 frames omitted (omit: LOG_RX_DATA ×12)`, `… 3 earlier lines omitted (80 frames)`). `omit` and `since` only apply to the frame logs. The on-air log and the warnings are shown in full, up to `limit`.
 
-`toHaveReceivedCommand` and `toHavePushed` check the whole frame log by default. Marks work there too: to check only what happened after the client's handshake, pass `since` as a third argument: `'mark'` for the latest mark, or a mark returned by `radio.frameLog.mark()`. `radio.frameLog.since(mark?)` returns those entries, for checks a matcher cannot express, such as order.
+`toHaveReceivedCommand`, `toHavePushed` and `toHaveResponded` check the whole frame log by default. Marks work there too: to check only what happened after the client's handshake, pass `since` as a third argument: `'mark'` for the latest mark, or a mark returned by `radio.frameLog.mark()`. `radio.frameLog.since(mark?)` returns those entries, for checks a matcher cannot express, such as order.
 
 ```ts
 radio.frameLog.mark('handshake done');

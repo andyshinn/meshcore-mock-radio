@@ -31,7 +31,15 @@ import type { FrameOf } from '../codec/index.js';
 import type { PayloadTypeName } from '../constants/packet.js';
 import type { RadioProfile } from '../profiles/types.js';
 import type { MockRadio } from '../radio/radio.js';
-import type { CommandName, CommandOfName, DeepPartial, Matcher, PushType, RadioOptions } from '../radio/types.js';
+import type {
+  CommandName,
+  CommandOfName,
+  DeepPartial,
+  Matcher,
+  PushType,
+  RadioOptions,
+  ResponseType,
+} from '../radio/types.js';
 import type { InProcessTransport } from '../transports/inProcess.js';
 import { createWorld } from '../world/createWorld.js';
 import type { OnAirEntry, WorldOptions } from '../world/types.js';
@@ -243,11 +251,13 @@ export function createMockRadioTest(defaults: MockRadioTestOptions = {}): TestAP
  * - `expect(radio).toHaveReceivedCommand(name, partial?, opts?)` — some logged command (meshcore-ts aliases allowed)
  *   matches;
  * - `expect(radio).toHavePushed(name, partial?, opts?)` — some logged push (code ≥ 0x80) matches;
+ * - `expect(radio).toHaveResponded(name, partial?, opts?)` — some logged response (code < 0x80: `OK`, `ERR`, `SENT`,
+ *   …) matches, e.g. `toHaveResponded('ERR', { errCode: ERR_CODE.NOT_FOUND })`;
  * - `expect(worldOrNode).toHaveSentOnAir(payloadType, partial?)` — some `world.onAir` entry (from that node when a
  *   node is given) with that PAYLOAD_TYPE name matches `partial` (an `OnAirEntry` partial or predicate).
  * A `ServeHandle` (or anything with `.radio` / `.world`) works as the receiver too. Failure messages list the
  * decoded entries of that type (or, when there were none, a count of what was seen). `.not` works. Partials
- * follow `DeepPartial` rules (`Uint8Array` byte-wise, objects recursive, functions are predicates). The two radio
+ * follow `DeepPartial` rules (`Uint8Array` byte-wise, objects recursive, functions are predicates). The three radio
  * matchers take {@link LogMatcherOptions}: `{ since: 'mark' }` checks only the frames after the radio's latest
  * `radio.frameLog.mark()` (a mark object: after that mark), e.g.
  * `expect(radio).not.toHaveReceivedCommand('GET_CONTACTS', undefined, { since: 'mark' })`.
@@ -255,6 +265,7 @@ export function createMockRadioTest(defaults: MockRadioTestOptions = {}): TestAP
 export interface MeshcoreMatchers<R = void> {
   toHaveReceivedCommand<N extends CommandName>(type: N, match?: Matcher<CommandOfName<N>>, opts?: LogMatcherOptions): R;
   toHavePushed<K extends PushType>(type: K, match?: Matcher<FrameOf<K>>, opts?: LogMatcherOptions): R;
+  toHaveResponded<K extends ResponseType>(type: K, match?: Matcher<FrameOf<K>>, opts?: LogMatcherOptions): R;
   toHaveSentOnAir(
     payloadType: PayloadTypeName | 'UNKNOWN',
     match?: DeepPartial<OnAirEntry> | ((e: OnAirEntry) => boolean),
@@ -286,6 +297,9 @@ export const meshcoreMatchers = {
   },
   toHavePushed(this: MatcherThis, received: unknown, type: string, match?: unknown, opts?: LogMatcherOptions) {
     return checks.toHavePushed(received, type, match, this.isNot === true, opts);
+  },
+  toHaveResponded(this: MatcherThis, received: unknown, type: string, match?: unknown, opts?: LogMatcherOptions) {
+    return checks.toHaveResponded(received, type, match, this.isNot === true, opts);
   },
   toHaveSentOnAir(this: MatcherThis, received: unknown, payloadType: string, match?: unknown) {
     return checks.toHaveSentOnAir(received, payloadType, match, this.isNot === true);

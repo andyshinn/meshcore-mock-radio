@@ -8,6 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `expect(radio).toHaveResponded(name, partial?, opts?)` Vitest matcher: asserts that the radio sent a response frame
+  (code < 0x80: `OK`, `ERR`, `SENT`, `CURR_TIME`, …) of that name, e.g.
+  `toHaveResponded('ERR', { errCode: ERR_CODE.NOT_FOUND })`. Like `toHavePushed`, but for the response half of the
+  frame log. `.not` works, and a failure lists the responses of that type (or counts the responses seen). A push
+  name throws a `TypeError`. Takes the same third `{ since }` argument (`LogMatcherOptions`) as `toHavePushed`, so
+  `toHaveResponded('ERR', { errCode }, { since: 'mark' })` checks only the responses sent after the latest
+  `radio.frameLog.mark()`. New `ResponseType` type (response names that have a codec), the counterpart of
+  `PushType` ([#34](https://github.com/andyshinn/meshcore-mock-radio/issues/34)).
 - `relays` on `ReceivedText` and `ReceivedChannelText` (companion `messages` / `channelMessages` and their events):
   how many relays the accepted copy actually crossed, whatever its route. With several routes to the receiver it
   describes the copy that was accepted. Also on `OnAirEntry` (`world.onAir`, so `toHaveSentOnAir` can match it) and,

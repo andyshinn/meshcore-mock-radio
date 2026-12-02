@@ -7,7 +7,7 @@
 import type { Duration } from '../clock/types.js';
 import type { FloodScope, TelemetryModes } from '../codec/device.js';
 import type { Command, CommandOf, CommandType, Frame, FrameType } from '../codec/index.js';
-import type { CMD_ALIASES, CmdAlias, PushName } from '../constants/companion.js';
+import type { CMD_ALIASES, CmdAlias, PushName, RespName } from '../constants/companion.js';
 import type { AdvertRecv, ChannelInput, InboundPacket, PathRecv, TraceRecv } from '../mesh/types.js';
 import type { ClientConnection } from '../transports/types.js';
 import type { BaseNodeEvents, NodeOptions, NodeRef } from '../world/types.js';
@@ -216,6 +216,8 @@ export type CommandOfName<N extends CommandName> = N extends CmdAlias
 
 /** Push names that have a codec. */
 export type PushType = Extract<FrameType, PushName>;
+/** Response names that have a codec. */
+export type ResponseType = Extract<FrameType, RespName>;
 
 /**
  * Recursive partial used for matching: Uint8Array fields compare byte-wise, plain objects recursively,
