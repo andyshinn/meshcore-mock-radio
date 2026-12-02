@@ -419,7 +419,8 @@ Until M3, the commands in the last row hit dispatch rule 3 (ERR UNSUPPORTED_CMD 
 ### 3.9 Expectations and frame log (radio-core: `src/testing/**`)
 
 `src/testing/frameLog.ts` (append-only log, `'frame'` event, `mark(label?)` "since" markers read by failure
-transcripts and the `/vitest` matchers' `since` option, `since(mark?)` for the entries after a mark; `src/testing/frameRuns.ts` collapses repeated runs for them) and `src/testing/expect.ts` (`matchesPartial(value,
+transcripts and the `/vitest` matchers' `since` option, `since(mark?)` for the entries after a mark;
+`src/testing/frameRuns.ts` collapses repeated runs in transcripts) and `src/testing/expect.ts` (`matchesPartial(value,
 matcher)` per `DeepPartial` rules — Uint8Array byte-wise, plain objects recursive, arrays element-wise with equal
 length, else `Object.is`; predicate functions allowed). Claim bookkeeping per radio and family (`commands`;
 `frames` shared by `waitForPush`/`waitForFrame`): `since: 'unclaimed'` (default) matches the earliest unclaimed
