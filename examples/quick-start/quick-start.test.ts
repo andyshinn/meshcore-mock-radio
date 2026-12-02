@@ -8,7 +8,8 @@ import { vi } from 'vitest';
 import { createMockRadioTest, expect } from '../../src/integrations/vitest.js';
 
 // Fixtures `world`, `radio`, `transport`, fresh for every test. `clock: 'vitest'` puts the mock on Vitest's fake
-// timers, so advancing fake time moves your client and the simulated mesh together.
+// timers, so advancing fake time moves your client and the simulated mesh together. Fake time starts at 2026-01-01
+// UTC, like the virtual clock, so timestamps repeat from run to run; `world: { clockOptions: { startTime } }` moves it.
 const test = createMockRadioTest({ clock: 'vitest' });
 
 test('my client receives a DM', async ({ world, radio, transport }) => {

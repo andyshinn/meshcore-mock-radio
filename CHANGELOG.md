@@ -58,8 +58,22 @@ All notable changes to this project are documented here. The format follows
   `SetAdvertNameCommand`, `SelfInfoFrame`, `FloodScope` and `AdvertData`; `commandBytes` on `RunCliCommandCommand`;
   `replyBytes` on `CliReplyFrame`; `nameBytes` on the `ContactEntry`, `ChannelEntry` and `AdvertPathEntry` state
   records and `RadioPrefs.nodeNameBytes`. Encoders write the bytes instead of the string, like `textBytes`.
+- `VitestClockOptions.startTime` and a `setSystemTime` hook (`(ms) => vi.setSystemTime(ms)`), which
+  `createClock('vitest', …)` passes through. The constructor applies `startTime` through the hook
+  ([#30](https://github.com/andyshinn/meshcore-mock-radio/issues/30)).
 
 ### Changed
+
+- **`clock: 'vitest'` fixtures start fake time at a fixed instant**
+  ([#30](https://github.com/andyshinn/meshcore-mock-radio/issues/30)). When the fixture installs fake timers it
+  passes `now: world.clockOptions.startTime ?? DEFAULT_VIRTUAL_START_TIME` (2026-01-01, the virtual clock's start),
+  so frame-log, on-air and transcript timestamps, advert timestamps and RTC readings repeat from run to run. An
+  explicit `fakeTimers.now` still wins. When fake timers are already on, a given `startTime` is applied with
+  `vi.setSystemTime`. Tests that expected fake time to start at the real wall clock now start at 2026-01-01; pass
+  `fakeTimers: { ...DEFAULT_FAKE_TIMERS, now: Date.now() }` for the old behaviour.
+- `clockOptions.startTime` with `clock: 'vitest'` is no longer silently ignored: `createClock('vitest', { startTime })`
+  without a `setSystemTime` hook throws a `TypeError`, and the fixture throws for `startTime` with
+  `fakeTimers: false` while fake timers are off.
 
 - `handleLoginReq(ctx, req, send)` hands the login reply to a callback instead of returning it, since a late
   `loginHook` decision replies later. `executeCli` returns `{ command, reply, delayMs }` (or a promise of it for an

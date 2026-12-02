@@ -13,11 +13,8 @@ import { vi } from 'vitest';
 import { createMockRadioTest, expect } from '../../src/integrations/vitest.js';
 import { toHex } from '../../src/util/bytes.js';
 
-const test = createMockRadioTest({
-  seed: 42,
-  clock: 'vitest',
-  fakeTimers: { now: Date.UTC(2026, 0, 1), toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] },
-});
+// Fake time starts at 2026-01-01 (`world: { clockOptions: { startTime } }` to change it), so timestamps repeat.
+const test = createMockRadioTest({ seed: 42, clock: 'vitest' });
 
 /** Advance fake time in 10 ms steps until `cond()` holds (or give up after `maxMs`). */
 async function until(cond: () => boolean, maxMs = 30_000): Promise<void> {

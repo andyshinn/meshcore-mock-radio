@@ -627,7 +627,10 @@ createGlobalSetup(scenarioPath, opts?): (project: GlobalSetupProject) => Promise
 injectMockRadio(): ProvidedMockRadio;      // ProvidedContext.meshcoreMockRadio { host, tcpPort?, wsPort?, wsUrl? }
 ```
 Fixtures: `world` = `createWorld({ seed: 1, clock: 'virtual', ...opts.world })`; with `clock: 'vitest'` the fixture
-passes `clockOptions.advance = (ms) => vi.advanceTimersByTimeAsync(ms)`; registers `onTestFailed` → attach the
+passes `clockOptions.advance = (ms) => vi.advanceTimersByTimeAsync(ms)` and starts fake time at
+`clockOptions.startTime ?? DEFAULT_VIRTUAL_START_TIME` (the `now` of its `vi.useFakeTimers`, unless `fakeTimers.now`
+is given; `vi.setSystemTime(startTime)` when fake timers were already on; throws for `startTime` with
+`fakeTimers: false` and fake timers off); registers `onTestFailed` → attach the
 transcript (`formatTranscript`: each radio's frame log + `world.onAir` lines + warnings) when `transcript !== false`,
 appended to the first
 failing error's message and stack (`context.annotate` is not available once a test has failed), falling

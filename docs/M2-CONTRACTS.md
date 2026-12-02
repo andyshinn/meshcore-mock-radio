@@ -73,7 +73,7 @@ await world.stop();
 |---|---|---|---|
 | `seed` | `number` | `1` | Root PRNG (`createPrng`). |
 | `clock` | `'virtual' \| 'real' \| 'vitest' \| Clock` | `'virtual'` | `createClock(kind, clockOptions)`; a passed `Clock` is shared and never disposed by the world. |
-| `clockOptions` | `CreateClockOptions` | — | startTime, vitest `advance` hook. |
+| `clockOptions` | `CreateClockOptions` | — | startTime, vitest `advance` / `setSystemTime` hooks. `'vitest'` with `startTime` but no `setSystemTime` throws (the `/vitest` fixture applies `startTime` itself). `'real'` ignores `startTime`. |
 | `profile` | `string \| RadioProfile` | `'fw-1.18'` | `resolveProfile` (`src/radio/profile.ts`). |
 | `strict` | `boolean` | `false` | `world.warn` throws `StrictModeError` after emitting. |
 | `hopLatency` | `Duration` | `300` ms | Per transmission → delivery. |
