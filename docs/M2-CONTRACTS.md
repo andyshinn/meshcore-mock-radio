@@ -62,6 +62,7 @@ await radio.expectCommand('SEND_TXT_MSG', { text: 'hello' });
 const p = await radio.waitForPush('SEND_CONFIRMED');
 radio.frames;                                        // FrameLogEntry[]
 world.onAir;                                         // OnAirEntry[]
+world.delivered;                                     // DeliveryEvent[]: every copy that reached a node
 world.on('warning', (w) => …);
 rpt.offline();
 await world.stop();
@@ -84,7 +85,7 @@ await world.stop();
 class World extends EventEmitter<WorldEvents> implements WorldPort {
   readonly clock: Clock; readonly timers: TimerScope; readonly prng: Prng; readonly seed: number;
   readonly profile: RadioProfile; readonly strict: boolean; readonly hopLatencyMs: number;
-  readonly onAir: OnAirEntry[]; readonly warnings: WarningEvent[];
+  readonly onAir: OnAirEntry[]; readonly delivered: DeliveryEvent[]; readonly warnings: WarningEvent[];
   get stopped(): boolean; get nodes(): readonly BaseNode[];
   radio(opts?: RadioOptions): MockRadio;
   companion(opts?: CompanionOptions): CompanionNode;

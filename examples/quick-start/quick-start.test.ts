@@ -27,6 +27,7 @@ test('my client receives a DM', async ({ world, radio, transport }) => {
   await world.play((s) => s.dm({ from: alice, text: 'psst' }).wait('2s'));
 
   expect(alice).toHaveSentOnAir('TXT_MSG');
+  expect(radio).toHaveHeard('TXT_MSG', { from: alice.id });
   expect(radio).toHavePushed('MSG_WAITING');
   expect(radio).toHaveReceivedCommand('SYNC_NEXT_MESSAGE');
   session.stop();

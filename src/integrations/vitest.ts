@@ -11,6 +11,7 @@
  *   expect(radio).toHaveReceivedCommand('SEND_LOGIN');
  *   expect(radio).toHavePushed('LOGIN_SUCCESS', { aclPermissions: 3 }); // `permissions` is the is_admin flag (0 / 1)
  *   expect(rpt).toHaveSentOnAir('RESPONSE');
+ *   expect(radio).toHaveHeard('RESPONSE', { from: rpt.id });
  * });
  * ```
  *
@@ -42,7 +43,7 @@ import type {
 } from '../radio/types.js';
 import type { InProcessTransport } from '../transports/inProcess.js';
 import { createWorld } from '../world/createWorld.js';
-import type { OnAirEntry, WorldOptions } from '../world/types.js';
+import type { DeliveryEvent, OnAirEntry, WorldOptions } from '../world/types.js';
 import type { World } from '../world/world.js';
 import type { LogMatcherOptions } from './matchers.js';
 import * as checks from './matchers.js';
@@ -254,13 +255,17 @@ export function createMockRadioTest(defaults: MockRadioTestOptions = {}): TestAP
  * - `expect(radio).toHaveResponded(name, partial?, opts?)` — some logged response (code < 0x80: `OK`, `ERR`, `SENT`,
  *   …) matches, e.g. `toHaveResponded('ERR', { errCode: ERR_CODE.NOT_FOUND })`;
  * - `expect(worldOrNode).toHaveSentOnAir(payloadType, partial?)` — some `world.onAir` entry (from that node when a
- *   node is given) with that PAYLOAD_TYPE name matches `partial` (an `OnAirEntry` partial or predicate).
+ *   node is given) with that PAYLOAD_TYPE name matches `partial` (an `OnAirEntry` partial or predicate);
+ * - `expect(worldOrNode).toHaveHeard(payloadType, partial?)` — some `world.delivered` copy (delivered to that node
+ *   when a node is given) of a transmission with that PAYLOAD_TYPE name matches `partial` (an `OnAirEntry` partial,
+ *   or a predicate over the whole `DeliveryEvent`, to check `snr` / `rssi`). Dropped copies were not heard.
  * A `ServeHandle` (or anything with `.radio` / `.world`) works as the receiver too. Failure messages list the
  * decoded entries of that type (or, when there were none, a count of what was seen). `.not` works. Partials
  * follow `DeepPartial` rules (`Uint8Array` byte-wise, objects recursive, functions are predicates). The three radio
  * matchers take {@link LogMatcherOptions}: `{ since: 'mark' }` checks only the frames after the radio's latest
  * `radio.frameLog.mark()` (a mark object: after that mark), e.g.
- * `expect(radio).not.toHaveReceivedCommand('GET_CONTACTS', undefined, { since: 'mark' })`.
+ * `expect(radio).not.toHaveReceivedCommand('GET_CONTACTS', undefined, { since: 'mark' })`. The two on-air matchers take
+ * no `since` (marks belong to a radio's frame log, not to `world.onAir` / `world.delivered`).
  */
 export interface MeshcoreMatchers<R = void> {
   toHaveReceivedCommand<N extends CommandName>(type: N, match?: Matcher<CommandOfName<N>>, opts?: LogMatcherOptions): R;
@@ -269,6 +274,10 @@ export interface MeshcoreMatchers<R = void> {
   toHaveSentOnAir(
     payloadType: PayloadTypeName | 'UNKNOWN',
     match?: DeepPartial<OnAirEntry> | ((e: OnAirEntry) => boolean),
+  ): R;
+  toHaveHeard(
+    payloadType: PayloadTypeName | 'UNKNOWN',
+    match?: DeepPartial<OnAirEntry> | ((e: DeliveryEvent) => boolean),
   ): R;
 }
 
@@ -303,6 +312,9 @@ export const meshcoreMatchers = {
   },
   toHaveSentOnAir(this: MatcherThis, received: unknown, payloadType: string, match?: unknown) {
     return checks.toHaveSentOnAir(received, payloadType, match, this.isNot === true);
+  },
+  toHaveHeard(this: MatcherThis, received: unknown, payloadType: string, match?: unknown) {
+    return checks.toHaveHeard(received, payloadType, match, this.isNot === true);
   },
 };
 

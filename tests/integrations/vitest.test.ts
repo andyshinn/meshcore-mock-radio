@@ -6,7 +6,7 @@
 import { beforeEach, describe, expectTypeOf, vi } from 'vitest';
 import { decodeFrame, encodeCommand } from '../../src/codec/index.js';
 import { ERR_CODE } from '../../src/constants/companion.js';
-import { toHaveReceivedCommand, toHaveResponded, toHaveSentOnAir } from '../../src/integrations/matchers.js';
+import { toHaveHeard, toHaveReceivedCommand, toHaveResponded, toHaveSentOnAir } from '../../src/integrations/matchers.js';
 import { formatTranscript } from '../../src/integrations/transcript.js';
 import {
   createMockRadioTest,
@@ -348,11 +348,52 @@ describe('matchers', () => {
     );
   });
 
+  test('toHaveHeard: copies delivered to a node (or any node), partial on the entry, predicate on the delivery', async ({
+    world,
+    radio,
+  }) => {
+    // radio — hill — alice in a line; bob is linked to alice but offline.
+    const hill = world.repeater({ name: 'Hill' });
+    const alice = world.companion({ name: 'Alice' });
+    const bob = world.companion({ name: 'Bob' });
+    world.link(radio, hill, { snr: 9.5, rssi: -72 });
+    world.link(hill, alice, { snr: 4, rssi: -101 });
+    world.link(alice, bob, { snr: 2, rssi: -110 });
+    bob.offline();
+
+    radio.advert({ flood: false });
+    expect(hill).not.toHaveHeard('ADVERT'); // not delivered yet
+    await world.advance('1s');
+    expect(hill).toHaveHeard('ADVERT', { from: radio.id });
+    expect(hill).toHaveHeard('ADVERT', { from: radio.id, routeType: 'DIRECT', hops: 0 });
+    expect(hill).toHaveHeard('ADVERT', (e) => e.entry.from === radio.id && e.snr === 9.5 && e.rssi === -72);
+    expect(world).toHaveHeard('ADVERT');
+    expect(alice).not.toHaveHeard('ADVERT'); // zero-hop: two hops away hears nothing
+    expect(radio).not.toHaveHeard('ADVERT'); // the sender never hears itself
+    expect(hill).not.toHaveHeard('TXT_MSG');
+
+    alice.advert(); // flood: hill relays it on to the radio
+    await world.advance('5s');
+    expect(radio).toHaveHeard('ADVERT', { from: hill.id, packet: { routeType: 1 }, hops: 1 });
+    expect(bob).not.toHaveHeard('ADVERT'); // offline: the copy was dropped, not heard
+
+    expect(() => expect(bob).toHaveHeard('ADVERT')).toThrowError(
+      'expected companion "Bob" to have heard ADVERT, but there were no ADVERT copies delivered to bob.\nDelivered to bob: none',
+    );
+    expect(() => expect(alice).toHaveHeard('ADVERT', { from: radio.id })).toThrowError(
+      /expected companion "Alice" to have heard ADVERT matching \{"from":"radio"\}, but none of the 1 ADVERT copies delivered to alice matched:\n {2}#\d+ @\d+ hill FLOOD ADVERT hops=1 .* → alice @\d+ snr=4 rssi=-101/,
+    );
+    expect(() => expect(hill).not.toHaveHeard('ADVERT', { from: radio.id })).toThrowError(
+      /expected repeater "Hill" not to have heard ADVERT matching \{"from":"radio"\}, but 1 did:\n {2}#1 @\d+ radio DIRECT ADVERT .* → hill @\d+ snr=9\.5 rssi=-72/,
+    );
+  });
+
   test('a ServeHandle-like { radio, world } works as the receiver', async ({ world, radio, transport }) => {
     await transport.send(encodeCommand({ type: 'DEVICE_QUERY', appTargetVer: 3 }));
     const handle = { world, radio };
     expect(handle).toHaveReceivedCommand('DEVICE_QUERY');
     expect(handle).not.toHaveSentOnAir('ADVERT');
+    expect(handle).not.toHaveHeard('ADVERT');
   });
 
   test('misuse throws a TypeError', ({ world, radio }) => {
@@ -372,12 +413,18 @@ describe('matchers', () => {
     // @ts-expect-error not a payload type
     expect(() => expect(world).toHaveSentOnAir('NOPE')).toThrowError(/unknown payload type "NOPE"/);
     expect(() => expect({}).toHaveSentOnAir('ADVERT')).toThrowError(/expected a World or a node/);
+    // @ts-expect-error not a payload type
+    expect(() => expect(radio).toHaveHeard('NOPE')).toThrowError(/toHaveHeard: unknown payload type "NOPE"/);
+    expect(() => expect('radio').toHaveHeard('ADVERT')).toThrowError(
+      'toHaveHeard: expected a World or a node (radio, companion, repeater, sensor), received string radio',
+    );
   });
 
   test('installMatchers is idempotent; implementations are exported', () => {
     installMatchers();
     installMatchers();
     expect(Object.keys(meshcoreMatchers).sort()).toEqual([
+      'toHaveHeard',
       'toHavePushed',
       'toHaveReceivedCommand',
       'toHaveResponded',
@@ -397,6 +444,9 @@ describe('matchers', () => {
     expect(resp.message()).toBe(
       'expected radio "Base" to have responded ERR matching {"errCode":2}, but there were no ERR responses.\nResponses sent: none',
     );
+    const h = toHaveHeard(radio, 'ADVERT', undefined);
+    expect(h.pass).toBe(false);
+    expect(h.message()).toContain('there were no ADVERT copies delivered to radio');
   });
 
   test('typing: matcher arguments are checked against the command / push / OnAirEntry types', ({ radio, world }) => {
@@ -426,6 +476,10 @@ describe('matchers', () => {
       expect(radio).toHavePushed('MSG_WAITING', undefined, { since: 'start' });
       // @ts-expect-error `since` takes 'start' | 'mark' | FrameLogMark
       expect(radio).toHavePushed('MSG_WAITING', undefined, { since: 'unclaimed' });
+      expect(radio).toHaveHeard('ADVERT', { from: 'hill', hops: 1 });
+      expect(radio).toHaveHeard('ADVERT', (e) => e.snr > 5 && e.entry.from === 'hill');
+      // @ts-expect-error `hops` is a number
+      expect(radio).toHaveHeard('ADVERT', { hops: '1' });
     }
   });
 });

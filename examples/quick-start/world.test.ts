@@ -23,12 +23,14 @@ test('the README world snippet runs', async () => {
   );
   console.log(radio.frameLog.format()); // every companion frame, decoded
   console.log(world.onAir.map((p) => `${p.from} ${p.payloadType} hops=${p.hops} relays=${p.relays}`)); // every packet on air
+  console.log(world.delivered.map((d) => `${d.entry.from} → ${d.to} ${d.entry.payloadType} snr=${d.snr}`)); // every copy heard
   await world.stop();
   // README:end
 
-  expect(log).toHaveBeenCalledTimes(2);
+  expect(log).toHaveBeenCalledTimes(3);
   log.mockRestore();
   expect(transport.getState()).not.toBe('connected');
   expect(world.onAir.some((p) => p.from === 'hilltop' && p.payloadType === 'GRP_TXT')).toBe(true);
+  expect(world.delivered.some((d) => d.to === 'radio' && d.entry.payloadType === 'GRP_TXT')).toBe(true);
   expect(radio.frames.some((f) => f.type === 'MSG_WAITING')).toBe(true);
 });

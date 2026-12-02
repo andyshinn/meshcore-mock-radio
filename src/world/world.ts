@@ -29,6 +29,7 @@ import { SensorNode } from './nodes/sensor.js';
 import { ClockTimerScope } from './timers.js';
 import type {
   CompanionOptions,
+  DeliveryEvent,
   DropEvent,
   Link,
   LinkJitter,
@@ -125,8 +126,8 @@ export interface WorldInit {
  *    (`forkPrng('link:<a>|<b>')`, a/b in creation order), then `timers.setTimeout(deliver, latency)` — ALWAYS
  *    asynchronous, even at latency 0. The drop roll (`prng.float() < drop`) happens at transmit time.
  * 4. At delivery time: dropped → `'drop'` (link-drop); link removed meanwhile → `'drop'` (unlinked);
- *    receiver offline → `'drop'` (offline); else emit `'deliver'` then `node.receiveRaw(raw, { snr, rssi,
- *    from, at, relays })` (`relays` = the entry's, from `meta.relays`: the relay count travels with the copy, so a
+ *    receiver offline → `'drop'` (offline); else append to `delivered`, emit `'deliver'`, then
+ *    `node.receiveRaw(raw, { snr, rssi, from, at, relays })` (`relays` = the entry's, from `meta.relays`: the relay count travels with the copy, so a
  *    receiver knows how many relays the copy it accepted crossed, also for direct packets whose path was consumed). Exceptions from receiveRaw propagate (the virtual clock rethrows them from `advance`).
  * The sender never hears itself.
  */
@@ -142,6 +143,11 @@ export class World extends EventEmitter<WorldEvents> implements WorldPort {
   readonly prng: Prng;
   /** Every transmission, in order. */
   readonly onAir: OnAirEntry[] = [];
+  /**
+   * Every copy that reached a node, in delivery order (what `'deliver'` emits). Dropped copies (`'drop'`) are not
+   * included. A node is listed once per copy it heard, duplicates of a flood it then ignores included.
+   */
+  readonly delivered: DeliveryEvent[] = [];
   /** Every warning raised (also in strict mode, before the throw). */
   readonly warnings: WarningEvent[] = [];
 
@@ -349,7 +355,7 @@ export class World extends EventEmitter<WorldEvents> implements WorldPort {
 
   private deliver(entry: OnAirEntry, rec: LinkRecord, to: NodeId, snr: number, rssi: number, dropped: boolean): void {
     const at = this.clock.now();
-    const ev = { entry, to, at, snr, rssi };
+    const ev: DeliveryEvent = { entry, to, at, snr, rssi };
     let reason: DropEvent['reason'] | undefined;
     const node = this.nodeMap.get(to);
     if (this.stoppedValue) reason = 'stopped';
@@ -360,6 +366,7 @@ export class World extends EventEmitter<WorldEvents> implements WorldPort {
       this.emit('drop', { ...ev, reason: reason ?? 'offline' });
       return;
     }
+    this.delivered.push(ev);
     this.emit('deliver', ev);
     node.receiveRaw(entry.raw, { snr, rssi, from: entry.from, at, relays: entry.relays });
   }

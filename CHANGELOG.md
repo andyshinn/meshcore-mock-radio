@@ -16,6 +16,14 @@ All notable changes to this project are documented here. The format follows
   `toHaveResponded('ERR', { errCode }, { since: 'mark' })` checks only the responses sent after the latest
   `radio.frameLog.mark()`. New `ResponseType` type (response names that have a codec), the counterpart of
   `PushType` ([#34](https://github.com/andyshinn/meshcore-mock-radio/issues/34)).
+- `world.delivered`: every copy that reached a node, oldest first (the `DeliveryEvent`s that `'deliver'` emits; drops
+  are not included). `serve` bounds it with `retain` like `world.onAir`
+  ([#35](https://github.com/andyshinn/meshcore-mock-radio/issues/35)).
+- `toHaveHeard(payloadType, match?)` matcher in `/vitest`: `expect(hill).toHaveHeard('ADVERT', { from: radio.id })`,
+  `expect(farNode).not.toHaveHeard('ADVERT')`. It filters `world.delivered` by receiver, as `toHaveSentOnAir` filters
+  `world.onAir` by sender, so tests no longer need a `'deliver'` listener set up before the traffic. A partial
+  matches the copy's `OnAirEntry`; a predicate gets the whole `DeliveryEvent` (`snr`, `rssi`, delivery `at`)
+  ([#35](https://github.com/andyshinn/meshcore-mock-radio/issues/35)).
 - `relays` on `ReceivedText` and `ReceivedChannelText` (companion `messages` / `channelMessages` and their events):
   how many relays the accepted copy actually crossed, whatever its route. With several routes to the receiver it
   describes the copy that was accepted. Also on `OnAirEntry` (`world.onAir`, so `toHaveSentOnAir` can match it) and,
