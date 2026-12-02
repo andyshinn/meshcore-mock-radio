@@ -1,12 +1,12 @@
 /**
  * MockRadio end to end on a real World + VirtualClock: dispatch rules (docs/M2-CONTRACTS.md §3.6), frame log,
- * connections/pushes, reboot, RX log, self advert scoping, knows(), strict mode and stop().
+ * connections/pushes, reboot, RX log, self advert scoping, knows(), forgets(), strict mode and stop().
  */
 import net from 'node:net';
 import { describe, expect, it } from 'vitest';
 import { VirtualClock } from '../../src/clock/virtual.js';
 import { CodecError, type Command, decodeFrame, encodeCommand, type Frame } from '../../src/codec/index.js';
-import { CMD, ERR_CODE, PUSH, RESP } from '../../src/constants/companion.js';
+import { CMD, COMPANION_LIMITS, ERR_CODE, PUSH, RESP } from '../../src/constants/companion.js';
 import { ADV_TYPE, PAYLOAD_TYPE, ROUTE_TYPE, TXT_TYPE } from '../../src/constants/packet.js';
 import { calcTransportCode } from '../../src/crypto/hash.js';
 import { createIdentity } from '../../src/crypto/identity.js';
@@ -15,6 +15,7 @@ import { decodePacket, encodePacket } from '../../src/packet/packet.js';
 import { decodeAdvert } from '../../src/packet/payloads/advert.js';
 import { FW_1_18_PROFILE } from '../../src/radio/profile.js';
 import type { MockRadio } from '../../src/radio/radio.js';
+import { RadioState } from '../../src/radio/state.js';
 import type { RadioOptions, RadioProfile } from '../../src/radio/types.js';
 import type { ClientConnection } from '../../src/transports/types.js';
 import { concatBytes, fromHex } from '../../src/util/bytes.js';
@@ -521,6 +522,43 @@ describe('knows()', () => {
     expect(() => radio.knows(bob)).toThrow(/contacts table full/);
     expect(() => radio.knows('nobody')).toThrow(/unknown node/);
     expect(rpt.id).toBe('hilltop');
+  });
+});
+
+describe('forgets()', () => {
+  it('removes contacts like REMOVE_CONTACT without frames; skips unstored nodes; chains; throws like knows()', async () => {
+    const { world, radio, conn, send } = setup();
+    const alice = world.companion({ name: 'Alice' });
+    const bob = world.companion({ name: 'Bob' });
+    const carol = world.companion({ name: 'Carol' });
+    radio.knows(alice, bob);
+    expect(radio.forgets(bob, 'carol').knows(carol)).toBe(radio);
+    expect(radio.state.contacts.map((c) => c.name)).toEqual(['Alice', 'Carol']);
+    expect(radio.frames).toEqual([]);
+    expect(conn.frames).toEqual([]);
+    radio.forgets(bob); // not stored: skipped
+    await send({ type: 'REMOVE_CONTACT', publicKey: bob.publicKey });
+    await send({ type: 'RESET_PATH', publicKey: bob.publicKey });
+    expect(conn.frames).toEqual([
+      { type: 'ERR', errCode: ERR_CODE.NOT_FOUND },
+      { type: 'ERR', errCode: ERR_CODE.NOT_FOUND },
+    ]);
+    expect(() => radio.forgets('nobody')).toThrow(/MockRadio.forgets: unknown node nobody/);
+    expect(() => radio.forgets(radio)).toThrow(/cannot forget itself/);
+    expect(radio.state.contacts.map((c) => c.name)).toEqual(['Alice', 'Carol']);
+  });
+
+  it('finds a contact in a reserved slot and shifts the table like removeContact (fw: helpers-BaseChatMesh.cpp:892-906)', () => {
+    const { world, radio } = setup();
+    const alice = world.companion({ name: 'Alice' });
+    const bob = world.companion({ name: 'Bob' });
+    const carol = world.companion({ name: 'Carol' });
+    radio.knows(alice, carol);
+    radio.state.anonContacts[0] = RadioState.newContact(bob.publicKey.slice(), { type: ADV_TYPE.NONE });
+    radio.forgets(bob);
+    expect(radio.state.anonContacts).toHaveLength(COMPANION_LIMITS.MAX_ANON_CONTACTS);
+    expect(radio.state.anonContacts.at(-1)?.name).toBe('Alice'); // pulled into slot 7
+    expect(radio.state.contacts.map((c) => c.name)).toEqual(['Carol']);
   });
 });
 

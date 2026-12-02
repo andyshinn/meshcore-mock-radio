@@ -128,6 +128,7 @@ class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry> implem
   readonly state: RadioState;
   readonly frames: readonly FrameLogEntry[];
   knows(...nodes: NodeRef[]): this;
+  forgets(...nodes: NodeRef[]): this;                         // post-0.1: as if another client sent REMOVE_CONTACT, no frames
   hears(node: NodeRef, opts?: HearsOptions): this;            // post-0.1: the node's advert via the on-air receive path
   connectInProcess(opts?: InProcessOptions): InProcessTransport;
   listen(opts: ListenOptions): Promise<ListenHandle>;         // { tcp?: number | TcpListenOptions; ws?: … (M3) }

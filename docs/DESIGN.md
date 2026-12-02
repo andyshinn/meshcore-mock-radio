@@ -303,6 +303,7 @@ const rpt   = world.repeater({ name: 'Hilltop', password: 'hunter2', guestPasswo
 world.link(radio, rpt, { snr: 9.5, rssi: -72 });
 world.link(rpt, alice, { snr: 4.0, rssi: -101 });
 radio.knows(alice, rpt);              // pre-seed contacts (as if adverts were heard), no frames
+// radio.forgets(alice) drops a contact silently, as if another client had sent REMOVE_CONTACT
 // mid-session: radio.hears(alice, { as: 'auto-add' | 'new-advert' }) runs the on-air advert path (pushes included)
 
 // connect a client

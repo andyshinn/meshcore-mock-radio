@@ -41,6 +41,10 @@ All notable changes to this project are documented here. The format follows
   `PUSH_NEW_ADVERT` + `PUSH_CONTACTS_FULL` (table full), with `PUSH_CONTACT_DELETED` when overwrite-oldest
   evicts a contact. `as: 'auto-add' | 'new-advert'` overrides the radio's auto-add settings for that advert. A
   known contact is updated. `knows()` is unchanged and still sends no frames (#5).
+- `radio.forgets(...nodes)`: removes contacts as if another client had sent `REMOVE_CONTACT` for each one
+  (`state.removeContact`, so the reserved-slot shift is modelled), with no frames, as on firmware. A node that is not
+  stored is skipped; an unknown node or the radio itself throws, like `knows()`
+  ([#37](https://github.com/andyshinn/meshcore-mock-radio/issues/37)).
 - `node.buildAdvert(timestamp?)`: the self advert `node.advert()` sends, built but not sent.
 - The `advert` receiver takes optional per-advert options (`AdvertRecvOptions`) and returns an `AdvertOutcome`;
   `processAdvert` returns it too.
