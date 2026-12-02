@@ -13,7 +13,7 @@ import { createIdentity } from '../../src/crypto/identity.js';
 import { createAdvert } from '../../src/mesh/index.js';
 import { decodePacket, encodePacket } from '../../src/packet/packet.js';
 import { decodeAdvert } from '../../src/packet/payloads/advert.js';
-import { FW_1_18_PROFILE } from '../../src/radio/profile.js';
+import { FW_1_18_PROFILE, withoutCommands } from '../../src/radio/profile.js';
 import type { MockRadio } from '../../src/radio/radio.js';
 import { RadioState } from '../../src/radio/state.js';
 import type { RadioOptions, RadioProfile } from '../../src/radio/types.js';
@@ -125,6 +125,16 @@ describe('command path', () => {
     const { conn, send, world } = setup({}, { profile });
     await send({ type: 'GET_DEVICE_TIME' });
     expect(conn.frames).toEqual([{ type: 'ERR', errCode: ERR_CODE.UNSUPPORTED_CMD }]);
+    expect(world.warnings).toEqual([]);
+  });
+
+  it("withoutCommands('fw-1.18', ['GET_STATS']): only GET_STATS is refused; RUN_CLI_COMMAND still answers", async () => {
+    const { conn, send, world } = setup({}, { profile: withoutCommands('fw-1.18', ['GET_STATS']) });
+    await send({ type: 'GET_STATS', statsType: 0 });
+    await send({ type: 'RUN_CLI_COMMAND', command: 'get tx' });
+    await send({ type: 'GET_DEVICE_TIME' });
+    expect(conn.frames.map((f) => f.type)).toEqual(['ERR', 'CLI_REPLY', 'CURR_TIME']);
+    expect(conn.frames[0]).toEqual({ type: 'ERR', errCode: ERR_CODE.UNSUPPORTED_CMD });
     expect(world.warnings).toEqual([]);
   });
 

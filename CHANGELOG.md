@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `withoutCommands(profile, types)`: a copy of a profile (name or object) whose firmware lacks `types`, so the radio
+  answers them ERR UNSUPPORTED_CMD with no warning. The remaining commands come from the profile itself, so
+  `withoutCommands('fw-1.18', ['GET_STATS'])` keeps `RUN_CLI_COMMAND`. The id gets a suffix per removed command
+  (`'fw-1.18-GET_STATS'`), and an unknown command name throws. `FW_1_18_COMMANDS` is exported as the full fw-1.18
+  set; `FW_1_18_PROFILE.commands` stays undefined ([#39](https://github.com/andyshinn/meshcore-mock-radio/issues/39)).
+
 ## [0.1.2] - 2026-11-29
 
 ### Added

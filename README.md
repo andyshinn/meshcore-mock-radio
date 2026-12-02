@@ -27,7 +27,7 @@ Published on npm as [`@andyshinn/meshcore-mock-radio`](https://www.npmjs.com/pac
 What works today:
 
 - **The companion radio.** It implements every companion command of firmware v1.18.0, including the remote ones: login, status, telemetry, binary and anonymous requests, trace, path discovery, raw / control / channel data and `RUN_CLI_COMMAND`. It also sends every push and the offline message queue.
-- **Two firmware profiles.** `fw-1.18` is the default. `fw-1.17` has the behaviour changes confirmed from the firmware diff.
+- **Two firmware profiles.** `fw-1.18` is the default. `fw-1.17` has the behaviour changes confirmed from the firmware diff. `withoutCommands(profile, types)` derives a profile whose firmware lacks some commands.
 - **Mesh nodes.** Companions and repeaters relay with flood/direct routing, regions and loop detection. Repeaters also have the full remote-admin surface: ACL, login, status, telemetry, neighbours, owner info, anonymous requests, the CommonCLI command set and reboot. Sensors offer CayenneLPP telemetry and min/max/avg series.
 - **Scenarios.** Write them with a TypeScript builder or as YAML/JSON files, checked against a shipped JSON Schema.
 - **Ways to run it.** In-process, TCP and WebSocket transports; the `serve` CLI; Vitest fixtures and matchers; a Playwright fixture.
@@ -259,6 +259,17 @@ const old = createWorld({ profile: 'fw-1.17' }); // DEVICE_INFO v1.17.1, 1.17 co
 const sw = createWorldFromScenario(await loadScenario('examples/scenarios/repeater-admin.yaml')); // build only
 await sw.play({ settle: '2s' });
 const handle = await serve({ scenario: 'examples/scenarios/busy-channel.yaml', tcp: 0, ws: 0 }); // what the CLI runs
+```
+
+To test a client against firmware that lacks a command, pass `withoutCommands(profile, types)`. The radio answers those commands `ERR UNSUPPORTED_CMD` and logs no warning, as firmware does. The other commands come from the profile itself, so `'fw-1.18'` keeps `RUN_CLI_COMMAND` and `'fw-1.17'` does not gain it. `FW_1_18_COMMANDS` and `FW_1_17_COMMANDS` are the full sets.
+
+```ts
+import { createWorld, withoutCommands } from '@andyshinn/meshcore-mock-radio';
+
+const noStats = createWorld({ profile: withoutCommands('fw-1.18', ['GET_STATS']) }); // id 'fw-1.18-GET_STATS'
+// firmware before v1.12.0 had no auto-add config: GET/SET_AUTOADD_CONFIG → ERR, manual add keeps adverts out
+const pre112 = createWorld({ profile: withoutCommands('fw-1.18', ['GET_AUTOADD_CONFIG', 'SET_AUTOADD_CONFIG']) });
+pre112.radio({ prefs: { manualAddContacts: 1 } });
 ```
 
 Scenario files are validated against `@andyshinn/meshcore-mock-radio/scenario.schema.json`. Add `# yaml-language-server: $schema=…` to a file for editor completion. Every validation issue names its line and column.
