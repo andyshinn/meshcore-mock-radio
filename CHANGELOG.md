@@ -51,6 +51,9 @@ All notable changes to this project are documented here. The format follows
   `== mark "…" ==` divider line.
 - `TranscriptOptions.omit`: frame type names and/or predicates to leave out of the frame logs, with a note that
   counts what was left out by type.
+- `TranscriptOptions.at`: the time printed in the transcript header (default `world.clock.now()`), so a direct
+  `formatTranscript(world, { at })` call can stamp it with a chosen time
+  ([#31](https://github.com/andyshinn/meshcore-mock-radio/issues/31)).
 - `TranscriptOptions.collapse` (default `true`) and `formatFrameLogLines(log, opts)` / `formatFrameLogMark` from
   `/vitest`.
 - Raw name bytes alongside the decoded strings, set only when the bytes are not valid UTF-8: `nameBytes` on
@@ -86,6 +89,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- With `clock: 'vitest'`, the failure transcript header showed the real time at teardown above frames stamped in
+  fake time: `onTestFailed` runs after the fixture has restored real timers. The fixture now stamps the header with
+  the world time when the test and its `afterEach` hooks ended. If the test's own `afterEach` already restored real
+  timers (`fakeTimers: false`), it uses the newest time the world logged
+  ([#31](https://github.com/andyshinn/meshcore-mock-radio/issues/31)).
 - The doc comments of `hops` on `ReceivedText`, `ReceivedChannelText` and `OnAirEntry` now say what it is: the
   path length on arrival (firmware's view). That is the relay count for floods but the path left (normally 0) for
   direct-routed messages, whose path shrinks at every relay ([#4](https://github.com/andyshinn/meshcore-mock-radio/issues/4)).

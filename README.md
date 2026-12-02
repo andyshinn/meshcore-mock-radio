@@ -89,6 +89,7 @@ The transcript keeps the noise down so the frames that matter fit in a terminal 
 | `collapse` | `true` | `false` prints every frame on its own line. |
 | `since` | `'mark'` | `'start'` shows every frame, with each mark as a `== mark "…" ==` divider. |
 | `omit` | none | Frame type names and/or predicates to leave out of the frame log, e.g. `['GET_CHANNEL', 'CHANNEL_INFO']` or `(e) => e.kind === 'push'`. |
+| `at` | when the test ended | The time in the header (`clock vitest @…`). `formatTranscript` uses `world.clock.now()`. The fixture uses the world time when the test and its `afterEach` hooks ended, so with `clock: 'vitest'` the header shows fake time like the frames, not the real time at teardown. |
 
 Every hidden frame is announced with a `… ` line that says what was hidden and why (`… 80 frames before the latest mark hidden`, `… 12 frames omitted (omit: LOG_RX_DATA ×12)`, `… 3 earlier lines omitted (80 frames)`). `omit` and `since` only apply to the frame logs. The on-air log and the warnings are shown in full, up to `limit`.
 
