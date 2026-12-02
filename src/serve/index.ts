@@ -426,7 +426,7 @@ export async function serve(opts: ServeOptions): Promise<ServeHandle> {
     );
     lines.push(`clock: ${world.clock.kind} ${new Date(world.clock.now()).toISOString()}`);
     lines.push(
-      `frames: ${radio.frameLog.entries.length}  on-air: ${world.onAir.length}  warnings: ${world.warnings.length}`,
+      `frames: ${radio.frameLog.entries.length}  on-air: ${world.onAir.length}  delivered: ${world.delivered.length}  warnings: ${world.warnings.length}`,
     );
     return lines.join('\n');
   };

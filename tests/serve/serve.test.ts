@@ -107,6 +107,7 @@ describe('serve', () => {
     expect(status).toContain('clients: -');
     expect(status).toContain('scenario: serve-basic step 2/2 finished');
     expect(status).toMatch(/clock: virtual \d{4}-\d\d-\d\dT/);
+    expect(status).toMatch(/on-air: \d+ {2}delivered: \d+ {2}warnings: \d+/);
     expect(await h.exec('frames')).toBe('(no frames)');
     expect(await h.exec('help')).toContain('dm <from> "<text>" [to <node>]');
     expect(await h.exec('')).toBe('');

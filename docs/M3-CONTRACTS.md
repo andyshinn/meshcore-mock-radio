@@ -623,7 +623,7 @@ createMockRadioTest(defaults?): TestAPI<MockRadioFixtures>;   const test = creat
 interface LogMatcherOptions { since?: 'start' /* default */ | 'mark' | FrameLogMark }
 interface MeshcoreMatchers<R> { toHaveReceivedCommand(type, match?, opts?: LogMatcherOptions);
   toHavePushed(type, match?, opts?: LogMatcherOptions); toHaveResponded(type, match?, opts?: LogMatcherOptions);
-  toHaveSentOnAir(payloadType, match?); toHaveHeard(payloadType, match?) }   // augment vitest `Matchers`
+  toHaveSentOnAir(payloadType, match?); toHaveHeard(payloadType, match?) }   // augment vitest `Matchers` (Vitest 5 type params)
 const meshcoreMatchers; installMatchers(): void;
 createGlobalSetup(scenarioPath, opts?): (project: GlobalSetupProject) => Promise<() => Promise<void>>;
 injectMockRadio(): ProvidedMockRadio;      // ProvidedContext.meshcoreMockRadio { host, tcpPort?, wsPort?, wsUrl? }
