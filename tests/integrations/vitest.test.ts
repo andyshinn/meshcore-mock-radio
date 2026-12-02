@@ -68,6 +68,16 @@ describe('fixtures', () => {
       expect(radio.name).toBe('Dflt');
     });
   });
+
+  // A failing check would fail this test; the failing side runs in the child Vitest run (vitest-child.test.ts).
+  describe('createMockRadioTest({ failOnWarnings: false }) on a strict world', () => {
+    const lenient = createMockRadioTest({ world: { strict: true }, failOnWarnings: false });
+
+    lenient('a warning the test caught does not fail it', ({ world }) => {
+      expect(() => world.warn('test', 'expected')).toThrowError(/expected/);
+      expect(world.warnings).toHaveLength(1);
+    });
+  });
 });
 
 describe("clock: 'vitest'", () => {
@@ -200,9 +210,9 @@ describe('option helpers', () => {
     expect(
       mergeTestOptions(
         { world: { seed: 1, strict: true }, radio: { name: 'A' } },
-        { world: { seed: 2 }, transcript: false },
+        { world: { seed: 2 }, transcript: false, failOnWarnings: false },
       ),
-    ).toEqual({ world: { seed: 2, strict: true }, radio: { name: 'A' }, transcript: false });
+    ).toEqual({ world: { seed: 2, strict: true }, radio: { name: 'A' }, transcript: false, failOnWarnings: false });
   });
 });
 
