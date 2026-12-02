@@ -97,6 +97,18 @@ Every hidden frame is announced with a `… ` line that says what was hidden and
 
 With `world: { strict: true }`, a warning (`mock: not implemented: …`, a dropped frame) throws `StrictModeError` where it is raised. For a bad client frame that is the client's write, and a client that catches and logs its write errors would swallow it. So in a strict world the fixture also fails the test afterwards if `world.warnings` is not empty, listing each warning. Set `failOnWarnings: false` (in `createMockRadioTest({ … })` or `test.override({ mockRadioOptions: { … } })`) for a test that provokes a warning on purpose and asserts `world.warnings` itself, or `failOnWarnings: true` to check a non-strict world too.
 
+`toHaveReceivedCommand` and `toHavePushed` check the whole frame log by default. Marks work there too: to check only what happened after the client's handshake, pass `since` as a third argument: `'mark'` for the latest mark, or a mark returned by `radio.frameLog.mark()`. `radio.frameLog.since(mark?)` returns those entries, for checks a matcher cannot express, such as order.
+
+```ts
+radio.frameLog.mark('handshake done');
+// … the code under test …
+expect(radio).not.toHaveReceivedCommand('GET_CONTACTS', undefined, { since: 'mark' }); // handshake traffic ignored
+const commands = radio.frameLog.since().filter((e) => e.kind === 'command');
+expect(commands.map((e) => e.type)).toEqual(['GET_DEVICE_TIME', 'SYNC_NEXT_MESSAGE']); // in this order
+```
+
+`since: 'mark'` throws a `TypeError` when the radio has no mark, so a missing `mark()` call does not quietly check the whole log. A failure message names the window (`after mark "handshake done"`) and counts the matching frames before it that were not checked.
+
 Without a test runner, the same world by hand:
 
 ```ts

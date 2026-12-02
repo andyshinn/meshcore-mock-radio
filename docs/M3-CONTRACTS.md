@@ -623,7 +623,9 @@ interface TranscriptOptions { limit?: number /* lines per section, 200 */; colla
 formatTranscript(world, opts?): string;  formatFrameLogLines(log, opts?): string[];
 interface MockRadioFixtures { mockRadioOptions; world: World; radio: MockRadio; transport: InProcessTransport }
 createMockRadioTest(defaults?): TestAPI<MockRadioFixtures>;   const test = createMockRadioTest();
-interface MeshcoreMatchers<R> { toHaveReceivedCommand(type, match?); toHavePushed(type, match?);
+interface LogMatcherOptions { since?: 'start' /* default */ | 'mark' | FrameLogMark }
+interface MeshcoreMatchers<R> { toHaveReceivedCommand(type, match?, opts?: LogMatcherOptions);
+  toHavePushed(type, match?, opts?: LogMatcherOptions);
   toHaveSentOnAir(payloadType, match?) }   // augment vitest `Matchers` (Vitest 5 type params)
 const meshcoreMatchers; installMatchers(): void;
 createGlobalSetup(scenarioPath, opts?): (project: GlobalSetupProject) => Promise<() => Promise<void>>;
@@ -651,7 +653,9 @@ predicate, three or more consecutive repeats of a 1–4 frame unit (same dir, ki
 `#a–#b … T1 → T2 ×n (summary)` line, and `limit` keeps the newest lines (a run is one line); each step that hides
 frames adds a `… ` note. `radio` = `world.radio(opts.radio ?? { name: 'Base' })`; `transport` =
 `radio.connectInProcess()` (closed in teardown). Matchers are synchronous over the logs and print the decoded
-entries of that type on failure; `toHaveSentOnAir` receivers: `World` or any node (filters `from`). Global setup:
+entries of that type on failure; `since: 'mark'` (the radio's latest `frameLog.mark()`, `TypeError` when there is
+none) or a `FrameLogMark` restricts `toHaveReceivedCommand` / `toHavePushed` to frames with `seq > mark.seq`, and the
+failure message names the window and counts the matching frames before it; `toHaveSentOnAir` receivers: `World` or any node (filters `from`). Global setup:
 `serve({ scenario, clock: 'real', tcp: 0, ...opts })`, `project.provide('meshcoreMockRadio', …)`.
 
 ### 7.5 `/playwright` (src/integrations/playwright.ts) — integrations

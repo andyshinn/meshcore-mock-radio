@@ -1,14 +1,14 @@
 /**
  * Runner-agnostic bodies of the `/vitest` matchers (DESIGN §12a, docs/M3-CONTRACTS.md §7.4):
  * `toHaveReceivedCommand`, `toHavePushed`, `toHaveSentOnAir`. Each is a synchronous check over what was already
- * logged (`radio.frames`, `world.onAir`) and returns `{ pass, message }` in the shape Jest / Vitest custom matchers
+ * logged (`radio.frames`, or only the frames after a `radio.frameLog.mark()` with `since`; `world.onAir`) and returns `{ pass, message }` in the shape Jest / Vitest custom matchers
  * use; `message()` is worded for the direction that failed (`isNot`). No test-runner import here.
  */
 import { CMD, canonicalCmdName, PUSH } from '../constants/companion.js';
 import { PAYLOAD_TYPE } from '../constants/packet.js';
 import type { FrameLogEntry } from '../radio/types.js';
 import { matchesPartial } from '../testing/expect.js';
-import { describeValue, formatFrameLogEntry } from '../testing/frameLog.js';
+import { describeValue, type FrameLogMark, formatFrameLogEntry } from '../testing/frameLog.js';
 import type { OnAirEntry } from '../world/types.js';
 import { formatOnAirEntry, nodeLabel } from './transcript.js';
 
@@ -22,6 +22,17 @@ export interface FrameLogHolder {
   readonly id: string;
   readonly name: string;
   readonly frames: readonly FrameLogEntry[];
+  /** Read for `since: 'mark'` (a `MockRadio`'s `frameLog`). */
+  readonly frameLog?: { readonly lastMark?: FrameLogMark | undefined };
+}
+
+/** Options of `toHaveReceivedCommand` / `toHavePushed`. */
+export interface LogMatcherOptions {
+  /**
+   * Which frames to check: `'start'` (default) the whole log; `'mark'` only frames after the radio's latest
+   * `radio.frameLog.mark()` (a `TypeError` when there is none); a {@link FrameLogMark} only frames after that mark.
+   */
+  since?: 'start' | 'mark' | FrameLogMark;
 }
 
 /** What `toHaveSentOnAir` needs: a `World` (every entry) or a node (entries it transmitted). */
@@ -99,6 +110,46 @@ function countTypes(types: readonly string[]): string {
   return counts.size === 0 ? 'none' : [...counts].map(([t, n]) => `${t} ×${n}`).join(', ');
 }
 
+/** The part of a radio's frame log a matcher checks, per {@link LogMatcherOptions.since}. */
+interface LogWindow {
+  entries: readonly FrameLogEntry[];
+  /** ` after mark "handshake done"`, or '' for the whole log. */
+  clause: string;
+  /** Entries before the window (not checked). */
+  before: readonly FrameLogEntry[];
+}
+
+function isMark(v: unknown): v is FrameLogMark {
+  return isObject(v) && typeof v.seq === 'number' && typeof v.at === 'number';
+}
+
+function logWindow(radio: FrameLogHolder, opts: LogMatcherOptions | undefined, matcher: string): LogWindow {
+  const since = opts?.since ?? 'start';
+  if (since === 'start') return { entries: radio.frames, clause: '', before: [] };
+  let mark: FrameLogMark | undefined;
+  if (since === 'mark') {
+    mark = radio.frameLog?.lastMark;
+    if (mark === undefined) {
+      throw new TypeError(
+        `${matcher}: since: 'mark' but ${radioLabel(radio)} has no mark; call radio.frameLog.mark() first`,
+      );
+    }
+  } else if (isMark(since)) {
+    mark = since;
+  } else {
+    throw new TypeError(
+      `${matcher}: unknown since ${describeValue(since)} (expected 'start', 'mark' or a mark from radio.frameLog.mark())`,
+    );
+  }
+  const at = mark.seq;
+  const clause = mark.label === undefined ? ` after the mark at #${at}` : ` after mark ${JSON.stringify(mark.label)}`;
+  return {
+    entries: radio.frames.filter((e) => e.seq > at),
+    clause,
+    before: radio.frames.filter((e) => e.seq <= at),
+  };
+}
+
 function safeMatch(value: unknown, match: unknown): boolean {
   return match === undefined || matchesPartial(value, match);
 }
@@ -116,13 +167,18 @@ interface LogCheck<T> {
   noun: string;
   /** What else was seen when there is no candidate at all. */
   others(): string;
+  /** ` after mark "…"` when only part of the log is checked. */
+  window?: string;
+  /** How many entries of the asked-for type came before the window (not checked). */
+  skipped?: number;
   isNot: boolean;
 }
 
 function check<T>(c: LogCheck<T>): MatcherOutcome {
   const hits = c.candidates.filter((e) => safeMatch(c.value(e), c.match));
   const pass = hits.length > 0;
-  const head = `expected ${c.subject} ${c.isNot ? 'not ' : ''}to ${c.verb}${matchingClause(c.match)}`;
+  const head = `expected ${c.subject} ${c.isNot ? 'not ' : ''}to ${c.verb}${matchingClause(c.match)}${c.window ?? ''}`;
+  const skipped = c.skipped ? `\n(${c.skipped} earlier ${c.noun} before the mark not checked)` : '';
   return {
     pass,
     message: () => {
@@ -130,14 +186,26 @@ function check<T>(c: LogCheck<T>): MatcherOutcome {
         // Only shown for `.not`.
         return `${head}, but ${hits.length} did:\n${listEntries(hits, c.format)}`;
       }
-      if (c.candidates.length === 0) return `${head}, but there were no ${c.noun}.\n${c.others()}`;
-      return `${head}, but none of the ${c.candidates.length} ${c.noun} matched:\n${listEntries(c.candidates, c.format)}`;
+      if (c.candidates.length === 0) return `${head}, but there were no ${c.noun}.\n${c.others()}${skipped}`;
+      return `${head}, but none of the ${c.candidates.length} ${c.noun} matched:\n${listEntries(c.candidates, c.format)}${skipped}`;
     },
   };
 }
 
-/** `expect(radio).toHaveReceivedCommand(name, match?)`: some logged inbound command of that (alias-resolved) name. */
-export function toHaveReceivedCommand(received: unknown, name: string, match: unknown, isNot = false): MatcherOutcome {
+const isCommand = (e: FrameLogEntry) => e.dir === 'in' && e.kind === 'command' && e.frame !== undefined;
+const isPush = (e: FrameLogEntry) => e.dir === 'out' && e.kind === 'push' && e.frame !== undefined;
+
+/**
+ * `expect(radio).toHaveReceivedCommand(name, match?, opts?)`: some logged inbound command of that (alias-resolved)
+ * name, in the part of the log `opts.since` selects.
+ */
+export function toHaveReceivedCommand(
+  received: unknown,
+  name: string,
+  match: unknown,
+  isNot = false,
+  opts?: LogMatcherOptions,
+): MatcherOutcome {
   const radio = asRadio(received, 'toHaveReceivedCommand');
   const type = canonicalCmdName(name);
   if (type === undefined) {
@@ -145,7 +213,8 @@ export function toHaveReceivedCommand(received: unknown, name: string, match: un
       `toHaveReceivedCommand: unknown command name "${name}" (expected one of ${Object.keys(CMD).join(', ')})`,
     );
   }
-  const commands = radio.frames.filter((e) => e.dir === 'in' && e.kind === 'command' && e.frame !== undefined);
+  const win = logWindow(radio, opts, 'toHaveReceivedCommand');
+  const commands = win.entries.filter(isCommand);
   const named = type === name ? type : `${name} (${type})`;
   return check({
     candidates: commands.filter((e) => e.type === type),
@@ -155,18 +224,30 @@ export function toHaveReceivedCommand(received: unknown, name: string, match: un
     subject: radioLabel(radio),
     verb: `have received command ${named}`,
     noun: `${type} commands`,
-    others: () => `Commands received: ${countTypes(commands.map((e) => e.type))}`,
+    others: () => `Commands received${win.clause}: ${countTypes(commands.map((e) => e.type))}`,
+    window: win.clause,
+    skipped: win.before.filter((e) => isCommand(e) && e.type === type).length,
     isNot,
   });
 }
 
-/** `expect(radio).toHavePushed(name, match?)`: some logged push frame (code ≥ 0x80) of that name. */
-export function toHavePushed(received: unknown, name: string, match: unknown, isNot = false): MatcherOutcome {
+/**
+ * `expect(radio).toHavePushed(name, match?, opts?)`: some logged push frame (code ≥ 0x80) of that name, in the part
+ * of the log `opts.since` selects.
+ */
+export function toHavePushed(
+  received: unknown,
+  name: string,
+  match: unknown,
+  isNot = false,
+  opts?: LogMatcherOptions,
+): MatcherOutcome {
   const radio = asRadio(received, 'toHavePushed');
   if (!Object.hasOwn(PUSH, name)) {
     throw new TypeError(`toHavePushed: "${name}" is not a push (expected one of ${Object.keys(PUSH).join(', ')})`);
   }
-  const pushes = radio.frames.filter((e) => e.dir === 'out' && e.kind === 'push' && e.frame !== undefined);
+  const win = logWindow(radio, opts, 'toHavePushed');
+  const pushes = win.entries.filter(isPush);
   return check({
     candidates: pushes.filter((e) => e.type === name),
     match,
@@ -175,7 +256,9 @@ export function toHavePushed(received: unknown, name: string, match: unknown, is
     subject: radioLabel(radio),
     verb: `have pushed ${name}`,
     noun: `${name} pushes`,
-    others: () => `Pushes sent: ${countTypes(pushes.map((e) => e.type))}`,
+    others: () => `Pushes sent${win.clause}: ${countTypes(pushes.map((e) => e.type))}`,
+    window: win.clause,
+    skipped: win.before.filter((e) => isPush(e) && e.type === name).length,
     isNot,
   });
 }
