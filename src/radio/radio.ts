@@ -14,6 +14,7 @@
 import type { Clock } from '../clock/types.js';
 import {
   type Command,
+  decodeCommand,
   decodeFrame,
   encodeFrame,
   type Frame,
@@ -450,6 +451,16 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
     return run;
   }
 
+  /**
+   * A command frame a transport fault (`dropNextIn`) dropped: logged in arrival order, decoded and marked `dropped`,
+   * but never dispatched (no reply, no state change). Ignored like `handleFrame` for a detached connection.
+   */
+  handleDroppedFrame(bytes: Uint8Array, conn: ClientConnection): Promise<void> {
+    const run = this.queue.then(() => this.logDroppedFrame(bytes.slice(), conn));
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
   // ---- node model ------------------------------------------------------------------------------
 
   /** SELF_INFO / adverts say ADV_TYPE_CHAT (fw: companion_radio-MyMesh.cpp:1086, helpers-BaseChatMesh.cpp:25). */
@@ -626,7 +637,8 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
 
   /**
    * Encode (if needed), drop with a warning when > MAX_FRAME_SIZE (fw: helpers-ArduinoSerialInterface.cpp:25-28),
-   * log, then write to every open target.
+   * write to every open target, then log. A target whose transport drops the frame is listed in the entry's
+   * `dropped`: before the entry is logged for a synchronous fault drop, added to it later for a discard.
    */
   private writeFrame(frame: Frame | Uint8Array, targets: readonly ClientConnection[]): void {
     const codec = this.codecContext();
@@ -645,15 +657,45 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
       return;
     }
     const open = targets.filter((c) => c.open);
-    this.frameLog.append({
+    const dropped: string[] = [];
+    let entry: FrameLogEntry | undefined;
+    const onDropped = (id: string) => () => {
+      if (entry !== undefined && entry.dropped === undefined) entry.dropped = [];
+      const list = entry?.dropped ?? dropped;
+      if (!list.includes(id)) list.push(id);
+    };
+    // Transports never deliver or re-enter the radio inside `write`, so logging after it keeps the log in order.
+    for (const c of open) c.write(bytes, onDropped(c.id));
+    entry = this.frameLog.append({
       dir: 'out',
       kind: isPushCode(bytes[0] ?? 0) ? 'push' : 'response',
       type,
       frame: decoded,
       bytes,
       conns: open.map((c) => c.id),
+      ...(dropped.length > 0 ? { dropped } : {}),
     });
-    for (const c of open) c.write(bytes);
+  }
+
+  private logDroppedFrame(bytes: Uint8Array, conn: ClientConnection): void {
+    if (this.stoppedFlag || !this.conns.includes(conn)) return;
+    let command: Command | undefined;
+    let error: string | undefined;
+    try {
+      command = decodeCommand(bytes, this.codecContext());
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err);
+    }
+    this.frameLog.append({
+      dir: 'in',
+      kind: 'command',
+      type: command?.type ?? 'UNKNOWN',
+      frame: command,
+      bytes,
+      conns: [conn.id],
+      ...(error !== undefined ? { error } : {}),
+      dropped: [conn.id],
+    });
   }
 
   private async processFrame(bytes: Uint8Array, conn: ClientConnection): Promise<void> {

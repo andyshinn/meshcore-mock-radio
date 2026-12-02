@@ -124,7 +124,7 @@ class WsConnection implements WsConnectionInfo {
       get open() {
         return self.isOpen;
       },
-      write: (frame) => this.radioWrite(frame),
+      write: (frame, onDropped) => this.radioWrite(frame, onDropped),
       close: (reason) => this.shutdown(reason ?? 'closed by radio', WS_CLOSE.NORMAL),
     };
 
@@ -172,12 +172,13 @@ class WsConnection implements WsConnectionInfo {
       frames = [bytes];
     }
     for (const frame of frames) {
-      if (takeDrop(this.faults, 'dropNextIn')) continue;
+      const dropped = takeDrop(this.faults, 'dropNextIn');
       // Per-connection sequencing: the next frame is handed over only after the previous handleFrame settled.
       this.inbound = this.inbound.then(async () => {
         if (!this.isOpen) return;
         try {
-          await this.link.handleFrame(frame, this.connection);
+          if (dropped) await this.link.handleDroppedFrame?.(frame, this.connection);
+          else await this.link.handleFrame(frame, this.connection);
         } catch (err) {
           this.onError(err);
           this.shutdown(`error: ${errorMessage(err)}`, WS_CLOSE.INTERNAL_ERROR);
@@ -186,18 +187,21 @@ class WsConnection implements WsConnectionInfo {
     }
   }
 
-  private radioWrite(frame: Uint8Array): void {
+  private radioWrite(frame: Uint8Array, onDropped?: () => void): void {
     if (!this.isOpen) return;
-    if (takeDrop(this.faults, 'dropNext')) return;
+    if (takeDrop(this.faults, 'dropNext')) {
+      onDropped?.();
+      return;
+    }
     // Same rule as the serial / BLE interfaces: oversize frames are silently not written
     // (fw: helpers-ArduinoSerialInterface.cpp:25-28; upstream src/helpers/esp32/SerialBLEInterface.cpp:167-171).
     if (this.framing === 'serial') {
       const framed = encodeRadioSerialFrame(frame);
       if (!framed) return;
-      this.delivery.push(framed, delayMs(this.faults));
+      this.delivery.push(framed, delayMs(this.faults), onDropped);
     } else {
       if (frame.length > MAX_FRAME_SIZE) return;
-      this.delivery.push(frame.slice(), delayMs(this.faults));
+      this.delivery.push(frame.slice(), delayMs(this.faults), onDropped);
     }
   }
 
@@ -261,7 +265,8 @@ function hostForUrl(host: string): string {
  * Resolves once listening; rejects on bind errors.
  *
  * Contract (mirrors `listenTcp`): each accepted upgrade → a `ClientConnection` (`link.allocConnectionId('ws')`),
- * `link.attach`; frames → `link.handleFrame` sequenced per connection; a rejected `handleFrame` is appended to
+ * `link.attach`; frames → `link.handleFrame` sequenced per connection (`dropNextIn` drops →
+ * `link.handleDroppedFrame`; `dropNext` drops and disconnect discards → the `write` caller's `onDropped`); a rejected `handleFrame` is appended to
  * `handle.errors` and closes that connection (code 1011). Client close → `link.detach` once. `faults.refuse` →
  * HTTP 503; a `path` mismatch → HTTP 404; plain HTTP requests → 426. `handle.close()` stops listening, sends every
  * connection a 1001 close frame and then ends and destroys its socket without waiting for the peer's close reply; a

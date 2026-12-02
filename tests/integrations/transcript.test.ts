@@ -76,6 +76,24 @@ describe('collapse', () => {
     );
   });
 
+  test('a frame a fault dropped breaks the run and keeps its "dropped by fault" suffix', async ({ world, transport }) => {
+    await sweepChannels(transport, 5);
+    transport.faults.dropNext = 1;
+    await transport.send(encodeCommand({ type: 'GET_CHANNEL', channelIdx: 5 }));
+    for (let i = 6; i < 9; i++) await transport.send(encodeCommand({ type: 'GET_CHANNEL', channelIdx: i }));
+    const lines = frameSection(world);
+    expect(lines).toEqual([
+      expect.stringMatching(/^#1 @\d+ in {2}\[in-process-1\] command GET_CHANNEL /),
+      expect.stringMatching(/^#2 @\d+ out \[in-process-1\] response CHANNEL_INFO .*"Public"/),
+      expect.stringMatching(/^#3–#10 @\d+ \[in-process-1\] GET_CHANNEL → CHANNEL_INFO ×4 /),
+      expect.stringMatching(/^#11 @\d+ in {2}\[in-process-1\] command GET_CHANNEL \{.*"channelIdx":5\}$/),
+      expect.stringMatching(
+        /^#12 @\d+ out \[in-process-1\] response CHANNEL_INFO \{.*"channelIdx":5,.*\} \(dropped by fault: in-process-1\)$/,
+      ),
+      expect.stringMatching(/^#13–#18 @\d+ \[in-process-1\] GET_CHANNEL → CHANNEL_INFO ×3 /),
+    ]);
+  });
+
   test('limit counts rendered lines, so a collapsed run costs one', async ({ world, transport }) => {
     await sweepChannels(transport);
     await deviceQuery(transport);

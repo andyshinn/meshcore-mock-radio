@@ -409,7 +409,20 @@ describe('listenWs faults', () => {
     await c.send(u8(3));
     await waitFor(() => c.messages.length === 1);
     expect(link.handled.map((h) => h.bytes[0])).toEqual([2, 3]);
+    expect(link.droppedIn).toEqual([{ bytes: u8(1), conn: handle.connections[0]?.connection.id }]);
     expect(c.messages).toEqual([u8(0x83)]);
+  });
+
+  it('dropNext and a disconnect discarding delayed frames call the writer back', async () => {
+    const { link, handle } = await server({ faults: { dropNext: 1, delay: '1s' } });
+    await rawClient(handle);
+    const dropped: number[] = [];
+    link.push(u8(0x90), () => dropped.push(0x90));
+    expect(dropped).toEqual([0x90]);
+    link.push(u8(0x91), () => dropped.push(0x91));
+    expect(dropped).toEqual([0x90]);
+    handle.connections[0]?.faults.disconnect();
+    expect(dropped).toEqual([0x90, 0x91]);
   });
 
   it('delay holds radio→client frames on the radio clock, in order', async () => {

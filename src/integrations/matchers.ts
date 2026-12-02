@@ -8,7 +8,7 @@ import { CMD, canonicalCmdName, PUSH } from '../constants/companion.js';
 import { PAYLOAD_TYPE } from '../constants/packet.js';
 import type { FrameLogEntry } from '../radio/types.js';
 import { matchesPartial } from '../testing/expect.js';
-import { describeValue, formatFrameLogEntry } from '../testing/frameLog.js';
+import { describeValue, droppedEverywhere, formatFrameLogEntry } from '../testing/frameLog.js';
 import type { OnAirEntry } from '../world/types.js';
 import { formatOnAirEntry, nodeLabel } from './transcript.js';
 
@@ -99,6 +99,12 @@ function countTypes(types: readonly string[]): string {
   return counts.size === 0 ? 'none' : [...counts].map(([t, n]) => `${t} ×${n}`).join(', ');
 }
 
+/** `\nDropped by fault: SEND_TXT_MSG ×1` for the dropped entries of `type`, or '' when there are none. */
+function droppedNote(dropped: readonly FrameLogEntry[], type: string): string {
+  const named = dropped.filter((e) => e.type === type);
+  return named.length === 0 ? '' : `\nDropped by fault: ${countTypes(named.map((e) => e.type))}`;
+}
+
 function safeMatch(value: unknown, match: unknown): boolean {
   return match === undefined || matchesPartial(value, match);
 }
@@ -136,7 +142,10 @@ function check<T>(c: LogCheck<T>): MatcherOutcome {
   };
 }
 
-/** `expect(radio).toHaveReceivedCommand(name, match?)`: some logged inbound command of that (alias-resolved) name. */
+/**
+ * `expect(radio).toHaveReceivedCommand(name, match?)`: some logged inbound command of that (alias-resolved) name.
+ * A command a transport fault dropped (`dropNextIn`) never reached the radio and does not count.
+ */
 export function toHaveReceivedCommand(received: unknown, name: string, match: unknown, isNot = false): MatcherOutcome {
   const radio = asRadio(received, 'toHaveReceivedCommand');
   const type = canonicalCmdName(name);
@@ -145,7 +154,8 @@ export function toHaveReceivedCommand(received: unknown, name: string, match: un
       `toHaveReceivedCommand: unknown command name "${name}" (expected one of ${Object.keys(CMD).join(', ')})`,
     );
   }
-  const commands = radio.frames.filter((e) => e.dir === 'in' && e.kind === 'command' && e.frame !== undefined);
+  const logged = radio.frames.filter((e) => e.dir === 'in' && e.kind === 'command' && e.frame !== undefined);
+  const commands = logged.filter((e) => !droppedEverywhere(e));
   const named = type === name ? type : `${name} (${type})`;
   return check({
     candidates: commands.filter((e) => e.type === type),
@@ -155,18 +165,23 @@ export function toHaveReceivedCommand(received: unknown, name: string, match: un
     subject: radioLabel(radio),
     verb: `have received command ${named}`,
     noun: `${type} commands`,
-    others: () => `Commands received: ${countTypes(commands.map((e) => e.type))}`,
+    others: () =>
+      `Commands received: ${countTypes(commands.map((e) => e.type))}${droppedNote(logged.filter(droppedEverywhere), type)}`,
     isNot,
   });
 }
 
-/** `expect(radio).toHavePushed(name, match?)`: some logged push frame (code ≥ 0x80) of that name. */
+/**
+ * `expect(radio).toHavePushed(name, match?)`: some logged push frame (code ≥ 0x80) of that name. A push that
+ * transport faults dropped (or a disconnect discarded) on every connection it was written to does not count.
+ */
 export function toHavePushed(received: unknown, name: string, match: unknown, isNot = false): MatcherOutcome {
   const radio = asRadio(received, 'toHavePushed');
   if (!Object.hasOwn(PUSH, name)) {
     throw new TypeError(`toHavePushed: "${name}" is not a push (expected one of ${Object.keys(PUSH).join(', ')})`);
   }
-  const pushes = radio.frames.filter((e) => e.dir === 'out' && e.kind === 'push' && e.frame !== undefined);
+  const logged = radio.frames.filter((e) => e.dir === 'out' && e.kind === 'push' && e.frame !== undefined);
+  const pushes = logged.filter((e) => !droppedEverywhere(e));
   return check({
     candidates: pushes.filter((e) => e.type === name),
     match,
@@ -175,7 +190,8 @@ export function toHavePushed(received: unknown, name: string, match: unknown, is
     subject: radioLabel(radio),
     verb: `have pushed ${name}`,
     noun: `${name} pushes`,
-    others: () => `Pushes sent: ${countTypes(pushes.map((e) => e.type))}`,
+    others: () =>
+      `Pushes sent: ${countTypes(pushes.map((e) => e.type))}${droppedNote(logged.filter(droppedEverywhere), name)}`,
     isNot,
   });
 }

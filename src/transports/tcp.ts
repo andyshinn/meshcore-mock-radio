@@ -183,7 +183,7 @@ class TcpConnection implements TcpConnectionInfo {
       get open() {
         return self.isOpen;
       },
-      write: (frame) => this.radioWrite(frame),
+      write: (frame, onDropped) => this.radioWrite(frame, onDropped),
       close: (reason) => this.shutdown(reason ?? 'closed by radio'),
     };
 
@@ -199,12 +199,13 @@ class TcpConnection implements TcpConnectionInfo {
   private onData(chunk: Uint8Array): void {
     if (!this.isOpen) return;
     for (const frame of this.deframer.push(chunk)) {
-      if (takeDrop(this.faults, 'dropNextIn')) continue;
+      const dropped = takeDrop(this.faults, 'dropNextIn');
       // Per-socket sequencing: the next frame is handed over only after the previous handleFrame settled.
       this.inbound = this.inbound.then(async () => {
         if (!this.isOpen) return;
         try {
-          await this.link.handleFrame(frame, this.connection);
+          if (dropped) await this.link.handleDroppedFrame?.(frame, this.connection);
+          else await this.link.handleFrame(frame, this.connection);
         } catch (err) {
           this.onError(err);
           this.shutdown(`error: ${errorMessage(err)}`);
@@ -213,13 +214,16 @@ class TcpConnection implements TcpConnectionInfo {
     }
   }
 
-  private radioWrite(frame: Uint8Array): void {
+  private radioWrite(frame: Uint8Array, onDropped?: () => void): void {
     if (!this.isOpen) return;
-    if (takeDrop(this.faults, 'dropNext')) return;
+    if (takeDrop(this.faults, 'dropNext')) {
+      onDropped?.();
+      return;
+    }
     // fw: helpers-ArduinoSerialInterface.cpp:25-28 — oversize frames are silently not written.
     const framed = encodeRadioSerialFrame(frame);
     if (!framed) return;
-    this.delivery.push(framed, delayMs(this.faults));
+    this.delivery.push(framed, delayMs(this.faults), onDropped);
   }
 
   private writeSerial(framed: Uint8Array): void {
@@ -282,9 +286,11 @@ class TcpConnection implements TcpConnectionInfo {
  *   `RadioSerialDeframer`; every complete frame → `link.handleFrame(frame, conn)` (sequenced: the next frame of
  *   a socket is handed over only after the previous `handleFrame` settled). A rejected `handleFrame` (strict-mode
  *   warning or internal error) is appended to `handle.errors` and that connection is closed with reason
- *   `'error: <message>'`; nothing is logged to the console.
- * - `conn.write(frame)` → `encodeRadioSerialFrame`, faults applied (`dropNext`, `delay` on `link.clock`,
- *   `splitWrites` chunking), `socket.write`.
+ *   `'error: <message>'`; nothing is logged to the console. A frame dropped by `faults.dropNextIn` goes to
+ *   `link.handleDroppedFrame` instead, in the same sequence.
+ * - `conn.write(frame, onDropped)` → `encodeRadioSerialFrame`, faults applied (`dropNext`, `delay` on `link.clock`,
+ *   `splitWrites` chunking), `socket.write`. `onDropped` runs when `dropNext` drops the frame or a disconnect
+ *   discards it before delivery.
  * - Socket close/error → `link.detach(conn)` once. `faults.refuse` → accept then `destroy()` immediately.
  * - `handle.close()` stops listening, destroys sockets, detaches all.
  * Uses only `node:net` (real I/O; no timers — `delay` uses the radio clock).

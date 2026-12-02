@@ -144,8 +144,13 @@ type RadioEvents = BaseNodeEvents & { frame; connect; disconnect; warning };
 `CommandName` accepts canonical names and the meshcore-ts aliases in `CMD_ALIASES` (`SEND_CHAN_TXT_MSG`,
 `GET_NEXT_MSG`, …); the resolved value is the canonical typed command.
 
-`FrameLogEntry = { seq, at, dir: 'in'|'out', kind: 'command'|'response'|'push', type, frame, bytes, conns, error? }`.
-An undecodable inbound frame is logged with `type: 'UNKNOWN'`, `frame: undefined` and `error`.
+`FrameLogEntry = { seq, at, dir: 'in'|'out', kind: 'command'|'response'|'push', type, frame, bytes, conns, error?,
+dropped? }`. An undecodable inbound frame is logged with `type: 'UNKNOWN'`, `frame: undefined` and `error`.
+`dropped` lists the connections (a subset of `conns`) whose copy a transport fault lost: an 'out' frame dropped by
+`dropNext` or discarded by a disconnect while delayed (added to the logged entry when the discard happens), or an
+'in' frame dropped by `dropNextIn`, which is logged decoded but never dispatched. The formatted line ends in
+` (dropped by fault: <ids>)`. `toHavePushed` skips a push dropped on every connection; `toHaveReceivedCommand` and
+`expectCommand` skip dropped commands.
 
 ### 1.5 Remote node models (M2 surface)
 
@@ -440,8 +445,9 @@ started on a `'connected'` transport drives its handshake by itself (it checks `
 
 ### 4.2 Radio side
 
-`ClientConnection { id, kind, open, write(frame), close(reason?) }`; `RadioLink { clock, allocConnectionId(kind),
-attach(conn), detach(conn, reason?), handleFrame(bytes, conn) }` — implemented by MockRadio. Every transport
+`ClientConnection { id, kind, open, write(frame, onDropped?), close(reason?) }`; `RadioLink { clock,
+allocConnectionId(kind), attach(conn), detach(conn, reason?), handleFrame(bytes, conn), handleDroppedFrame?(bytes,
+conn) }` — implemented by MockRadio. Every transport
 (in-process, TCP, M3 WebSocket) creates a `ClientConnection` per client, calls `attach`, feeds every complete
 command frame to `handleFrame` (sequentially per connection; the radio serialises across connections), and turns
 `write(frame)` into delivery. Replies go to the requesting connection, pushes to all (DESIGN §11).
@@ -467,6 +473,9 @@ undefined for frames > 176 (fw: :25-28). Oracle: meshcore-ts `Transports.Tcp` + 
 `FaultSettings { dropNext?, dropNextIn?, delay?, splitWrites?, refuse? }` at creation; live `Faults` object
 (mutable numbers + `disconnect()`, `reset()`) on each in-process transport, each TCP connection, and each TCP
 listener (`refuse`, defaults for new connections, `disconnect()` = all). In-process ignores `splitWrites`.
+Drops are reported to the radio so its frame log can mark them: a frame `dropNext` drops (synchronously) or a
+disconnect discards before delivery (later) calls the `onDropped` callback passed to `write`; a frame `dropNextIn`
+drops goes to `link.handleDroppedFrame` instead of `handleFrame`, in the same per-connection sequence.
 
 ### 4.6 WebSocket (M3)
 

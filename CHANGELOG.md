@@ -57,6 +57,20 @@ All notable changes to this project are documented here. The format follows
   `replyBytes` on `CliReplyFrame`; `nameBytes` on the `ContactEntry`, `ChannelEntry` and `AdvertPathEntry` state
   records and `RadioPrefs.nodeNameBytes`. Encoders write the bytes instead of the string, like `textBytes`.
 
+- Frames a transport fault dropped are marked in the frame log
+  ([#28](https://github.com/andyshinn/meshcore-mock-radio/issues/28)). `FrameLogEntry.dropped` lists the connection
+  ids (a subset of `conns`) that never got the frame, and its frame log / transcript line ends in
+  ` (dropped by fault: in-process-1)`.
+  - Outgoing frames dropped by `faults.dropNext`, and delayed frames thrown away by a disconnect (marked when the
+    discard happens). A push written to two clients and dropped on one lists only that one.
+  - Commands dropped by `faults.dropNextIn` are now logged as an `in` entry, decoded as usual, with `dropped`. The
+    radio still never handles them.
+  - `toHavePushed` skips a push that no connection got, and `toHaveReceivedCommand` and `expectCommand` skip dropped
+    commands. When nothing matches, the failure message counts the dropped frames of that type
+    (`Dropped by fault: ADVERT ×1`).
+  - Transports report drops through an optional `onDropped` callback, the new second argument of
+    `ClientConnection.write`, and an optional `RadioLink.handleDroppedFrame(bytes, conn)`.
+
 ### Changed
 
 - `handleLoginReq(ctx, req, send)` hands the login reply to a callback instead of returning it, since a late

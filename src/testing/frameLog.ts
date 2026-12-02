@@ -105,11 +105,24 @@ export function describeValue(value: unknown): string {
   );
 }
 
-/** One line: `#3 @1700000000123 in  [in-process-1] APP_START {"type":"APP_START",...}`. */
+/**
+ * True when the frame reached none of its connections: every id in `conns` is in `dropped` (an 'in' frame a fault
+ * dropped, or an 'out' frame dropped or discarded on every client). An 'out' frame with no connection is not dropped.
+ */
+export function droppedEverywhere(e: FrameLogEntry): boolean {
+  const dropped = e.dropped;
+  return dropped !== undefined && e.conns.length > 0 && e.conns.every((c) => dropped.includes(c));
+}
+
+/**
+ * One line: `#3 @1700000000123 in  [in-process-1] APP_START {"type":"APP_START",...}`, with
+ * ` (dropped by fault: in-process-1)` when a transport dropped it.
+ */
 export function formatFrameLogEntry(e: FrameLogEntry): string {
   const arrow = e.dir === 'in' ? 'in ' : 'out';
   const conns = e.conns.length === 0 ? '[-]' : `[${e.conns.join(',')}]`;
   const body = e.frame !== undefined ? describeValue(e.frame) : `0x${toHex(e.bytes)}`;
   const err = e.error ? ` error: ${e.error}` : '';
-  return `#${e.seq} @${e.at} ${arrow} ${conns} ${e.kind} ${e.type} ${body}${err}`;
+  const dropped = e.dropped && e.dropped.length > 0 ? ` (dropped by fault: ${e.dropped.join(',')})` : '';
+  return `#${e.seq} @${e.at} ${arrow} ${conns} ${e.kind} ${e.type} ${body}${err}${dropped}`;
 }

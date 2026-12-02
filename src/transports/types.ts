@@ -87,8 +87,10 @@ export interface ClientConnection {
   /**
    * Radio → client: one complete, already-encoded companion frame (code byte + body). The transport applies
    * faults and framing ('>' + len16 LE + frame for TCP). Never throws; never synchronously re-enters the radio.
+   * `onDropped` is called (at most once) when the frame will never reach the client: synchronously when a fault
+   * drops it (`dropNext`), later when a disconnect discards it while it waits for delivery (`delay`).
    */
-  write(frame: Uint8Array): void;
+  write(frame: Uint8Array, onDropped?: () => void): void;
   /** Close from the radio side (reboot, `world.stop()`, `faults.disconnect()`). Calls `RadioLink.detach`. */
   close(reason?: string): void;
 }
@@ -109,6 +111,11 @@ export interface RadioLink {
    * every frame it wrote has been passed to `conn.write`. Rejects only on internal errors / strict-mode warnings.
    */
   handleFrame(bytes: Uint8Array, conn: ClientConnection): Promise<void>;
+  /**
+   * Optional: a client→radio frame that a transport fault (`dropNextIn`) dropped instead of calling `handleFrame`.
+   * MockRadio logs it, decoded and marked `dropped`, in arrival order, but never dispatches it.
+   */
+  handleDroppedFrame?(bytes: Uint8Array, conn: ClientConnection): Promise<void>;
   /**
    * Optional: report a client-side protocol problem the transport swallowed (e.g. an oversize BLE write that
    * firmware drops). MockRadio records it as a warning (strict mode: throws `StrictModeError`).

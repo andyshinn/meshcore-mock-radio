@@ -79,6 +79,7 @@ If it fails, the error carries a transcript: every companion frame decoded, ever
 The transcript keeps the noise down so the frames that matter fit in a terminal or CI log:
 
 - **Repeats collapse.** Three or more consecutive repeats of the same command / response exchange print as one line. A client walking 40 channel slots becomes slot 0 in full plus `#3–#80 @… [in-process-1] GET_CHANNEL → CHANNEL_INFO ×39 (channelIdx 1–39, name "", secret 0x0000…)`. A slot that differs (a named channel) breaks the run and prints in full. A run whose frames all differ, like the `CONTACT`s of a `GET_CONTACTS` reply, prints as one line that lists the values that vary.
+- **Fault drops are marked.** A frame a transport fault dropped is still logged, with ` (dropped by fault: in-process-1)` at the end of its line and the connection ids in the entry's `dropped`. That covers `faults.dropNext`, delayed frames a disconnect threw away, and `faults.dropNextIn` (logged decoded, never handled by the radio). `toHavePushed` skips a push no client got, and `toHaveReceivedCommand` and `expectCommand` skip a command the radio never got.
 - **Marks.** Call `radio.frameLog.mark('handshake done')` once setup is over. The transcript then starts at the latest mark, with a note of how many earlier frames it hid.
 - **Options.** Set them with `createMockRadioTest({ transcript: { … } })`, `test.override({ mockRadioOptions: { transcript: { … } } })`, or pass them to `formatTranscript(world, { … })`:
 

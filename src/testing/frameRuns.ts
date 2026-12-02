@@ -30,10 +30,10 @@ type Fields = Record<string, unknown>;
 
 /**
  * Frames that may be grouped share a signature: direction, kind, type and connections. A frame that did not
- * decode (or carries a decode error) never groups.
+ * decode (or carries a decode error) or that a fault dropped never groups, so its line keeps its suffix.
  */
 function signature(e: FrameLogEntry): string {
-  if (e.frame === undefined || e.error !== undefined) return `#${e.seq}`;
+  if (e.frame === undefined || e.error !== undefined || e.dropped !== undefined) return `#${e.seq}`;
   return `${e.dir} ${e.kind} ${e.type} ${e.conns.join(',')}`;
 }
 
