@@ -28,7 +28,7 @@ test('the README world snippet runs', async () => {
   await world.stop();
   // README:end
 
-  expect(log).toHaveBeenCalledTimes(3);
+  expect(log).toHaveBeenCalledTimes(4);
   log.mockRestore();
   expect(transport.getState()).not.toBe('connected');
   expect(world.onAir.some((p) => p.from === 'hilltop' && p.payloadType === 'GRP_TXT')).toBe(true);
