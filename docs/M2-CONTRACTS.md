@@ -445,6 +445,8 @@ attach(conn), detach(conn, reason?), handleFrame(bytes, conn) }` — implemented
 (in-process, TCP, M3 WebSocket) creates a `ClientConnection` per client, calls `attach`, feeds every complete
 command frame to `handleFrame` (sequentially per connection; the radio serialises across connections), and turns
 `write(frame)` into delivery. Replies go to the requesting connection, pushes to all (DESIGN §11).
+`handleFrame` copies the frame into a plain `Uint8Array` before queueing it, whatever subclass the caller passed
+(a Node `Buffer`), so decoded commands, `radio.frames` and radio state never hold a `Buffer`.
 Connection ids are `${kind}-${n}` per radio (deterministic frame logs).
 
 ### 4.3 In-process (`InProcessTransport`, `connectInProcess`)
@@ -452,7 +454,8 @@ Connection ids are `${kind}-${n}` per radio (deterministic frame logs).
 Starts `'connected'` and attached. `send` → `handleFrame`; resolves after the radio handled the frame and the
 frames it wrote (without `delay`) were delivered to `onData`. Delivery: FIFO via `queueMicrotask`, a copy per
 frame, never synchronous inside `write`; with `delay` via `link.clock`/timers. `close()` / `faults.disconnect()`:
-state `'idle'`, `detach` once. `send` when not connected rejects.
+state `'idle'`, `detach` once. `send` when not connected rejects. `send` takes a plain `Uint8Array` copy of the
+frame when called (a `Buffer`'s `slice()` would be a view), so later changes to the client's array are not seen.
 
 ### 4.4 TCP (`listenTcp`, framing)
 

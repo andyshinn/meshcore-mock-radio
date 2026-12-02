@@ -443,9 +443,14 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
   /**
    * One complete command frame. Frames are processed strictly in arrival order across connections. Frames from a
    * connection that is not attached (closed, dropped by a reboot) or arriving after `stop()` are ignored.
+   *
+   * The frame is copied into a plain `Uint8Array` first, whatever subclass the caller used (a Node `Buffer`'s
+   * `slice()` would be a `Buffer` view), so decoded commands, `frames` and radio state never hold a `Buffer` and
+   * `toEqual` against a `Uint8Array` works.
    */
   handleFrame(bytes: Uint8Array, conn: ClientConnection): Promise<void> {
-    const run = this.queue.then(() => this.processFrame(bytes.slice(), conn));
+    const frame = new Uint8Array(bytes);
+    const run = this.queue.then(() => this.processFrame(frame, conn));
     this.queue = run.catch(() => undefined);
     return run;
   }
