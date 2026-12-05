@@ -27,7 +27,7 @@ Published on npm as [`@andyshinn/meshcore-mock-radio`](https://www.npmjs.com/pac
 What works today:
 
 - **The companion radio.** It implements every companion command of firmware v1.18.0, including the remote ones: login, status, telemetry, binary and anonymous requests, trace, path discovery, raw / control / channel data and `RUN_CLI_COMMAND`. It also sends every push and the offline message queue.
-- **Two firmware profiles.** `fw-1.18` is the default. `fw-1.17` has the behaviour changes confirmed from the firmware diff.
+- **Two firmware profiles.** `fw-1.18` is the default. `fw-1.17` has the behaviour changes confirmed from the firmware diff. `withoutCommands(profile, types)` derives a profile whose firmware lacks some commands.
 - **Mesh nodes.** Companions and repeaters relay with flood/direct routing, regions and loop detection. Repeaters also have the full remote-admin surface: ACL, login, status, telemetry, neighbours, owner info, anonymous requests, the CommonCLI command set and reboot. Sensors offer CayenneLPP telemetry and min/max/avg series.
 - **Scenarios.** Write them with a TypeScript builder or as YAML/JSON files, checked against a shipped JSON Schema.
 - **Ways to run it.** In-process, TCP and WebSocket transports; the `serve` CLI; Vitest fixtures and matchers; a Playwright fixture.
@@ -76,6 +76,8 @@ test('my client receives a DM', async ({ world, radio, transport }) => {
 ```
 
 If it fails, the error carries a transcript: every companion frame decoded, every packet on air, every warning. More matchers, fixtures and options: [`/vitest`](src/integrations/vitest.ts).
+
+Byte fields the radio decodes from your client's commands (`radio.frames`, `radio.state.sendScope`, `radio.state.prefs.defaultScope.key`, …) are plain `Uint8Array`s even when the client sends Node `Buffer`s, so `expect(radio.state.sendScope).toEqual(hashtagKey('#portland'))` works.
 
 The transcript keeps the noise down so the frames that matter fit in a terminal or CI log:
 
@@ -169,6 +171,21 @@ newer than the stored contact's, as when you call `hears` right after `knows` wi
 it has already heard. It also throws for `as: 'new-advert'` on a node that is already a contact, because firmware
 always updates a stored contact and sends `PUSH_ADVERT`.
 
+`radio.forgets(...nodes)` removes contacts as if another client had sent `REMOVE_CONTACT` for each one, and sends no
+frames: firmware pushes nothing when a contact is removed, so a connected client keeps listing it until it syncs
+again. Use it to test a client against a contact the radio lost behind its back. A node that is not stored is
+skipped, and the calls chain like `knows`:
+
+```ts
+const bob = world.companion({ name: 'Bob' });
+const carol = world.companion({ name: 'Carol' });
+radio.knows(bob); // the client syncs and lists Bob
+
+radio.forgets(bob).knows(carol); // another client removed Bob: no frames, the client still lists him
+expect(radio.state.findContact(bob.publicKey)).toBeUndefined();
+// RESET_PATH / REMOVE_CONTACT / a DM for Bob now get ERR NOT_FOUND; the next GET_CONTACTS lists only Carol
+```
+
 ## Repeater and sensor admin
 
 `world.repeater()` answers a client's admin panel the way simple_repeater firmware does. That covers login (admin, guest, ACL, and silence for a wrong password), GET_STATUS, telemetry, neighbours, the ACL list, owner info, anonymous REGIONS / OWNER / CLOCK requests, and the remote CLI with firmware reply strings. Each CLI command can be overridden.
@@ -245,6 +262,17 @@ const old = createWorld({ profile: 'fw-1.17' }); // DEVICE_INFO v1.17.1, 1.17 co
 const sw = createWorldFromScenario(await loadScenario('examples/scenarios/repeater-admin.yaml')); // build only
 await sw.play({ settle: '2s' });
 const handle = await serve({ scenario: 'examples/scenarios/busy-channel.yaml', tcp: 0, ws: 0 }); // what the CLI runs
+```
+
+To test a client against firmware that lacks a command, pass `withoutCommands(profile, types)`. The radio answers those commands `ERR UNSUPPORTED_CMD` and logs no warning, as firmware does. The other commands come from the profile itself, so `'fw-1.18'` keeps `RUN_CLI_COMMAND` and `'fw-1.17'` does not gain it. `FW_1_18_COMMANDS` and `FW_1_17_COMMANDS` are the full sets.
+
+```ts
+import { createWorld, withoutCommands } from '@andyshinn/meshcore-mock-radio';
+
+const noStats = createWorld({ profile: withoutCommands('fw-1.18', ['GET_STATS']) }); // id 'fw-1.18-GET_STATS'
+// firmware before v1.12.0 had no auto-add config: GET/SET_AUTOADD_CONFIG → ERR, manual add keeps adverts out
+const pre112 = createWorld({ profile: withoutCommands('fw-1.18', ['GET_AUTOADD_CONFIG', 'SET_AUTOADD_CONFIG']) });
+pre112.radio({ prefs: { manualAddContacts: 1 } });
 ```
 
 Scenario files are validated against `@andyshinn/meshcore-mock-radio/scenario.schema.json`. Add `# yaml-language-server: $schema=…` to a file for editor completion. Every validation issue names its line and column.
