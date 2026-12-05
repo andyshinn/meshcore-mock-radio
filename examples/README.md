@@ -2,7 +2,7 @@
 
 | Example | Shows |
 |---|---|
-| [`quick-start/`](quick-start) | The README quick start (Vitest + meshcore-ts on fake timers; the same world without a test runner; `knows` vs `hears`), run as a test |
+| [`quick-start/`](quick-start) | The README quick start (Vitest + meshcore-ts on fake timers; the same world without a test runner; `knows` vs `hears`; `forgets`), run as a test |
 | [`vitest-meshcore-ts/`](vitest-meshcore-ts) | Vitest fixtures + matchers driving a meshcore-ts `MeshCoreSession` through `radio.connectInProcess()` on Vitest fake timers (handshake, inbound and outbound DM) |
 | [`meshcorejs/`](meshcorejs) | A meshcore.js `TCPConnection` against the mock's TCP listener |
 | [`cli-serve/`](cli-serve) | `npx meshcore-mock-radio serve` with a YAML scenario for manual testing against a real client, plus the Vitest global setup and the Playwright fixture that run the same server |

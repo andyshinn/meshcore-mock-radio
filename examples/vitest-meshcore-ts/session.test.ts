@@ -12,11 +12,8 @@ import { MeshCoreSession } from '@andyshinn/meshcore-ts';
 import { createMockRadioTest, expect } from '../../src/integrations/vitest.js';
 import { toHex } from '../../src/util/bytes.js';
 
-const test = createMockRadioTest({
-  seed: 42,
-  clock: 'vitest',
-  fakeTimers: { now: Date.UTC(2026, 0, 1), toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] },
-});
+// Fake time starts at 2026-01-01 (`world: { clockOptions: { startTime } }` to change it), so timestamps repeat.
+const test = createMockRadioTest({ seed: 42, clock: 'vitest' });
 
 test('handshake, inbound DM and outbound DM', async ({ world, radio, transport }) => {
   // The mesh: radio (Base) —— Hilltop (repeater) —— Alice (companion).
