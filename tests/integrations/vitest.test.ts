@@ -6,7 +6,8 @@
 import { beforeEach, describe, expectTypeOf, vi } from 'vitest';
 import { DEFAULT_VIRTUAL_START_TIME } from '../../src/clock/index.js';
 import { decodeFrame, encodeCommand } from '../../src/codec/index.js';
-import { toHaveReceivedCommand, toHaveSentOnAir } from '../../src/integrations/matchers.js';
+import { ERR_CODE } from '../../src/constants/companion.js';
+import { toHaveReceivedCommand, toHaveResponded, toHaveSentOnAir } from '../../src/integrations/matchers.js';
 import { formatTranscript } from '../../src/integrations/transcript.js';
 import {
   createMockRadioTest,
@@ -334,6 +335,9 @@ describe('matchers', () => {
     expect(() => expect(radio).not.toHavePushed('MSG_WAITING', undefined, { since: 'mark' })).toThrowError(
       /^toHavePushed: since: 'mark' but radio "Base" has no mark/,
     );
+    expect(() => expect(radio).toHaveResponded('OK', undefined, { since: 'mark' })).toThrowError(
+      new TypeError(`toHaveResponded: since: 'mark' but radio "Base" has no mark; call radio.frameLog.mark() first`),
+    );
     // ExpectOptions.since values are not matcher windows
     // @ts-expect-error 'now' belongs to ExpectOptions.since
     expect(() => expect(radio).toHavePushed('MSG_WAITING', undefined, { since: 'now' })).toThrowError(
@@ -343,6 +347,64 @@ describe('matchers', () => {
     expect(() =>
       toHaveReceivedCommand({ id: 'x', name: 'X', frames: [] }, 'APP_START', undefined, false, { since: 'mark' }),
     ).toThrowError(/has no mark/);
+  });
+
+  test('toHaveResponded: responses only, partial on the decoded frame', async ({ world, radio, transport }) => {
+    const alice = world.companion({ name: 'Alice' });
+    world.link(radio, alice, { snr: 8, rssi: -80 });
+    radio.knows(alice);
+    alice.knows(radio);
+    await transport.send(encodeCommand({ type: 'APP_START', appName: 't' }));
+    await transport.send(encodeCommand({ type: 'GET_CHANNEL', channelIdx: 200 }));
+    alice.dm(radio, 'hello');
+    await world.advance('2s');
+
+    expect(radio).toHaveResponded('SELF_INFO');
+    expect(radio).toHaveResponded('ERR', { errCode: ERR_CODE.NOT_FOUND });
+    expect(radio).toHaveResponded('ERR', (f) => f.errCode === ERR_CODE.NOT_FOUND);
+    expect(radio).not.toHaveResponded('ERR', { errCode: ERR_CODE.BAD_STATE });
+    expect(radio).not.toHaveResponded('OK');
+    // The MSG_WAITING push is in the log but is not a response.
+    expect(radio).toHavePushed('MSG_WAITING');
+    expect(() => expect(radio).toHaveResponded('OK')).toThrowError(
+      'expected radio "Base" to have responded OK, but there were no OK responses.\nResponses sent: SELF_INFO ×1, ERR ×1',
+    );
+    expect(() => expect(radio).toHaveResponded('ERR', { errCode: ERR_CODE.BAD_STATE })).toThrowError(
+      /expected radio "Base" to have responded ERR matching \{"errCode":4\}, but none of the 1 ERR responses matched:\n {2}#\d+ /,
+    );
+    expect(() => expect(radio).not.toHaveResponded('ERR')).toThrowError(
+      /expected radio "Base" not to have responded ERR, but 1 did:\n {2}#\d+ /,
+    );
+  });
+
+  test('toHaveResponded since: only responses after the mark', async ({ radio, transport }) => {
+    await transport.send(encodeCommand({ type: 'APP_START', appName: 't' }));
+    await transport.send(encodeCommand({ type: 'GET_CHANNEL', channelIdx: 200 }));
+    const handshake = radio.frameLog.mark('handshake');
+    await transport.send(encodeCommand({ type: 'GET_CHANNEL', channelIdx: 0 }));
+
+    // default 'start': the handshake replies count
+    expect(radio).toHaveResponded('SELF_INFO');
+    expect(radio).toHaveResponded('ERR', { errCode: ERR_CODE.NOT_FOUND });
+    expect(radio).not.toHaveResponded('SELF_INFO', undefined, { since: 'mark' });
+    expect(radio).not.toHaveResponded('ERR', undefined, { since: 'mark' });
+    expect(radio).toHaveResponded('CHANNEL_INFO', { channelIdx: 0 }, { since: 'mark' });
+    expect(radio).toHaveResponded('CHANNEL_INFO', undefined, { since: handshake });
+
+    expect(() => expect(radio).toHaveResponded('ERR', { errCode: ERR_CODE.NOT_FOUND }, { since: 'mark' })).toThrowError(
+      'expected radio "Base" to have responded ERR matching {"errCode":2} after mark "handshake", but there were no ' +
+        'ERR responses.\nResponses sent after mark "handshake": CHANNEL_INFO ×1\n' +
+        '(1 earlier ERR responses before the mark not checked)',
+    );
+    expect(() => expect(radio).not.toHaveResponded('CHANNEL_INFO', undefined, { since: handshake })).toThrowError(
+      /^expected radio "Base" not to have responded CHANNEL_INFO after mark "handshake", but 1 did:\n {2}#\d+ /,
+    );
+
+    // a later mark: `'mark'` follows it
+    radio.frameLog.mark();
+    await transport.send(encodeCommand({ type: 'GET_CHANNEL', channelIdx: 201 }));
+    expect(radio).not.toHaveResponded('CHANNEL_INFO', undefined, { since: 'mark' });
+    expect(radio).toHaveResponded('ERR', { errCode: ERR_CODE.NOT_FOUND }, { since: 'mark' });
   });
 
   test('since passed as the second argument throws instead of matching as a partial', async ({ radio, transport }) => {
@@ -359,6 +421,9 @@ describe('matchers', () => {
     );
     expect(() => expect(radio).toHavePushed('MSG_WAITING', { since: mark } as never)).toThrowError(
       /^toHavePushed: \{ since \} looks like options; pass them as the third argument/,
+    );
+    expect(() => expect(radio).not.toHaveResponded('ERR', { since: 'mark' } as never)).toThrowError(
+      /^toHaveResponded: \{ since \} looks like options; pass them as the third argument/,
     );
     // a real `since` field still matches as a partial
     expect(radio).toHaveReceivedCommand('GET_CONTACTS', { since: 5 });
@@ -419,6 +484,11 @@ describe('matchers', () => {
     expect(() => expect(radio).toHaveReceivedCommand('NOPE')).toThrowError(/unknown command name "NOPE"/);
     // @ts-expect-error a response, not a push
     expect(() => expect(radio).toHavePushed('SELF_INFO')).toThrowError(/"SELF_INFO" is not a push/);
+    expect(() => expect(world).toHaveResponded('OK')).toThrowError(
+      /toHaveResponded: expected a MockRadio .* received a World/,
+    );
+    // @ts-expect-error a push, not a response
+    expect(() => expect(radio).toHaveResponded('MSG_WAITING')).toThrowError(/"MSG_WAITING" is not a response/);
     // @ts-expect-error not a payload type
     expect(() => expect(world).toHaveSentOnAir('NOPE')).toThrowError(/unknown payload type "NOPE"/);
     expect(() => expect({}).toHaveSentOnAir('ADVERT')).toThrowError(/expected a World or a node/);
@@ -427,7 +497,12 @@ describe('matchers', () => {
   test('installMatchers is idempotent; implementations are exported', () => {
     installMatchers();
     installMatchers();
-    expect(Object.keys(meshcoreMatchers).sort()).toEqual(['toHavePushed', 'toHaveReceivedCommand', 'toHaveSentOnAir']);
+    expect(Object.keys(meshcoreMatchers).sort()).toEqual([
+      'toHavePushed',
+      'toHaveReceivedCommand',
+      'toHaveResponded',
+      'toHaveSentOnAir',
+    ]);
   });
 
   test('runner-agnostic bodies return { pass, message }', ({ world, radio }) => {
@@ -437,6 +512,11 @@ describe('matchers', () => {
     const o = toHaveSentOnAir(world, 'ADVERT', undefined, true);
     expect(o.pass).toBe(false);
     expect(o.message()).toContain('expected world not to have sent ADVERT on air');
+    const resp = toHaveResponded(radio, 'ERR', { errCode: ERR_CODE.NOT_FOUND });
+    expect(resp.pass).toBe(false);
+    expect(resp.message()).toBe(
+      'expected radio "Base" to have responded ERR matching {"errCode":2}, but there were no ERR responses.\nResponses sent: none',
+    );
   });
 
   test('typing: matcher arguments are checked against the command / push / OnAirEntry types', ({ radio, world }) => {
@@ -452,6 +532,15 @@ describe('matchers', () => {
       expect(radio).toHavePushed('LOGIN_SUCCESS', { permissions: 3 });
       // @ts-expect-error no such field on LOGIN_SUCCESS
       expect(radio).toHavePushed('LOGIN_SUCCESS', { nope: 3 });
+      expect(radio).toHaveResponded('ERR', { errCode: ERR_CODE.NOT_FOUND });
+      expect(radio).toHaveResponded('CURR_TIME', (f) => f.epochSecs > 0);
+      // @ts-expect-error `errCode` is a number
+      expect(radio).toHaveResponded('ERR', { errCode: 'NOT_FOUND' });
+      // @ts-expect-error no such field on OK
+      expect(radio).toHaveResponded('OK', { errCode: 2 });
+      expect(radio).toHaveResponded('ERR', undefined, { since: 'mark' });
+      // @ts-expect-error `since` takes 'start' | 'mark' | FrameLogMark
+      expect(radio).toHaveResponded('ERR', undefined, { since: 'now' });
       expect(world).toHaveSentOnAir('TXT_MSG', { routeType: 'FLOOD' });
       expect(radio).toHaveReceivedCommand('GET_CONTACTS', undefined, { since: radio.frameLog.mark() });
       expect(radio).toHavePushed('MSG_WAITING', undefined, { since: 'start' });

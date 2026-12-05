@@ -413,9 +413,10 @@ The core stays runner-agnostic; thin adapters ship as subpath exports.
   - `test.extend` fixtures: `world`, `radio`, `transport`, torn down after
     each test, so tests read `test('…', async ({ radio, world }) => …)`.
   - `expect.extend` matchers: `toHaveReceivedCommand(name, partial?, opts?)`,
-    `toHavePushed(name, partial?, opts?)`, `toHaveSentOnAir(payloadType, partial?)`.
-    `opts.since` (`'start'` default, `'mark'`, or a `FrameLogMark`) limits the
-    radio matchers to the frames after a `radio.frameLog.mark()`.
+    `toHavePushed(name, partial?, opts?)`, `toHaveResponded(name, partial?, opts?)`,
+    `toHaveSentOnAir(payloadType, partial?)`. `opts.since` (`'start'` default,
+    `'mark'`, or a `FrameLogMark`) limits the radio matchers to the frames after a
+    `radio.frameLog.mark()`.
   - `onTestFailed` hook that attaches the decoded frame log and on-air log to
     the failure, which turns "timed out" into a readable transcript. Repeated
     command / response runs (a 40-slot `GET_CHANNEL` sweep) collapse to one

@@ -625,7 +625,7 @@ interface MockRadioFixtures { mockRadioOptions; world: World; radio: MockRadio; 
 createMockRadioTest(defaults?): TestAPI<MockRadioFixtures>;   const test = createMockRadioTest();
 interface LogMatcherOptions { since?: 'start' /* default */ | 'mark' | FrameLogMark }
 interface MeshcoreMatchers<R> { toHaveReceivedCommand(type, match?, opts?: LogMatcherOptions);
-  toHavePushed(type, match?, opts?: LogMatcherOptions);
+  toHavePushed(type, match?, opts?: LogMatcherOptions); toHaveResponded(type, match?, opts?: LogMatcherOptions);
   toHaveSentOnAir(payloadType, match?) }   // augment vitest `Matchers` (Vitest 5 type params)
 const meshcoreMatchers; installMatchers(): void;
 createGlobalSetup(scenarioPath, opts?): (project: GlobalSetupProject) => Promise<() => Promise<void>>;

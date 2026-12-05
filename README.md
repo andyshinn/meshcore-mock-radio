@@ -75,7 +75,7 @@ test('my client receives a DM', async ({ world, radio, transport }) => {
 });
 ```
 
-If it fails, the error carries a transcript: every companion frame decoded, every packet on air, every warning. More matchers, fixtures and options: [`/vitest`](src/integrations/vitest.ts).
+If it fails, the error carries a transcript: every companion frame decoded, every packet on air, every warning. To assert on a command's reply, use `expect(radio).toHaveResponded('ERR', { errCode: ERR_CODE.NOT_FOUND })` (add `{ since: 'mark' }` as a third argument to check only the replies after `radio.frameLog.mark()`, see below). More matchers, fixtures and options: [`/vitest`](src/integrations/vitest.ts).
 
 Byte fields the radio decodes from your client's commands (`radio.frames`, `radio.state.sendScope`, `radio.state.prefs.defaultScope.key`, …) are plain `Uint8Array`s even when the client sends Node `Buffer`s, so `expect(radio.state.sendScope).toEqual(hashtagKey('#portland'))` works.
 
@@ -97,7 +97,7 @@ Every hidden frame is announced with a `… ` line that says what was hidden and
 
 With `world: { strict: true }`, a warning (`mock: not implemented: …`, a dropped frame) throws `StrictModeError` where it is raised. For a bad client frame that is the client's write, and a client that catches and logs its write errors would swallow it. So in a strict world the fixture also fails the test afterwards if `world.warnings` is not empty, listing each warning. Set `failOnWarnings: false` (in `createMockRadioTest({ … })` or `test.override({ mockRadioOptions: { … } })`) for a test that provokes a warning on purpose and asserts `world.warnings` itself, or `failOnWarnings: true` to check a non-strict world too.
 
-`toHaveReceivedCommand` and `toHavePushed` check the whole frame log by default. Marks work there too: to check only what happened after the client's handshake, pass `since` as a third argument: `'mark'` for the latest mark, or a mark returned by that radio's `radio.frameLog.mark()`. `radio.frameLog.since(mark?)` returns those entries, for checks a matcher cannot express, such as order.
+`toHaveReceivedCommand`, `toHavePushed` and `toHaveResponded` check the whole frame log by default. Marks work there too: to check only what happened after the client's handshake, pass `since` as a third argument: `'mark'` for the latest mark, or a mark returned by that radio's `radio.frameLog.mark()`. `radio.frameLog.since(mark?)` returns those entries, for checks a matcher cannot express, such as order.
 
 ```ts
 radio.frameLog.mark('handshake done');
