@@ -513,7 +513,7 @@ response frame (not push) the radio writes to that connection goes out as `write
 frame log entry carries `fault`; a dropped reply's connection is also in `dropped`, like any fault drop. The
 transport drops it (without consuming `dropNext`) or adds the `delay` to the connection's own, through the same
 ordered delivery queue. One-shot; `reset()` disarms; `replyTo` returns a disarm function. A throwing `where` is a
-radio warning and the reply is not faulted.
+radio warning, the reply is not faulted, and that fault is disarmed (it warns once).
 
 ### 4.6 WebSocket (M3)
 
