@@ -107,6 +107,7 @@ describe('serve', () => {
     expect(status).toContain('clients: -');
     expect(status).toContain('scenario: serve-basic step 2/2 finished');
     expect(status).toMatch(/clock: virtual \d{4}-\d\d-\d\dT/);
+    expect(status).toMatch(/on-air: \d+ {2}delivered: \d+ {2}warnings: \d+/);
     expect(await h.exec('frames')).toBe('(no frames)');
     expect(await h.exec('help')).toContain('dm <from> "<text>" [to <node>]');
     expect(await h.exec('')).toBe('');
@@ -404,12 +405,16 @@ describe('serve: stdin end and errors', () => {
     }
   });
 
-  it('retain bounds frameLog / onAir / warnings; on-air seq keeps counting', async () => {
+  it('retain bounds frameLog / onAir / delivered / warnings; on-air seq keeps counting', async () => {
     const { h } = await start({ ws: undefined, retain: 5, log: { warnings: false } });
     await h.run.done;
     for (let i = 0; i < 80; i++) await h.exec('advert alice zerohop');
+    await h.exec('wait 1s'); // deliver all 80 copies to hill
     for (let i = 0; i < 80; i++) h.world.warn('test', `w${i}`);
     expect(h.world.onAir.length).toBeLessThanOrEqual(5 + 64);
+    expect(h.world.delivered.length).toBeGreaterThanOrEqual(5);
+    expect(h.world.delivered.length).toBeLessThanOrEqual(5 + 64);
+    expect(h.world.delivered.at(-1)?.entry.seq).toBe(80);
     expect(h.world.warnings.length).toBeLessThanOrEqual(5 + 64);
     expect(h.world.warnings.at(-1)?.message).toBe('w79');
     const seqs = h.world.onAir.map((e) => e.seq);

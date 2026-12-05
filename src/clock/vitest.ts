@@ -7,6 +7,9 @@ import type { Clock, Duration, TimerHandle } from './types.js';
  */
 export type VitestAdvancer = (ms: number) => unknown;
 
+/** Sets the shared fake `Date.now()` to `ms` (epoch ms). With Vitest this is `(ms) => vi.setSystemTime(ms)`. */
+export type VitestSystemTimeSetter = (ms: number) => unknown;
+
 export interface VitestClockOptions {
   /**
    * How `advance(by)` moves time. Pass `(ms) => vi.advanceTimersByTimeAsync(ms)`
@@ -15,6 +18,14 @@ export interface VitestClockOptions {
    * time with `vi.advanceTimersByTime*` directly.
    */
   advance?: VitestAdvancer;
+  /**
+   * Fake time to start at, in epoch ms. The constructor passes it to {@link setSystemTime}, so construct the clock
+   * after `vi.useFakeTimers()`. Without a `setSystemTime` hook the constructor throws rather than ignore it. (The
+   * `/vitest` fixture handles `startTime` itself: it is `vi.useFakeTimers`'s `now`.)
+   */
+  startTime?: number;
+  /** How the constructor applies {@link startTime}. Pass `(ms) => vi.setSystemTime(ms)`. */
+  setSystemTime?: VitestSystemTimeSetter;
 }
 
 /**
@@ -42,6 +53,14 @@ export class VitestClock implements Clock {
 
   constructor(opts: VitestClockOptions = {}) {
     this.advancer = opts.advance;
+    if (opts.startTime !== undefined) {
+      if (!opts.setSystemTime) {
+        throw new TypeError(
+          'VitestClock: startTime needs a setSystemTime hook to move fake time; construct with { startTime, setSystemTime: (ms) => vi.setSystemTime(ms) }',
+        );
+      }
+      opts.setSystemTime(opts.startTime);
+    }
   }
 
   now(): number {

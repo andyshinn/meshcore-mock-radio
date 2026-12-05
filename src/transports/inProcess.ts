@@ -30,9 +30,12 @@ const NOT_CONNECTED = 'in-process transport: not connected';
  *   discard oversize writes before they reach handleCmdFrame (upstream src/helpers/esp32/SerialBLEInterface.cpp:118-119,
  *   src/helpers/nrf52/SerialBLEInterface.cpp:387-393 @ companion-v1.18.0); either way `send` still resolves.
  *   A frame dropped by `faults.dropNextIn` goes to `link.handleDroppedFrame` (logged, never dispatched) instead.
- *   Otherwise calls `link.handleFrame(bytes.slice(), conn)` and resolves after it resolves AND after every frame
+ *   Otherwise calls `link.handleFrame(frame, conn)` and resolves after it resolves AND after every frame
  *   written meanwhile (without `delay`) has been handed to `onData` — so `await t.send(x)` returns with the replies
- *   already delivered. Sends are processed one at a time in call order, even when not awaited.
+ *   already delivered. Sends are processed one at a time in call order, even when not awaited. `frame` (also the
+ *   oversize warning's `bytes`) is a plain `Uint8Array` copy taken when `send` is called, whatever subclass the
+ *   client passed (a Node `Buffer`'s own `slice()` is a `Buffer` view), so later changes to the caller's array
+ *   never reach the radio.
  * - Radio → client frames are delivered in FIFO order via `queueMicrotask` (never synchronously inside
  *   `ClientConnection.write`), each as its own `Uint8Array` copy. With `faults.delay` they are delivered
  *   via `link.clock.setTimeout`, still FIFO (an undelayed frame waits behind a delayed one). Frames written
@@ -78,7 +81,7 @@ export class InProcessTransport implements Transport {
 
   send(bytes: Uint8Array): Promise<void> {
     if (this.state !== 'connected') return Promise.reject(new Error(NOT_CONNECTED));
-    const frame = bytes.slice();
+    const frame = new Uint8Array(bytes); // a plain copy even for a Buffer (whose `slice()` is a Buffer view)
     const run = async (): Promise<void> => {
       if (!this.isOpen) throw new Error(NOT_CONNECTED);
       if (takeDrop(this.faults, 'dropNextIn')) {

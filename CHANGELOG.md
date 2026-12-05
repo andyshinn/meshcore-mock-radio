@@ -17,6 +17,108 @@ All notable changes to this project are documented here. The format follows
   `(delayed by fault: …)`.
   On a TCP / WebSocket listener it applies to any of the listener's connections. `ClientConnection.write` takes an
   optional `ReplyFault`, and `ClientConnection` has an optional `takeReplyFault(command)` the radio calls.
+- `world.advanceUntil(condition | promise, { timeout?, step?, what? })`
+  ([#29](https://github.com/andyshinn/meshcore-mock-radio/issues/29)): moves the world clock in steps (default 25 ms)
+  until a condition holds or a promise settles, so a test can await `radio.expectCommand`, `waitForPush`,
+  `waitForFrame` or a client call on the `'vitest'` and `'virtual'` clocks without picking a fixed duration. The
+  promise form resolves or rejects with the promise's own value or error. After `timeout` of clock time (default
+  5000 ms, like `ExpectOptions.timeout`) it rejects with an `ExpectationError` naming `what`. Works on every clock
+  kind; on the real clock it waits in real time. Exports `AdvanceUntilOptions` and `DEFAULT_ADVANCE_STEP_MS`. The
+  quick start and the meshcore-ts example use it in place of fixed or hand-written waits.
+- `expect(radio).toHaveResponded(name, partial?, opts?)` Vitest matcher: asserts that the radio sent a response frame
+  (code < 0x80: `OK`, `ERR`, `SENT`, `CURR_TIME`, …) of that name, e.g.
+  `toHaveResponded('ERR', { errCode: ERR_CODE.NOT_FOUND })`. Like `toHavePushed`, but for the response half of the
+  frame log. `.not` works, and a failure lists the responses of that type (or counts the responses seen). A push
+  name throws a `TypeError`. Takes the same third `{ since }` argument (`LogMatcherOptions`) as `toHavePushed`, so
+  `toHaveResponded('ERR', { errCode }, { since: 'mark' })` checks only the responses sent after the latest
+  `radio.frameLog.mark()`. New `ResponseType` type (response names that have a codec), the counterpart of
+  `PushType` ([#34](https://github.com/andyshinn/meshcore-mock-radio/issues/34)).
+- `world.delivered`: every copy that reached a node, oldest first (the `DeliveryEvent`s that `'deliver'` emits; drops
+  are not included). `serve` bounds it with `retain` like `world.onAir`
+  ([#35](https://github.com/andyshinn/meshcore-mock-radio/issues/35)).
+- `toHaveHeard(payloadType, match?)` matcher in `/vitest`: `expect(hill).toHaveHeard('ADVERT', { from: radio.id })`,
+  `expect(farNode).not.toHaveHeard('ADVERT')`. It filters `world.delivered` by receiver, as `toHaveSentOnAir` filters
+  `world.onAir` by sender, so tests no longer need a `'deliver'` listener set up before the traffic. A partial
+  matches the copy's `OnAirEntry`; a predicate gets the whole `DeliveryEvent` (`snr`, `rssi`, delivery `at`)
+  ([#35](https://github.com/andyshinn/meshcore-mock-radio/issues/35)).
+- `withoutCommands(profile, types)`: a copy of a profile (name or object) whose firmware lacks `types`, so the radio
+  answers them ERR UNSUPPORTED_CMD with no warning. The remaining commands come from the profile itself, so
+  `withoutCommands('fw-1.18', ['GET_STATS'])` keeps `RUN_CLI_COMMAND`. The id gets a suffix per removed command
+  (`'fw-1.18-GET_STATS'`), and an unknown command name throws. `FW_1_18_COMMANDS` is exported as the full fw-1.18
+  set; `FW_1_18_PROFILE.commands` stays undefined ([#39](https://github.com/andyshinn/meshcore-mock-radio/issues/39)).
+- `radio.forgets(...nodes)`: removes contacts as if another client had sent `REMOVE_CONTACT` for each one
+  (`state.removeContact`, so the reserved-slot shift is modelled), with no frames, as on firmware. A node that is not
+  stored is skipped; an unknown node or the radio itself throws, like `knows()`
+  ([#37](https://github.com/andyshinn/meshcore-mock-radio/issues/37)).
+- `TranscriptOptions.at`: the time printed in the transcript header (default `world.clock.now()`), so a direct
+  `formatTranscript(world, { at })` call can stamp it with a chosen time
+  ([#31](https://github.com/andyshinn/meshcore-mock-radio/issues/31)).
+- `VitestClockOptions.startTime` and a `setSystemTime` hook (`(ms) => vi.setSystemTime(ms)`), which
+  `createClock('vitest', …)` passes through. The constructor applies `startTime` through the hook
+  ([#30](https://github.com/andyshinn/meshcore-mock-radio/issues/30)).
+- `failOnWarnings` in the Vitest fixture options (`MockRadioTestOptions`): after the test, fail it if
+  `world.warnings` is not empty, listing each warning. It defaults to `world.strict`, so a strict-mode warning
+  fails the test even when the client swallowed the `StrictModeError` (a rejected write it caught and logged, or a
+  TCP socket it reconnected). Set `false` for a test that provokes a warning on purpose and asserts
+  `world.warnings` itself, or `true` to check a non-strict world. A test that already failed keeps its own error
+  ([#32](https://github.com/andyshinn/meshcore-mock-radio/issues/32)).
+- `since` option on `toHaveReceivedCommand` and `toHavePushed`, as a third argument (`LogMatcherOptions`, exported
+  from `/vitest`): `'start'` (default, the whole log), `'mark'` (only frames after the radio's latest
+  `radio.frameLog.mark()`) or a mark object. `expect(radio).not.toHaveReceivedCommand('GET_CONTACTS', undefined,
+  { since: 'mark' })` now ignores handshake traffic. Failure messages name the window and count the matching frames
+  before it. `since: 'mark'` with no mark set throws a `TypeError`
+  ([#33](https://github.com/andyshinn/meshcore-mock-radio/issues/33)).
+- `frameLog.ofType(type, dir?)` is typed by name, like `waitForFrame` and `expectCommand`: a frame name returns
+  `LoggedFrame<FrameOf<K>>[]` and a command name (meshcore-ts aliases included) `LoggedFrame<CommandOfName<N>>[]`,
+  so `ofType('SENT')[0]?.frame.expectedAck` needs no cast. `LoggedFrame<F>` is exported. A plain `string` still
+  returns `FrameLogEntry[]` ([#36](https://github.com/andyshinn/meshcore-mock-radio/issues/36)).
+- Frames a transport fault dropped are marked in the frame log
+  ([#28](https://github.com/andyshinn/meshcore-mock-radio/issues/28)). `FrameLogEntry.dropped` lists the connection
+  ids (a subset of `conns`) that never got the frame, and its frame log / transcript line ends in
+  ` (dropped by fault: in-process-1)`.
+  - Outgoing frames dropped by `faults.dropNext` or a `faults.replyTo` drop, and delayed frames (`faults.delay` or a
+    `replyTo` delay) thrown away by a disconnect, marked when the discard happens. A `replyTo` delay shows as
+    `(delayed by fault: 7s)` in the same marker. A push written to two clients and dropped on one lists only that one.
+  - Commands dropped by `faults.dropNextIn` are now logged as an `in` entry, decoded as usual, with `dropped`. The
+    radio still never handles them.
+  - `toHavePushed` skips a push that no connection got, and `toHaveReceivedCommand` and `expectCommand` skip dropped
+    commands. When nothing matches, the failure message counts the dropped frames of that type
+    (`Dropped by fault: ADVERT ×1`).
+  - Transports report drops through an optional `onDropped` callback, the new third argument of
+    `ClientConnection.write` (after `fault`), and an optional `RadioLink.handleDroppedFrame(bytes, conn)`.
+
+### Changed
+
+- **`clock: 'vitest'` fixtures start fake time at a fixed instant**
+  ([#30](https://github.com/andyshinn/meshcore-mock-radio/issues/30)). When the fixture installs fake timers it
+  passes `now: world.clockOptions.startTime ?? DEFAULT_VIRTUAL_START_TIME` (2026-01-01, the virtual clock's start),
+  so frame-log, on-air and transcript timestamps, advert timestamps and RTC readings repeat from run to run. An
+  explicit `fakeTimers.now` still wins. When fake timers are already on, a given `startTime` is applied with
+  `vi.setSystemTime`. Tests that expected fake time to start at the real wall clock now start at 2026-01-01; pass
+  `fakeTimers: { ...DEFAULT_FAKE_TIMERS, now: Date.now() }` for the old behaviour.
+- `frameLog.ofType` resolves meshcore-ts command aliases (`ofType('SEND_CHAN_TXT_MSG')` used to return nothing) and
+  leaves out pre-encoded outbound frames that did not decode (logged under their code's name with
+  `frame: undefined`); they are still in `entries` ([#36](https://github.com/andyshinn/meshcore-mock-radio/issues/36)).
+
+### Fixed
+
+- With `clock: 'vitest'`, the failure transcript header showed the real time at teardown above frames stamped in
+  fake time: `onTestFailed` runs after the fixture has restored real timers. The fixture now stamps the header with
+  the world time when the test and its `afterEach` hooks ended. If the test's own `afterEach` already restored real
+  timers (`fakeTimers: false`), it uses the newest time the world logged
+  ([#31](https://github.com/andyshinn/meshcore-mock-radio/issues/31)).
+- Client frames are copied into plain `Uint8Array`s, so the bytes the radio decodes are never Node `Buffer`s. A client
+  that sends `Buffer`s over the in-process transport (meshcore-ts does) used to get `Buffer`s back in `radio.frames`,
+  `radio.state.sendScope`, `radio.state.prefs.defaultScope.key` and the other byte fields of decoded commands, and
+  Vitest's `toEqual` / `toMatchObject` against a `Uint8Array` (e.g. `hashtagKey('#portland')`) failed on the
+  constructor. The copy is also taken when `send` / `handleFrame` is called, not later: a `Buffer`'s `slice()` is a
+  view, so changing the client's buffer after `send` used to change what the radio read
+  ([#38](https://github.com/andyshinn/meshcore-mock-radio/issues/38)).
+
+## [0.1.2] - 2026-11-29
+
+### Added
+
 - `relays` on `ReceivedText` and `ReceivedChannelText` (companion `messages` / `channelMessages` and their events):
   how many relays the accepted copy actually crossed, whatever its route. With several routes to the receiver it
   describes the copy that was accepted. Also on `OnAirEntry` (`world.onAir`, so `toHaveSentOnAir` can match it) and,
@@ -58,6 +160,7 @@ All notable changes to this project are documented here. The format follows
   `== mark "…" ==` divider line.
 - `TranscriptOptions.omit`: frame type names and/or predicates to leave out of the frame logs, with a note that
   counts what was left out by type.
+- `radio.frameLog.since(mark?)`: the entries after a mark (the latest one by default), e.g. to check their order.
 - `TranscriptOptions.collapse` (default `true`) and `formatFrameLogLines(log, opts)` / `formatFrameLogMark` from
   `/vitest`.
 - Raw name bytes alongside the decoded strings, set only when the bytes are not valid UTF-8: `nameBytes` on
@@ -66,23 +169,11 @@ All notable changes to this project are documented here. The format follows
   `replyBytes` on `CliReplyFrame`; `nameBytes` on the `ContactEntry`, `ChannelEntry` and `AdvertPathEntry` state
   records and `RadioPrefs.nodeNameBytes`. Encoders write the bytes instead of the string, like `textBytes`.
 
-- Frames a transport fault dropped are marked in the frame log
-  ([#28](https://github.com/andyshinn/meshcore-mock-radio/issues/28)). `FrameLogEntry.dropped` lists the connection
-  ids (a subset of `conns`) that never got the frame, and its frame log / transcript line ends in
-  ` (dropped by fault: in-process-1)`.
-  - Outgoing frames dropped by `faults.dropNext` or a `faults.replyTo` drop, and delayed frames (`faults.delay` or a
-    `replyTo` delay) thrown away by a disconnect, marked when the discard happens. A `replyTo` delay shows as
-    `(delayed by fault: 7s)` in the same marker. A push written to two clients and dropped on one lists only that one.
-  - Commands dropped by `faults.dropNextIn` are now logged as an `in` entry, decoded as usual, with `dropped`. The
-    radio still never handles them.
-  - `toHavePushed` skips a push that no connection got, and `toHaveReceivedCommand` and `expectCommand` skip dropped
-    commands. When nothing matches, the failure message counts the dropped frames of that type
-    (`Dropped by fault: ADVERT ×1`).
-  - Transports report drops through an optional `onDropped` callback, the new third argument of
-    `ClientConnection.write` (after `fault`), and an optional `RadioLink.handleDroppedFrame(bytes, conn)`.
-
 ### Changed
 
+- `clockOptions.startTime` with `clock: 'vitest'` is no longer silently ignored: `createClock('vitest', { startTime })`
+  without a `setSystemTime` hook throws a `TypeError`, and the fixture throws for `startTime` with
+  `fakeTimers: false` while fake timers are off.
 - `handleLoginReq(ctx, req, send)` hands the login reply to a callback instead of returning it, since a late
   `loginHook` decision replies later. `executeCli` returns `{ command, reply, delayMs }` (or a promise of it for an
   async override). `rpt.cli()` throws a `TypeError` when an override returns a promise; use `rpt.cliAsync()`.
@@ -139,6 +230,21 @@ All notable changes to this project are documented here. The format follows
   nothing (§5.2 said it refreshes the login). Fixed stale `Mesh.cpp` line citations, and noted on the sensor advert that
   an unset location is omitted where firmware sends 0,0 (the repeater already documented this).
 
+## [0.1.1] - 2026-11-29
+
+No library changes since 0.1.0. This is the first release published from CI through npm trusted publishing (OIDC),
+with a provenance attestation.
+
+### Fixed
+
+- CI: the post-release job that bumps `main` to the next `-dev.0` version no longer fails pnpm's clean-tree check
+  after its first `pnpm version` call.
+
+### Documentation
+
+- README: release steps (changelog, GitHub Release, what CI does, verification, one-time trusted-publisher setup) and
+  a "Vibe Coded" section with AI disclaimers.
+
 ## [0.1.0] - 2026-11-29
 
 First release. MeshCore firmware v1.18.0 is the reference (vendored under docs/firmware, cited `// fw: file:line`).
@@ -194,5 +300,7 @@ First release. MeshCore firmware v1.18.0 is the reference (vendored under docs/f
 
 - CI on Node 22 and 24: lint, typecheck, test, build, pack smoke test and publish dry run; npm publishing from GitHub Releases with provenance.
 
-[Unreleased]: https://github.com/andyshinn/meshcore-mock-radio/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/andyshinn/meshcore-mock-radio/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/andyshinn/meshcore-mock-radio/compare/v0.1.1...v0.1.2
+[0.1.1]: https://github.com/andyshinn/meshcore-mock-radio/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/andyshinn/meshcore-mock-radio/releases/tag/v0.1.0

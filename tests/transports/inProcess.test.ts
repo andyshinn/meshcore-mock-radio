@@ -44,6 +44,16 @@ describe('InProcessTransport', () => {
     expect(rx).toEqual([u8(0x81, 1), u8(0x81, 2, 3)]);
   });
 
+  it('send copies a Buffer into a plain Uint8Array when called; later changes to the Buffer do not reach the link', async () => {
+    const { link, t } = setup();
+    const cmd = Buffer.from([0x01, 0xaa]);
+    const pending = t.send(cmd);
+    cmd[1] = 0; // a Buffer's own slice() is a view, so the copy must not be one
+    await pending;
+    expect(link.handled[0]?.bytes).toEqual(u8(0x01, 0xaa));
+    expect(Buffer.isBuffer(link.handled[0]?.bytes)).toBe(false);
+  });
+
   it('ignores an empty frame: never dispatched, no reply (fw: companion_radio-MyMesh.cpp:2388-2391 `if (len > 0)`)', async () => {
     const { link, t, rx } = setup();
     await t.send(new Uint8Array(0));
