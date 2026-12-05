@@ -13,7 +13,7 @@ export {
   VirtualClock,
   type VirtualClockOptions,
 } from './virtual.js';
-export { type VitestAdvancer, VitestClock, type VitestClockOptions } from './vitest.js';
+export { type VitestAdvancer, VitestClock, type VitestClockOptions, type VitestSystemTimeSetter } from './vitest.js';
 
 export type ClockKind = Clock['kind'];
 
@@ -32,7 +32,7 @@ export function createClock(clock: ClockKind | Clock = 'virtual', opts: CreateCl
     case 'real':
       return new RealClock();
     case 'vitest':
-      return new VitestClock({ advance: opts.advance });
+      return new VitestClock({ advance: opts.advance, startTime: opts.startTime, setSystemTime: opts.setSystemTime });
     default:
       throw new TypeError(`createClock: unknown clock kind "${String(clock)}"`);
   }

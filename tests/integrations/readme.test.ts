@@ -46,6 +46,10 @@ describe('README contacts: knows vs hears', () => {
   it('contains examples/quick-start/hears.test.ts', () => {
     expect(section('Contacts: `knows` vs `hears`')).toContain(snippet('examples/quick-start/hears.test.ts'));
   });
+
+  it('contains examples/quick-start/forgets.test.ts', () => {
+    expect(section('Contacts: `knows` vs `hears`')).toContain(snippet('examples/quick-start/forgets.test.ts'));
+  });
 });
 
 describe('README repeater and sensor admin', () => {

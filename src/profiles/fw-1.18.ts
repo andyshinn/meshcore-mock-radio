@@ -4,6 +4,7 @@
  * Authority: the vendored v1.18.0 sources (docs/firmware/, tag companion-v1.18.0 = repeater-v1.18.0). Every value
  * that differs in fw-1.17 is listed in src/profiles/fw-1.17.ts with both cites.
  */
+import { type CommandType, commandCodecs } from '../codec/index.js';
 import { COMPANION_DEFAULTS, COMPANION_LIMITS } from '../constants/companion.js';
 import { FIRMWARE_VER_LEVEL } from '../constants/packet.js';
 import type { CompanionFeatures, RadioProfile, RepeaterProfile, SensorProfile } from './types.js';
@@ -17,6 +18,12 @@ export const FW_1_18_FEATURES: CompanionFeatures = Object.freeze({
   channelSearchSkipsEmpty: true, // fw: helpers-BaseChatMesh.cpp:396-401
   maxChannelDataLength: COMPANION_LIMITS.MAX_GROUP_DATA_LENGTH, // fw: companion_radio-MyMesh.cpp:1230-1232 (165)
 });
+
+/**
+ * Every command the codec knows: fw-1.18 has them all, up to CMD_RUN_CLI_COMMAND (66, fw: companion_radio-MyMesh.cpp:68).
+ * `FW_1_18_PROFILE.commands` stays undefined (same meaning); this set is the base for `withoutCommands`.
+ */
+export const FW_1_18_COMMANDS: ReadonlySet<CommandType> = new Set([...commandCodecs.values()].map((c) => c.type));
 
 /** simple_repeater @ repeater-v1.18.0. */
 export const FW_1_18_REPEATER: RepeaterProfile = Object.freeze({
