@@ -44,6 +44,16 @@ describe('InProcessTransport', () => {
     expect(rx).toEqual([u8(0x81, 1), u8(0x81, 2, 3)]);
   });
 
+  it('send copies a Buffer into a plain Uint8Array when called; later changes to the Buffer do not reach the link', async () => {
+    const { link, t } = setup();
+    const cmd = Buffer.from([0x01, 0xaa]);
+    const pending = t.send(cmd);
+    cmd[1] = 0; // a Buffer's own slice() is a view, so the copy must not be one
+    await pending;
+    expect(link.handled[0]?.bytes).toEqual(u8(0x01, 0xaa));
+    expect(Buffer.isBuffer(link.handled[0]?.bytes)).toBe(false);
+  });
+
   it('ignores an empty frame: never dispatched, no reply (fw: companion_radio-MyMesh.cpp:2388-2391 `if (len > 0)`)', async () => {
     const { link, t, rx } = setup();
     await t.send(new Uint8Array(0));
@@ -182,6 +192,50 @@ describe('InProcessTransport faults', () => {
     expect(rx).toEqual([u8(0x83), u8(0x92)]);
   });
 
+  it('reports fault drops: dropNextIn → handleDroppedFrame (not handleFrame), dropNext → onDropped at write', async () => {
+    const { link, t, rx } = setup({ faults: { dropNext: 1, dropNextIn: 1 } });
+    await t.send(u8(1, 0xaa));
+    expect(link.handled).toEqual([]);
+    expect(link.droppedIn).toEqual([{ bytes: u8(1, 0xaa), conn: 'in-process-1' }]);
+    const dropped: string[] = [];
+    link.push(u8(0x90), (id) => dropped.push(id));
+    expect(dropped).toEqual(['in-process-1']); // synchronously, inside write
+    link.push(u8(0x91), (id) => dropped.push(id));
+    await Promise.resolve();
+    expect(rx).toEqual([u8(0x91)]);
+    expect(dropped).toEqual(['in-process-1']);
+  });
+
+  it('reports a replyTo drop (without consuming dropNext) and a replyTo-delayed frame a disconnect discards', async () => {
+    const { t, rx } = setup({ faults: { dropNext: 1 } });
+    const dropped: number[] = [];
+    t.connection.write(u8(0x90), { drop: true }, () => dropped.push(0x90));
+    expect(dropped).toEqual([0x90]);
+    expect(t.faults.dropNext).toBe(1);
+    t.faults.dropNext = 0;
+    t.connection.write(u8(0x91), { delay: '1s' }, () => dropped.push(0x91));
+    t.connection.write(u8(0x92), undefined, () => dropped.push(0x92)); // waits behind 0x91
+    t.faults.disconnect();
+    expect(dropped).toEqual([0x90, 0x91, 0x92]);
+    expect(rx).toEqual([]);
+  });
+
+  it('reports delayed frames a disconnect discards; delivered frames are never reported', async () => {
+    const { clock, link, t, rx } = setup({ faults: { delay: 50 } });
+    const dropped: number[] = [];
+    link.push(u8(0x90), () => dropped.push(0x90));
+    await clock.advance(50);
+    expect(rx).toEqual([u8(0x90)]);
+    link.push(u8(0x91), () => dropped.push(0x91));
+    link.push(u8(0x92), () => dropped.push(0x92));
+    expect(dropped).toEqual([]);
+    t.faults.disconnect();
+    expect(dropped).toEqual([0x91, 0x92]);
+    await clock.advance(100);
+    expect(rx).toEqual([u8(0x90)]);
+    expect(dropped).toEqual([0x91, 0x92]);
+  });
+
   it('delay uses the radio clock and preserves order across delay changes', async () => {
     const { clock, t, rx } = setup({ faults: { delay: '100ms' } });
     t.connection.write(u8(1));
@@ -206,10 +260,18 @@ describe('InProcessTransport faults', () => {
   });
 
   it('reset() clears every setting', () => {
-    const { t } = setup({ faults: { dropNext: 3, dropNextIn: 2, delay: '1s', splitWrites: 4 } });
-    expect(t.faults).toMatchObject({ dropNext: 3, dropNextIn: 2, delay: '1s', splitWrites: 4, refuse: false });
+    const { t } = setup({ faults: { dropNext: 3, dropNextIn: 2, delay: '1s', splitWrites: 4, cutNext: 5 } });
+    expect(t.faults).toMatchObject({ dropNext: 3, dropNextIn: 2, delay: '1s', splitWrites: 4, cutNext: 5, refuse: false });
     t.faults.reset();
-    expect(t.faults).toMatchObject({ dropNext: 0, dropNextIn: 0, delay: 0, splitWrites: 0, refuse: false });
+    expect(t.faults).toMatchObject({ dropNext: 0, dropNextIn: 0, delay: 0, splitWrites: 0, cutNext: 0, refuse: false });
+  });
+
+  it('cutNext is ignored (frames are atomic) and left set', async () => {
+    const { link, t, rx } = setup({ faults: { cutNext: 2 } });
+    await t.send(u8(1));
+    expect(rx).toEqual([u8(0x81)]);
+    expect(t.faults.cutNext).toBe(2);
+    expect(link.detached).toEqual([]);
   });
 
   it('a throwing onData callback does not stop later frames from being delivered', async () => {

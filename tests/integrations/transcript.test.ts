@@ -76,6 +76,36 @@ describe('collapse', () => {
     );
   });
 
+  test('a frame a fault dropped breaks the run and keeps its "dropped by fault" suffix', async ({ world, transport }) => {
+    await sweepChannels(transport, 5);
+    transport.faults.dropNext = 1;
+    await transport.send(encodeCommand({ type: 'GET_CHANNEL', channelIdx: 5 }));
+    for (let i = 6; i < 9; i++) await transport.send(encodeCommand({ type: 'GET_CHANNEL', channelIdx: i }));
+    const lines = frameSection(world);
+    expect(lines).toEqual([
+      expect.stringMatching(/^#1 @\d+ in {2}\[in-process-1\] command GET_CHANNEL /),
+      expect.stringMatching(/^#2 @\d+ out \[in-process-1\] response CHANNEL_INFO .*"Public"/),
+      expect.stringMatching(/^#3–#10 @\d+ \[in-process-1\] GET_CHANNEL → CHANNEL_INFO ×4 /),
+      expect.stringMatching(/^#11 @\d+ in {2}\[in-process-1\] command GET_CHANNEL \{.*"channelIdx":5\}$/),
+      expect.stringMatching(
+        /^#12 @\d+ out \[in-process-1\] response CHANNEL_INFO \{.*"channelIdx":5,.*\} \(dropped by fault: in-process-1\)$/,
+      ),
+      expect.stringMatching(/^#13–#18 @\d+ \[in-process-1\] GET_CHANNEL → CHANNEL_INFO ×3 /),
+    ]);
+  });
+
+  test('a faults.replyTo delay breaks the run too and shows "delayed by fault"', async ({ world, transport }) => {
+    await sweepChannels(transport, 5);
+    transport.faults.replyTo('GET_CHANNEL', { delay: '2s' }, { channelIdx: 5 });
+    for (let i = 5; i < 9; i++) await transport.send(encodeCommand({ type: 'GET_CHANNEL', channelIdx: i }));
+    await world.advance('2s');
+    const lines = frameSection(world);
+    expect(lines[4]).toMatch(
+      /^#12 @\d+ out \[in-process-1\] response CHANNEL_INFO \{.*"channelIdx":5,.*\} \(delayed by fault: 2s\)$/,
+    );
+    expect(lines[5]).toMatch(/^#13–#18 @\d+ \[in-process-1\] GET_CHANNEL → CHANNEL_INFO ×3 /);
+  });
+
   test('limit counts rendered lines, so a collapsed run costs one', async ({ world, transport }) => {
     await sweepChannels(transport);
     await deviceQuery(transport);
@@ -227,6 +257,19 @@ describe('formatFrameLogLines', () => {
     await sweepChannels(transport);
     expect(formatFrameLogLines(radio.frameLog)).toHaveLength(3);
     expect(formatFrameLogLines(radio.frameLog, { collapse: false })).toHaveLength(80);
+  });
+});
+
+describe('header time', () => {
+  test("the clock's now by default; `at` replaces it", async ({ world }) => {
+    await world.advance('3s');
+    const now = world.clock.now();
+    expect(formatTranscript(world).split('\n')[0]).toBe(
+      `meshcore-mock-radio transcript: seed 1, profile fw-1.18, clock virtual @${now}`,
+    );
+    expect(formatTranscript(world, { at: 42 }).split('\n')[0]).toBe(
+      'meshcore-mock-radio transcript: seed 1, profile fw-1.18, clock virtual @42',
+    );
   });
 });
 

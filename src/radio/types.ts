@@ -7,9 +7,9 @@
 import type { Duration } from '../clock/types.js';
 import type { FloodScope, TelemetryModes } from '../codec/device.js';
 import type { Command, CommandOf, CommandType, Frame, FrameType } from '../codec/index.js';
-import type { CMD_ALIASES, CmdAlias, PushName } from '../constants/companion.js';
+import type { CMD_ALIASES, CmdAlias, PushName, RespName } from '../constants/companion.js';
 import type { AdvertRecv, ChannelInput, InboundPacket, PathRecv, TraceRecv } from '../mesh/types.js';
-import type { ClientConnection } from '../transports/types.js';
+import type { ClientConnection, ReplyFault } from '../transports/types.js';
 import type { BaseNodeEvents, NodeOptions, NodeRef } from '../world/types.js';
 import type { RadioContext, RadioCoreContext } from './context.js';
 
@@ -199,7 +199,28 @@ export interface FrameLogEntry {
   conns: string[];
   /** Decode error message for 'in' frames that failed to decode. */
   error?: string;
+  /**
+   * 'out' responses only: the `faults.replyTo` fault applied to this frame (delivered late, or dropped; a dropped
+   * frame's connection is also in `dropped`).
+   */
+  fault?: ReplyFault;
+  /**
+   * Connection ids (a subset of `conns`) whose copy never reached the other side. 'out': a transport fault dropped
+   * it (`faults.dropNext`, a `faults.replyTo` drop), or a disconnect discarded it while it was still waiting for
+   * delivery (`faults.delay`, a `faults.replyTo` delay). Set after the write, so a late discard adds its id to an
+   * entry that is already logged. 'in': the transport's `faults.dropNextIn` dropped the frame; it is decoded and
+   * logged here but was never dispatched.
+   */
+  dropped?: string[];
+  /**
+   * 'out' only: connections whose copy a `faults.cutNext` cut short, with the framed bytes the client did get. Each
+   * connection is also in `dropped` (the client never got the frame whole). Set after the write, like a late discard.
+   */
+  cut?: { conn: string; bytes: number }[];
 }
+
+/** A decoded {@link FrameLogEntry} whose `frame` is known to be `F` (what the typed `FrameLog.ofType` returns). */
+export type LoggedFrame<F extends Command | Frame> = Omit<FrameLogEntry, 'frame'> & { frame: F };
 
 // ---------------------------------------------------------------------------------------------
 // Expectations (DESIGN §8; implemented in src/testing/)
@@ -216,6 +237,8 @@ export type CommandOfName<N extends CommandName> = N extends CmdAlias
 
 /** Push names that have a codec. */
 export type PushType = Extract<FrameType, PushName>;
+/** Response names that have a codec. */
+export type ResponseType = Extract<FrameType, RespName>;
 
 /**
  * Recursive partial used for matching: Uint8Array fields compare byte-wise, plain objects recursively,

@@ -7,7 +7,7 @@ import { Transports } from '@andyshinn/meshcore-ts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { VirtualClock } from '../../src/clock/virtual.js';
 import { DEFAULT_MAX_BUFFERED_BYTES, encodeClientSerialFrame, listenTcp } from '../../src/transports/tcp.js';
-import type { TcpListenOptions, TcpServerHandle } from '../../src/transports/types.js';
+import type { TcpConnectionInfo, TcpListenOptions, TcpServerHandle } from '../../src/transports/types.js';
 import { fromHex, toHex } from '../../src/util/bytes.js';
 import { FakeLink, u8, waitFor } from './helpers.js';
 
@@ -265,7 +265,20 @@ describe('listenTcp faults', () => {
     await write(c.socket, encodeClientSerialFrame(u8(3)));
     await waitFor(() => c.frames().length === 1);
     expect(link.handled.map((h) => h.bytes[0])).toEqual([2, 3]);
+    expect(link.droppedIn).toEqual([{ bytes: u8(1), conn: handle.connections[0]?.connection.id }]);
     expect(c.frames()).toEqual([u8(0x83)]);
+  });
+
+  it('dropNext and a disconnect discarding delayed frames call the writer back', async () => {
+    const { link, handle } = await server({ faults: { dropNext: 1, delay: '1s' } });
+    await rawClient(handle);
+    const dropped: number[] = [];
+    link.push(u8(0x90), () => dropped.push(0x90));
+    expect(dropped).toEqual([0x90]);
+    link.push(u8(0x91), () => dropped.push(0x91));
+    expect(dropped).toEqual([0x90]);
+    handle.connections[0]?.faults.disconnect();
+    expect(dropped).toEqual([0x90, 0x91]);
   });
 
   it('delay holds radio→client frames on the radio clock, in order', async () => {
@@ -280,6 +293,30 @@ describe('listenTcp faults', () => {
     await clock.advance('1s');
     await waitFor(() => c.frames().length === 2);
     expect(c.frames()).toEqual([u8(0x81), u8(0x82)]);
+  });
+
+  it('replyTo: listener faults reach every connection (its own first); write(frame, fault) drops or delays', async () => {
+    const { handle, clock } = await server();
+    const c = await rawClient(handle);
+    const info = handle.connections[0] as TcpConnectionInfo;
+    const cmd = { type: 'GET_DEVICE_TIME' } as const;
+    handle.faults.replyTo('GET_DEVICE_TIME', { delay: '1s' });
+    info.faults.replyTo('GET_DEVICE_TIME', { drop: true });
+    expect(info.connection.takeReplyFault?.(cmd)).toEqual({ drop: true });
+    expect(info.connection.takeReplyFault?.(cmd)).toEqual({ delay: '1s' });
+    expect(info.connection.takeReplyFault?.(cmd)).toBeUndefined();
+
+    info.faults.dropNext = 1;
+    info.connection.write(u8(0x81), { drop: true }); // replyTo drop: dropNext not consumed
+    expect(info.faults.dropNext).toBe(1);
+    info.faults.dropNext = 0;
+    info.connection.write(u8(0x82), { delay: '1s' });
+    info.connection.write(u8(0x83));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(c.bytes).toEqual([]);
+    await clock.advance('1s');
+    await waitFor(() => c.frames().length === 2);
+    expect(c.frames()).toEqual([u8(0x82), u8(0x83)]);
   });
 
   it('splitWrites sends each framed chunk in pieces the client must re-assemble', async () => {
@@ -300,6 +337,105 @@ describe('listenTcp faults', () => {
     expect(c.frames()).toEqual([big, u8(0x99)]);
     // 43 framed bytes → 21×2 + 1, then the 4-byte frame → 2×2.
     expect(sizes).toEqual([...Array(21).fill(2), 1, 2, 2]);
+  });
+
+  it('cutNext writes the first N bytes of the next frame, then closes (one-shot, after dropNext)', async () => {
+    const { link, handle } = await server();
+    const c = await rawClient(handle);
+    const conn = handle.connections[0];
+    if (!conn) throw new Error('no connection');
+    link.push(u8(0x81, 1, 2));
+    await waitFor(() => c.frames().length === 1);
+    conn.faults.dropNext = 1;
+    conn.faults.cutNext = 3;
+    link.push(u8(0x82)); // dropped: does not consume the cut
+    link.push(u8(0x83, 4, 5, 6));
+    link.push(u8(0x84)); // never written
+    await waitFor(() => c.closed);
+    expect(toHex(Uint8Array.from(c.bytes))).toBe('3e0300810102' + '3e0400');
+    expect(c.frames()).toEqual([u8(0x81, 1, 2)]);
+    expect(conn.faults.cutNext).toBe(0);
+    expect(conn.connection.open).toBe(false);
+    expect(link.detached).toEqual([{ id: 'tcp-1', reason: 'fault: cut' }]);
+    expect(handle.connections).toEqual([]);
+  });
+
+  it('cutNext waits for earlier split writes and splits the cut bytes too', async () => {
+    const { link, handle } = await server({ faults: { splitWrites: 2 } });
+    const c = await rawClient(handle);
+    const conn = handle.connections[0];
+    if (!conn) throw new Error('no connection');
+    const big = Uint8Array.from({ length: 40 }, (_, i) => i);
+    link.push(big);
+    await Promise.resolve(); // big is now queued in 2-byte pieces, each waiting for the previous write
+    conn.faults.cutNext = 5;
+    link.push(u8(0x81, 1, 2, 3, 4, 5));
+    await waitFor(() => c.closed);
+    expect(c.frames()).toEqual([big]);
+    expect(toHex(Uint8Array.from(c.bytes.slice(43)))).toBe('3e06008101');
+    expect(link.detached.map((d) => d.reason)).toEqual(['fault: cut']);
+  });
+
+  it('cutNext reports the cut frame to onDropped with the byte count, and every frame behind it without', async () => {
+    const { handle, clock } = await server({ faults: { splitWrites: 2 } });
+    const c = await rawClient(handle);
+    const conn = handle.connections[0];
+    if (!conn) throw new Error('no connection');
+    const reports: [string, number | undefined][] = [];
+    const report = (name: string) => (cutAfter?: number) => reports.push([name, cutAfter]);
+    conn.connection.write(
+      Uint8Array.from({ length: 40 }, (_, i) => i),
+      undefined,
+      report('big'),
+    );
+    await Promise.resolve(); // big is being split-written
+    conn.faults.cutNext = 4;
+    conn.connection.write(u8(0x81, 1, 2), undefined, report('cut'));
+    conn.faults.delay = '1s';
+    conn.connection.write(u8(0x82), undefined, report('delayed')); // still in the delivery queue at the cut
+    await Promise.resolve(); // the cut frame was delivered: its bytes wait behind big's pieces
+    expect(conn.connection.open).toBe(true);
+    conn.connection.write(u8(0x83), undefined, report('late')); // written while the cut is pending
+    await waitFor(() => c.closed);
+    await clock.advance('1s');
+    expect(reports).toEqual([
+      ['delayed', undefined],
+      ['late', undefined],
+      ['cut', 4],
+    ]);
+    expect(c.bytes.length).toBe(43 + 4);
+  });
+
+  it('cutNext past the end of the frame writes the whole frame, then closes', async () => {
+    const { handle } = await server();
+    const c = await rawClient(handle);
+    const conn = handle.connections[0];
+    const reports: (number | undefined)[] = [];
+    if (conn) conn.faults.cutNext = 1000;
+    conn?.connection.write(u8(0x81, 1), undefined, (n) => reports.push(n));
+    await waitFor(() => c.closed);
+    expect(c.frames()).toEqual([u8(0x81, 1)]);
+    expect(reports).toEqual([]); // delivered whole: not dropped
+  });
+
+  it('cutNext on the listener is copied to each new connection; reset() clears it; close() is not held open', async () => {
+    const { link, handle } = await server({ faults: { cutNext: 1 } });
+    const a = await rawClient(handle);
+    const b = await rawClient(handle);
+    expect(handle.connections.map((c) => c.faults.cutNext)).toEqual([1, 1]);
+    handle.connections[1]?.faults.reset();
+    link.push(u8(0x81));
+    await waitFor(() => a.closed && b.frames().length === 1);
+    expect(a.bytes).toEqual([0x3e]);
+    expect(b.closed).toBe(false);
+    expect(handle.faults.cutNext).toBe(1); // the listener's default is not consumed
+    // A reconnecting client gets a clean stream on its new connection.
+    handle.faults.cutNext = 0;
+    const d = await rawClient(handle);
+    link.push(u8(0x82));
+    await waitFor(() => d.frames().length === 1);
+    expect(d.frames()).toEqual([u8(0x82)]);
+    await handle.close();
   });
 
   it('per-connection disconnect() and listener disconnect() (= all)', async () => {
@@ -349,6 +485,22 @@ describe('oracle: meshcore-ts Transports.Tcp against our server', () => {
     handle.faults.disconnect();
     await waitFor(() => t.getState() === 'idle');
     expect(states).toEqual(['connecting', 'connected', 'idle']);
+  });
+
+  it('meshcore-ts client goes idle after a mid-frame cut', async () => {
+    const { link, handle } = await server();
+    const t = Transports.createTcp({ host: handle.host, port: handle.port });
+    cleanups.push(() => t.close());
+    const rx: Uint8Array[] = [];
+    t.onData((f) => rx.push(f));
+    await t.connect();
+    await waitFor(() => link.attached.length === 1);
+    const conn = handle.connections[0];
+    if (conn) conn.faults.cutNext = 3; // '>' + len16 arrive, the body never does
+    link.push(u8(0x83, 1, 2));
+    await waitFor(() => t.getState() === 'idle');
+    expect(rx).toEqual([]);
+    expect(link.detached.map((d) => d.reason)).toEqual(['fault: cut']);
   });
 
   it('meshcore-ts client re-assembles our split writes', async () => {

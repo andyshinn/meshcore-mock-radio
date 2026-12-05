@@ -6,7 +6,8 @@
  * a single loop) by `dispatchCommand` (./dispatcher.ts): log 'in' → `decodeCommand`; CodecError with errCode →
  * ERR(errCode), without → no reply + warning; command not in `profile.commands` → ERR UNSUPPORTED_CMD; no handler
  * → ERR UNSUPPORTED_CMD + warning `mock: not implemented: <TYPE>` (fw: companion_radio-MyMesh.cpp:2059-2060); else
- * the handler runs with a fresh `RadioContext`.
+ * the handler runs with a fresh `RadioContext`. A `faults.replyTo` fault armed on the sending connection that matches
+ * the decoded command is passed with every response frame written to that connection until the command is handled.
  *
  * On-air path: the inherited `Mesh` calls the overridden hooks below; payload semantics live in
  * `src/radio/receive/**` (`receivers`), called with the shared `RadioCoreContext`.
@@ -14,6 +15,7 @@
 import type { Clock } from '../clock/types.js';
 import {
   type Command,
+  decodeCommand,
   decodeFrame,
   encodeFrame,
   type Frame,
@@ -51,6 +53,7 @@ import type {
   ListenHandle,
   ListenOptions,
   RadioLink,
+  ReplyFault,
   TcpServerHandle,
   WsServerHandle,
 } from '../transports/types.js';
@@ -63,7 +66,7 @@ import type { RadioContext, RadioCoreContext, TransmitRoute } from './context.js
 import { dispatchCommand, HANDLERS, isStrictModeError } from './dispatcher.js';
 import { companionFeatures } from './profile.js';
 import { receivers } from './receive/index.js';
-import { nodeNameBytes } from './receive/shared.js';
+import { lookupContact, nodeNameBytes, removeContactEntry } from './receive/shared.js';
 import { defaultRadioPrefs, RadioState, sanitisePrefs } from './state.js';
 import type {
   AdvertOutcome,
@@ -151,6 +154,8 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
   private stoppedFlag = false;
   private stopPromise: Promise<void> | undefined;
   private hearing: PendingHear | undefined;
+  /** The `faults.replyTo` fault for the command being handled (set once it decoded, cleared when it is handled). */
+  private replyFault: { conn: ClientConnection; fault: ReplyFault } | undefined;
 
   constructor(world: WorldPort, opts: RadioOptions = {}) {
     super(world, 'radio', { ...opts, id: opts.id ?? 'radio' }, { name: (id) => defaultRadioPrefs(id.publicKey).nodeName });
@@ -233,6 +238,25 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
       c.lastAdvertTimestamp = timestamp;
       c.lastmod = this.rtc.now();
       if (advertPacket) c.advertPacket = advertPacket;
+    }
+    return this;
+  }
+
+  /**
+   * Remove contacts as if another client had sent REMOVE_CONTACT for each one (fw: companion_radio-MyMesh.cpp:1349-1358):
+   * the entry with the node's full key is looked up in the whole table, reserved slots included, and removed with
+   * `state.removeContact` (fw: helpers-BaseChatMesh.cpp:892-906), so later entries shift down and the stored advert
+   * goes with it. No frames are sent; firmware pushes nothing for a removed contact either, so a connected client
+   * still lists it until it syncs again. A node that is not stored is skipped. Throws for an unknown node or the
+   * radio itself, like `knows()`.
+   */
+  forgets(...nodes: NodeRef[]): this {
+    for (const ref of nodes) {
+      const node = this.world.node(ref);
+      if (!node) throw new Error(`MockRadio.forgets: unknown node ${typeof ref === 'string' ? ref : ref.id}`);
+      if (node === (this as unknown)) throw new Error('MockRadio.forgets: a radio cannot forget itself');
+      const c = lookupContact(this.state, node.publicKey);
+      if (c) removeContactEntry(this.state, c);
     }
     return this;
   }
@@ -443,9 +467,24 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
   /**
    * One complete command frame. Frames are processed strictly in arrival order across connections. Frames from a
    * connection that is not attached (closed, dropped by a reboot) or arriving after `stop()` are ignored.
+   *
+   * The frame is copied into a plain `Uint8Array` first, whatever subclass the caller used (a Node `Buffer`'s
+   * `slice()` would be a `Buffer` view), so decoded commands, `frames` and radio state never hold a `Buffer` and
+   * `toEqual` against a `Uint8Array` works.
    */
   handleFrame(bytes: Uint8Array, conn: ClientConnection): Promise<void> {
-    const run = this.queue.then(() => this.processFrame(bytes.slice(), conn));
+    const frame = new Uint8Array(bytes);
+    const run = this.queue.then(() => this.processFrame(frame, conn));
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
+  /**
+   * A command frame a transport fault (`dropNextIn`) dropped: logged in arrival order, decoded and marked `dropped`,
+   * but never dispatched (no reply, no state change). Ignored like `handleFrame` for a detached connection.
+   */
+  handleDroppedFrame(bytes: Uint8Array, conn: ClientConnection): Promise<void> {
+    const run = this.queue.then(() => this.logDroppedFrame(bytes.slice(), conn));
     this.queue = run.catch(() => undefined);
     return run;
   }
@@ -626,7 +665,9 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
 
   /**
    * Encode (if needed), drop with a warning when > MAX_FRAME_SIZE (fw: helpers-ArduinoSerialInterface.cpp:25-28),
-   * log, then write to every open target.
+   * write to every open target, then log. A target whose transport drops the frame is listed in the entry's
+   * `dropped`: before the entry is logged for a synchronous fault drop, added to it later for a discard or a
+   * `cutNext` cut (which also goes in `cut`, with the byte count).
    */
   private writeFrame(frame: Frame | Uint8Array, targets: readonly ClientConnection[]): void {
     const codec = this.codecContext();
@@ -645,38 +686,96 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
       return;
     }
     const open = targets.filter((c) => c.open);
-    this.frameLog.append({
+    const kind = isPushCode(bytes[0] ?? 0) ? 'push' : 'response';
+    const rf =
+      kind === 'response' && this.replyFault !== undefined && open.includes(this.replyFault.conn)
+        ? this.replyFault
+        : undefined;
+    const dropped: string[] = [];
+    const cut: { conn: string; bytes: number }[] = [];
+    let entry: FrameLogEntry | undefined;
+    const onDropped = (id: string) => (cutAfter?: number) => {
+      if (entry !== undefined && entry.dropped === undefined) entry.dropped = [];
+      const list = entry?.dropped ?? dropped;
+      if (!list.includes(id)) list.push(id);
+      if (cutAfter === undefined) return;
+      if (entry !== undefined && entry.cut === undefined) entry.cut = [];
+      (entry?.cut ?? cut).push({ conn: id, bytes: cutAfter });
+    };
+    // Transports never deliver or re-enter the radio inside `write`, so logging after it keeps the log in order.
+    for (const c of open) c.write(bytes, c === rf?.conn ? rf.fault : undefined, onDropped(c.id));
+    entry = this.frameLog.append({
       dir: 'out',
-      kind: isPushCode(bytes[0] ?? 0) ? 'push' : 'response',
+      kind,
       type,
       frame: decoded,
       bytes,
       conns: open.map((c) => c.id),
+      ...(rf !== undefined ? { fault: rf.fault } : {}),
+      ...(dropped.length > 0 ? { dropped } : {}),
+      ...(cut.length > 0 ? { cut } : {}),
     });
-    for (const c of open) c.write(bytes);
+  }
+
+  /** Take the connection's armed `faults.replyTo` fault matching `command`, if any; a throwing `where` warns. */
+  private takeReplyFault(conn: ClientConnection, command: Command): ReplyFault | undefined {
+    try {
+      return conn.takeReplyFault?.(command);
+    } catch (err) {
+      if (isStrictModeError(err)) throw err;
+      this.warn(`faults.replyTo matcher threw: ${err instanceof Error ? err.message : String(err)}`, err);
+      return undefined;
+    }
+  }
+
+  private logDroppedFrame(bytes: Uint8Array, conn: ClientConnection): void {
+    if (this.stoppedFlag || !this.conns.includes(conn)) return;
+    let command: Command | undefined;
+    let error: string | undefined;
+    try {
+      command = decodeCommand(bytes, this.codecContext());
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err);
+    }
+    this.frameLog.append({
+      dir: 'in',
+      kind: 'command',
+      type: command?.type ?? 'UNKNOWN',
+      frame: command,
+      bytes,
+      conns: [conn.id],
+      ...(error !== undefined ? { error } : {}),
+      dropped: [conn.id],
+    });
   }
 
   private async processFrame(bytes: Uint8Array, conn: ClientConnection): Promise<void> {
     if (this.stoppedFlag || !this.conns.includes(conn)) return;
-    await dispatchCommand(bytes, {
-      codec: this.codecContext(),
-      profile: this.world.profile,
-      handlers: this.handlers,
-      logIn: (command: Command | undefined, error?: string) => {
-        this.frameLog.append({
-          dir: 'in',
-          kind: 'command',
-          type: command?.type ?? 'UNKNOWN',
-          frame: command,
-          bytes,
-          conns: [conn.id],
-          ...(error !== undefined ? { error } : {}),
-        });
-      },
-      replyErr: (errCode) => this.writeFrame({ type: 'ERR', errCode }, [conn]),
-      warn: (message, details) => this.warn(message, details),
-      context: (command) => this.commandContext(conn, command),
-    });
+    try {
+      await dispatchCommand(bytes, {
+        codec: this.codecContext(),
+        profile: this.world.profile,
+        handlers: this.handlers,
+        logIn: (command: Command | undefined, error?: string) => {
+          this.frameLog.append({
+            dir: 'in',
+            kind: 'command',
+            type: command?.type ?? 'UNKNOWN',
+            frame: command,
+            bytes,
+            conns: [conn.id],
+            ...(error !== undefined ? { error } : {}),
+          });
+          const fault = command !== undefined ? this.takeReplyFault(conn, command) : undefined;
+          if (fault !== undefined) this.replyFault = { conn, fault };
+        },
+        replyErr: (errCode) => this.writeFrame({ type: 'ERR', errCode }, [conn]),
+        warn: (message, details) => this.warn(message, details),
+        context: (command) => this.commandContext(conn, command),
+      });
+    } finally {
+      this.replyFault = undefined;
+    }
     this.syncFromPrefs();
   }
 

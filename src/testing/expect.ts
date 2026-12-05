@@ -47,10 +47,13 @@ export function matchesPartial(value: unknown, matcher: unknown): boolean {
   return Object.is(value, matcher);
 }
 
-/** Which family an entry belongs to; undefined for undecodable entries. */
+/**
+ * Which family an entry belongs to; undefined for undecodable entries and for commands a fault dropped (logged with
+ * `dropped`, never dispatched to the radio).
+ */
 export function familyOf(e: FrameLogEntry): ExpectFamily | undefined {
   if (e.frame === undefined) return undefined;
-  if (e.dir === 'in') return e.kind === 'command' ? 'commands' : undefined;
+  if (e.dir === 'in') return e.kind === 'command' && e.dropped === undefined ? 'commands' : undefined;
   return 'frames';
 }
 

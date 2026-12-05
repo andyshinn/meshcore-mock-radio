@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { type RawData, WebSocket } from 'ws';
 import { VirtualClock } from '../../src/clock/virtual.js';
 import { encodeClientSerialFrame } from '../../src/transports/tcp.js';
-import type { ClientConnection, WsListenOptions, WsServerHandle } from '../../src/transports/types.js';
+import type { ClientConnection, WsConnectionInfo, WsListenOptions, WsServerHandle } from '../../src/transports/types.js';
 import { connectWsClient, listenWs } from '../../src/transports/ws.js';
 import { fromHex, toHex } from '../../src/util/bytes.js';
 import { FakeLink, u8, waitFor } from './helpers.js';
@@ -366,6 +366,48 @@ describe('listenWs (serial framing)', () => {
     expect(c.messages.map((m) => m.length)).toEqual([...Array(21).fill(2), 1, 2, 2]);
   });
 
+  it('cutNext sends the first N bytes of the next framed chunk, then drops the socket (1006)', async () => {
+    const { link, handle } = await server({ framing: 'serial' });
+    const c = await rawClient(handle);
+    const conn = handle.connections[0];
+    if (!conn) throw new Error('no connection');
+    link.push(u8(0x81));
+    await waitFor(() => c.messages.length === 1);
+    conn.faults.cutNext = 4;
+    link.push(u8(0x82, 1, 2, 3));
+    link.push(u8(0x83)); // never sent
+    await waitFor(() => c.closed);
+    expect(c.messages.map(toHex)).toEqual(['3e010081', '3e040082']);
+    expect(c.closeCode).toBe(1006);
+    expect(conn.faults.cutNext).toBe(0);
+    expect(link.detached).toEqual([{ id: 'ws-1', reason: 'fault: cut' }]);
+    expect(handle.connections).toEqual([]);
+  });
+
+  it('cutNext reports the cut frame to onDropped with the byte count, the frame behind it without', async () => {
+    const { handle } = await server({ framing: 'serial' });
+    const c = await rawClient(handle);
+    const conn = handle.connections[0];
+    if (!conn) throw new Error('no connection');
+    const reports: [string, number | undefined][] = [];
+    conn.faults.cutNext = 4;
+    conn.connection.write(u8(0x81, 1, 2), undefined, (n) => reports.push(['cut', n]));
+    conn.connection.write(u8(0x82), undefined, (n) => reports.push(['behind', n]));
+    await waitFor(() => c.closed);
+    expect(reports).toEqual([
+      ['cut', 4],
+      ['behind', undefined],
+    ]);
+  });
+
+  it('cutNext bytes are split by splitWrites', async () => {
+    const { link, handle } = await server({ framing: 'serial', faults: { splitWrites: 2, cutNext: 5 } });
+    const c = await rawClient(handle);
+    link.push(u8(0x81, 1, 2, 3));
+    await waitFor(() => c.closed);
+    expect(c.messages.map(toHex)).toEqual(['3e04', '0081', '01']);
+  });
+
   it('connectWsClient in serial mode round-trips whole frames', async () => {
     const { link, handle } = await server({ framing: 'serial', faults: { splitWrites: 1 } });
     const t = await connectWsClient(handle.url, { framing: 'serial' });
@@ -409,7 +451,20 @@ describe('listenWs faults', () => {
     await c.send(u8(3));
     await waitFor(() => c.messages.length === 1);
     expect(link.handled.map((h) => h.bytes[0])).toEqual([2, 3]);
+    expect(link.droppedIn).toEqual([{ bytes: u8(1), conn: handle.connections[0]?.connection.id }]);
     expect(c.messages).toEqual([u8(0x83)]);
+  });
+
+  it('dropNext and a disconnect discarding delayed frames call the writer back', async () => {
+    const { link, handle } = await server({ faults: { dropNext: 1, delay: '1s' } });
+    await rawClient(handle);
+    const dropped: number[] = [];
+    link.push(u8(0x90), () => dropped.push(0x90));
+    expect(dropped).toEqual([0x90]);
+    link.push(u8(0x91), () => dropped.push(0x91));
+    expect(dropped).toEqual([0x90]);
+    handle.connections[0]?.faults.disconnect();
+    expect(dropped).toEqual([0x90, 0x91]);
   });
 
   it('delay holds radio→client frames on the radio clock, in order', async () => {
@@ -424,6 +479,40 @@ describe('listenWs faults', () => {
     await clock.advance('1s');
     await waitFor(() => c.messages.length === 2);
     expect(c.messages).toEqual([u8(0x81), u8(0x82)]);
+  });
+
+  it('replyTo: listener faults reach every connection (its own first); write(frame, fault) drops or delays', async () => {
+    const { handle, clock } = await server();
+    const c = await rawClient(handle);
+    const info = handle.connections[0] as WsConnectionInfo;
+    const cmd = { type: 'GET_DEVICE_TIME' } as const;
+    handle.faults.replyTo('GET_DEVICE_TIME', { delay: '1s' });
+    info.faults.replyTo('GET_DEVICE_TIME', { drop: true });
+    expect(info.connection.takeReplyFault?.(cmd)).toEqual({ drop: true });
+    expect(info.connection.takeReplyFault?.(cmd)).toEqual({ delay: '1s' });
+    expect(info.connection.takeReplyFault?.(cmd)).toBeUndefined();
+
+    info.faults.dropNext = 1;
+    info.connection.write(u8(0x81), { drop: true }); // replyTo drop: dropNext not consumed
+    expect(info.faults.dropNext).toBe(1);
+    info.faults.dropNext = 0;
+    info.connection.write(u8(0x82), { delay: '1s' });
+    info.connection.write(u8(0x83));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(c.messages).toEqual([]);
+    await clock.advance('1s');
+    await waitFor(() => c.messages.length === 2);
+    expect(c.messages).toEqual([u8(0x82), u8(0x83)]);
+  });
+
+  it("cutNext is ignored with 'frame' framing and left set", async () => {
+    const { link, handle } = await server({ faults: { cutNext: 1 } });
+    const c = await rawClient(handle);
+    link.push(u8(0x81, 1));
+    await waitFor(() => c.messages.length === 1);
+    expect(c.messages).toEqual([u8(0x81, 1)]);
+    expect(handle.connections[0]?.faults.cutNext).toBe(1);
+    expect(c.closed).toBe(false);
   });
 
   it('per-connection disconnect() and listener disconnect() drop sockets abruptly (1006)', async () => {
