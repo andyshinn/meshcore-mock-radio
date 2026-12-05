@@ -513,6 +513,7 @@ interface RadioProfile { /* M2 fields */ pathHashModes?; features?: Partial<Comp
 interface CompanionFeatures { cliCommandTxtType; cliDataPathReturn; unhandledResponsePush; maxSearchResults;
   channelSearchSkipsEmpty }
 companionFeatures(p), repeaterProfile(p), sensorProfile(p), pathHashModes(p), resolveProfile(name | p)
+withoutCommands(name | p, types) // copy without `types` (base: p.commands ?? FW_1_18_COMMANDS; id 'fw-1.18-GET_STATS')
 RADIO_PROFILES = { 'fw-1.18': FW_1_18_PROFILE, 'fw-1.17': FW_1_17_PROFILE }; DEFAULT_RADIO_PROFILE = FW_1_18_PROFILE
 ```
 `RadioProfile` moved to src/profiles/types.ts (src/radio/types.ts re-exports it; src/radio/profile.ts re-exports

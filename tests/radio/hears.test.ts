@@ -6,10 +6,10 @@
 import { describe, expect, it } from 'vitest';
 import { VirtualClock } from '../../src/clock/virtual.js';
 import { type Command, decodeFrame, encodeCommand, type Frame } from '../../src/codec/index.js';
-import { AUTO_ADD } from '../../src/constants/companion.js';
+import { AUTO_ADD, ERR_CODE } from '../../src/constants/companion.js';
 import { ADV_TYPE, PAYLOAD_TYPE, ROUTE_TYPE } from '../../src/constants/packet.js';
 import { decodePacket } from '../../src/packet/packet.js';
-import { FW_1_17_PROFILE, FW_1_18_PROFILE } from '../../src/radio/profile.js';
+import { FW_1_17_PROFILE, FW_1_18_PROFILE, withoutCommands } from '../../src/radio/profile.js';
 import type { MockRadio } from '../../src/radio/radio.js';
 import type { RadioOptions, RadioProfile } from '../../src/radio/types.js';
 import type { ClientConnection } from '../../src/transports/types.js';
@@ -174,6 +174,22 @@ describe("MockRadio.hears: manual add / as: 'new-advert'", () => {
     radio.hears(alice);
     expect(take().map((f) => f.type)).toEqual(['NEW_ADVERT']);
     expect(await contacts()).toEqual([]);
+  });
+
+  it('pre-1.12 shape: no GET/SET_AUTOADD_CONFIG + manual add → ERR UNSUPPORTED_CMD and nothing stored', async () => {
+    const profile = withoutCommands('fw-1.18', ['GET_AUTOADD_CONFIG', 'SET_AUTOADD_CONFIG']);
+    const { world, radio, alice, rpt, send, take, contacts } = setup({ prefs: { manualAddContacts: 1 } }, profile);
+    await send({ type: 'GET_AUTOADD_CONFIG' });
+    await send({ type: 'SET_AUTOADD_CONFIG', config: AUTO_ADD.REPEATER });
+    expect(take()).toEqual([
+      { type: 'ERR', errCode: ERR_CODE.UNSUPPORTED_CMD },
+      { type: 'ERR', errCode: ERR_CODE.UNSUPPORTED_CMD },
+    ]);
+    radio.hears(rpt);
+    radio.hears(alice);
+    expect(take().map((f) => f.type)).toEqual(['NEW_ADVERT', 'NEW_ADVERT']);
+    expect(await contacts()).toEqual([]);
+    expect(world.warnings).toEqual([]);
   });
 
   it('default follows the per-type auto-add bits in manual mode (fw: companion_radio-MyMesh.cpp:308-332)', async () => {
