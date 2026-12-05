@@ -41,6 +41,13 @@ describe('createClock', () => {
     expect(createClock('vitest')).toBeInstanceOf(VitestClock);
   });
 
+  it("passes startTime / setSystemTime to 'vitest'", () => {
+    const set: number[] = [];
+    createClock('vitest', { startTime: 42, setSystemTime: (ms) => set.push(ms) });
+    expect(set).toEqual([42]);
+    expect(() => createClock('vitest', { startTime: 42 })).toThrow(TypeError);
+  });
+
   it('passes an existing Clock through', () => {
     const c = new VirtualClock();
     expect(createClock(c)).toBe(c);

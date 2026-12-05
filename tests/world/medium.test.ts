@@ -135,6 +135,27 @@ describe('World.transmit', () => {
     expect(order.map((o) => o.split('@')[0])).toEqual(['fast', 'slow']);
   });
 
+  it('logs every delivered copy in world.delivered, in delivery order, as emitted by deliver', async () => {
+    const w = makeWorld();
+    const a = new Recorder(w, { id: 'a' });
+    const b = new Recorder(w, { id: 'b' });
+    const c = new Recorder(w, { id: 'c' });
+    w.link(a, b, { snr: 6, rssi: -75, latency: 100 });
+    w.link(a, c, { snr: -2, rssi: -105 });
+    const emitted: DeliveryEvent[] = [];
+    w.on('deliver', (e) => emitted.push(e));
+    const t0 = w.clock.now();
+    const entry = w.transmit(a, rawBytes(1));
+    expect(w.delivered).toEqual([]); // nothing delivered yet
+    await w.advance(300);
+    expect(w.delivered).toEqual([
+      { entry, to: 'b', at: t0 + 100, snr: 6, rssi: -75 },
+      { entry, to: 'c', at: t0 + 300, snr: -2, rssi: -105 },
+    ]);
+    expect(w.delivered[0]?.entry).toBe(entry); // the on-air entry itself, not a copy
+    expect(emitted).toEqual(w.delivered);
+  });
+
   it('applies reverse-direction settings', async () => {
     const w = makeWorld();
     const a = new Recorder(w, { id: 'a' });
@@ -206,6 +227,7 @@ describe('offline nodes and in-flight changes', () => {
     await w.advance(300);
     expect(b.heard).toHaveLength(0);
     expect(drops.map((d) => d.reason)).toEqual(['offline']);
+    expect(w.delivered).toEqual([]); // drops are not deliveries
 
     b.online();
     w.transmit(a, rawBytes(3));
@@ -280,6 +302,7 @@ describe('drop and jitter determinism', () => {
     await w.advance(300);
     expect(b.heard).toHaveLength(0);
     expect(reasons).toEqual(Array(5).fill('link-drop'));
+    expect(w.delivered.map((e) => e.to)).toEqual(Array(5).fill('c')); // lost copies are not logged
     expect(c.heard.every((h) => Math.abs(h.rx.snr) <= 1 && h.rx.rssi === -90)).toBe(true);
   });
 });

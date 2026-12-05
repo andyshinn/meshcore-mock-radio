@@ -62,6 +62,7 @@ await radio.expectCommand('SEND_TXT_MSG', { text: 'hello' });
 const p = await radio.waitForPush('SEND_CONFIRMED');
 radio.frames;                                        // FrameLogEntry[]
 world.onAir;                                         // OnAirEntry[]
+world.delivered;                                     // DeliveryEvent[]: every copy that reached a node
 world.on('warning', (w) => …);
 rpt.offline();
 await world.stop();
@@ -73,7 +74,7 @@ await world.stop();
 |---|---|---|---|
 | `seed` | `number` | `1` | Root PRNG (`createPrng`). |
 | `clock` | `'virtual' \| 'real' \| 'vitest' \| Clock` | `'virtual'` | `createClock(kind, clockOptions)`; a passed `Clock` is shared and never disposed by the world. |
-| `clockOptions` | `CreateClockOptions` | — | startTime, vitest `advance` hook. |
+| `clockOptions` | `CreateClockOptions` | — | startTime, vitest `advance` / `setSystemTime` hooks. `'vitest'` with `startTime` but no `setSystemTime` throws (the `/vitest` fixture applies `startTime` itself). `'real'` ignores `startTime`. |
 | `profile` | `string \| RadioProfile` | `'fw-1.18'` | `resolveProfile` (`src/radio/profile.ts`). |
 | `strict` | `boolean` | `false` | `world.warn` throws `StrictModeError` after emitting. |
 | `hopLatency` | `Duration` | `300` ms | Per transmission → delivery. |
@@ -84,7 +85,7 @@ await world.stop();
 class World extends EventEmitter<WorldEvents> implements WorldPort {
   readonly clock: Clock; readonly timers: TimerScope; readonly prng: Prng; readonly seed: number;
   readonly profile: RadioProfile; readonly strict: boolean; readonly hopLatencyMs: number;
-  readonly onAir: OnAirEntry[]; readonly warnings: WarningEvent[];
+  readonly onAir: OnAirEntry[]; readonly delivered: DeliveryEvent[]; readonly warnings: WarningEvent[];
   get stopped(): boolean; get nodes(): readonly BaseNode[];
   radio(opts?: RadioOptions): MockRadio;
   companion(opts?: CompanionOptions): CompanionNode;
@@ -98,10 +99,18 @@ class World extends EventEmitter<WorldEvents> implements WorldPort {
   forkPrng(label: string): Prng; register(node: BaseNode): void;
   play(script: ScenarioScript): Promise<void>;             // M3 stub: rejects 'world.play: scenarios land in M3'
   advance(by: Duration): Promise<void>;                     // = clock.advance
+  advanceUntil(condition: () => boolean, opts?: AdvanceUntilOptions): Promise<void>;   // step until it holds
+  advanceUntil<T>(promise: PromiseLike<T>, opts?: AdvanceUntilOptions): Promise<T>;    // step until it settles
   stop(): Promise<void>;
 }
 type WorldEvents = { node; transmit; deliver; drop; warning; stop; error };   // see src/world/types.ts
 ```
+
+`AdvanceUntilOptions = { timeout?: Duration /* 5000 ms */, step?: Duration /* 25 ms */, what?: string | (() => string) }`.
+`advanceUntil` checks before the first step (after one microtask, so an already-settled promise counts) and after each
+`clock.advance(step)`; the last step is cut short so the clock never passes `timeout`. A promise's handlers are
+attached at once. Timeout → `ExpectationError` naming `what`. Errors from the condition or from `clock.advance`
+reject it unchanged.
 
 `LinkOptions = { snr, rssi, jitter?: number | { snr?, rssi?, ms? }, drop?: 0..1, latency?: Duration, reverse?: Partial<…> }`.
 A bare `jitter` number is ± SNR dB.
@@ -128,6 +137,7 @@ class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry> implem
   readonly state: RadioState;
   readonly frames: readonly FrameLogEntry[];
   knows(...nodes: NodeRef[]): this;
+  forgets(...nodes: NodeRef[]): this;                         // post-0.1: as if another client sent REMOVE_CONTACT, no frames
   hears(node: NodeRef, opts?: HearsOptions): this;            // post-0.1: the node's advert via the on-air receive path
   connectInProcess(opts?: InProcessOptions): InProcessTransport;
   listen(opts: ListenOptions): Promise<ListenHandle>;         // { tcp?: number | TcpListenOptions; ws?: … (M3) }
@@ -146,6 +156,10 @@ type RadioEvents = BaseNodeEvents & { frame; connect; disconnect; warning };
 
 `FrameLogEntry = { seq, at, dir: 'in'|'out', kind: 'command'|'response'|'push', type, frame, bytes, conns, error? }`.
 An undecodable inbound frame is logged with `type: 'UNKNOWN'`, `frame: undefined` and `error`.
+`radio.frameLog.ofType(type, dir?)` returns the decoded entries of one type. A frame name (`FrameType`) or command
+name (`CommandName`, aliases resolved) gives `LoggedFrame<FrameOf<K>>[]` / `LoggedFrame<CommandOfName<N>>[]`, where
+`LoggedFrame<F> = Omit<FrameLogEntry, 'frame'> & { frame: F }`; any other string gives `FrameLogEntry[]`. Pre-encoded
+outbound bytes that fail to decode are logged under their code's name with `frame: undefined`, and `ofType` skips them.
 
 ### 1.5 Remote node models (M2 surface)
 
@@ -419,7 +433,8 @@ Until M3, the commands in the last row hit dispatch rule 3 (ERR UNSUPPORTED_CMD 
 ### 3.9 Expectations and frame log (radio-core: `src/testing/**`)
 
 `src/testing/frameLog.ts` (append-only log, `'frame'` event, `mark(label?)` "since" markers read by failure
-transcripts; `src/testing/frameRuns.ts` collapses repeated runs for them) and `src/testing/expect.ts` (`matchesPartial(value,
+transcripts and the `/vitest` matchers' `since` option, `since(mark?)` for the entries after a mark;
+`src/testing/frameRuns.ts` collapses repeated runs in transcripts) and `src/testing/expect.ts` (`matchesPartial(value,
 matcher)` per `DeepPartial` rules — Uint8Array byte-wise, plain objects recursive, arrays element-wise with equal
 length, else `Object.is`; predicate functions allowed). Claim bookkeeping per radio and family (`commands`;
 `frames` shared by `waitForPush`/`waitForFrame`): `since: 'unclaimed'` (default) matches the earliest unclaimed
@@ -445,6 +460,8 @@ attach(conn), detach(conn, reason?), handleFrame(bytes, conn) }` — implemented
 (in-process, TCP, M3 WebSocket) creates a `ClientConnection` per client, calls `attach`, feeds every complete
 command frame to `handleFrame` (sequentially per connection; the radio serialises across connections), and turns
 `write(frame)` into delivery. Replies go to the requesting connection, pushes to all (DESIGN §11).
+`handleFrame` copies the frame into a plain `Uint8Array` before queueing it, whatever subclass the caller passed
+(a Node `Buffer`), so decoded commands, `radio.frames` and radio state never hold a `Buffer`.
 Connection ids are `${kind}-${n}` per radio (deterministic frame logs).
 
 ### 4.3 In-process (`InProcessTransport`, `connectInProcess`)
@@ -452,7 +469,8 @@ Connection ids are `${kind}-${n}` per radio (deterministic frame logs).
 Starts `'connected'` and attached. `send` → `handleFrame`; resolves after the radio handled the frame and the
 frames it wrote (without `delay`) were delivered to `onData`. Delivery: FIFO via `queueMicrotask`, a copy per
 frame, never synchronous inside `write`; with `delay` via `link.clock`/timers. `close()` / `faults.disconnect()`:
-state `'idle'`, `detach` once. `send` when not connected rejects.
+state `'idle'`, `detach` once. `send` when not connected rejects. `send` takes a plain `Uint8Array` copy of the
+frame when called (a `Buffer`'s `slice()` would be a view), so later changes to the client's array are not seen.
 
 ### 4.4 TCP (`listenTcp`, framing)
 
