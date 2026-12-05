@@ -25,7 +25,7 @@
 import { isAbsolute, resolve } from 'node:path';
 import type { TestAPI } from 'vitest';
 import { test as baseTest, expect, inject, vi } from 'vitest';
-import type { ClockKind } from '../clock/index.js';
+import { type ClockKind, DEFAULT_VIRTUAL_START_TIME } from '../clock/index.js';
 import type { Clock } from '../clock/types.js';
 import type { FrameOf } from '../codec/index.js';
 import type { PayloadTypeName } from '../constants/packet.js';
@@ -47,7 +47,7 @@ import type { World } from '../world/world.js';
 import type { LogMatcherOptions } from './matchers.js';
 import * as checks from './matchers.js';
 import { type MockRadioAddress, type MockRadioServeOptions, type ScenarioSource, startMockRadio } from './server.js';
-import { formatTranscript, type TranscriptOptions } from './transcript.js';
+import { formatTranscript, formatWarning, radiosOf, type TranscriptOptions } from './transcript.js';
 
 export type { LogMatcherOptions } from './matchers.js';
 export {
@@ -102,9 +102,17 @@ export interface MockRadioTestOptions {
    * `clockOptions.advance = (ms) => vi.advanceTimersByTimeAsync(ms)` (so `world.advance()` works too) and, unless
    * fake timers are already on or `fakeTimers: false`, calls `vi.useFakeTimers(...)` before building the world
    * and `vi.useRealTimers()` after the test.
+   *
+   * Fake time starts at `world.clockOptions.startTime`, default {@link DEFAULT_VIRTUAL_START_TIME} (2026-01-01, the
+   * same instant as the `'virtual'` clock), so timestamps repeat from run to run. An explicit `fakeTimers.now` wins.
+   * When fake timers are already on, a given `startTime` is applied with `vi.setSystemTime`; without one the
+   * caller's fake time is left alone.
    */
   clock?: ClockKind | Clock;
-  /** Fake-timer config used for `clock: 'vitest'` when fake timers are off. Default {@link DEFAULT_FAKE_TIMERS}. */
+  /**
+   * Fake-timer config used for `clock: 'vitest'` when fake timers are off. Default {@link DEFAULT_FAKE_TIMERS}, with
+   * `now` set to the start time (see {@link clock}) unless the config has its own.
+   */
   fakeTimers?: boolean | FakeTimersConfig;
   /** `world.radio(...)` options. Default `{ name: 'Base' }`. */
   radio?: RadioOptions;
@@ -112,9 +120,19 @@ export interface MockRadioTestOptions {
    * Append the decoded frame log + on-air log + warnings to a failing test's error (`onTestFailed`). Default
    * true; an object sets {@link TranscriptOptions}: `limit` (lines per section, default 200), `collapse` (repeated
    * command / response runs as one line, default true), `since` (`'mark'` default: only frames after the latest
-   * `radio.frameLog.mark()`; `'start'`: all) and `omit` (frame type names / predicates to leave out).
+   * `radio.frameLog.mark()`; `'start'`: all) and `omit` (frame type names / predicates to leave out). The header's
+   * time (`at`) defaults to the world time when the test and its `afterEach` hooks ended (with `clock: 'vitest'`, the
+   * fake time; if an `afterEach` already restored real timers, the newest time the world logged).
    */
   transcript?: boolean | TranscriptOptions;
+  /**
+   * After the test, fail it if `world.warnings` is not empty, listing the warnings. Default `world.strict`: a strict
+   * world throws `StrictModeError` where the warning is raised, which a client that catches its write errors (or a
+   * reconnecting TCP client) swallows, so this makes the test fail anyway. Set `true` to check a non-strict world, or
+   * `false` for a test that provokes warnings on purpose and asserts `world.warnings` itself. Skipped when the test
+   * already failed (the transcript lists the warnings).
+   */
+  failOnWarnings?: boolean;
 }
 
 export interface MockRadioFixtures {
@@ -148,10 +166,26 @@ export function resolveWorldOptions(o: MockRadioTestOptions): WorldOptions {
   return w;
 }
 
+/**
+ * The error `failOnWarnings` fails a test with: every warning (`formatWarning`), oldest first. `formatTranscript`
+ * shows them again (with the frames around them) when the transcript is on.
+ */
+function warningsError(world: World): Error {
+  const n = world.warnings.length;
+  const lines = world.warnings.map((w) => `  ${formatWarning(w)}`);
+  return new Error(
+    `meshcore-mock-radio: the world recorded ${n} warning${n === 1 ? '' : 's'} (failOnWarnings):\n${lines.join('\n')}\n` +
+      'Set `mockRadioOptions.failOnWarnings: false` for a test that expects warnings and checks `world.warnings` itself.',
+  );
+}
+
 /** The part of the test context the transcript hook touches (Vitest 4 / 5 `TestContext`, `TestError`). */
 interface FailedContext {
   readonly task: {
-    readonly result?: { readonly errors?: ReadonlyArray<{ message?: string; stack?: string; stackStr?: string }> };
+    readonly result?: {
+      readonly state?: string;
+      readonly errors?: ReadonlyArray<{ message?: string; stack?: string; stackStr?: string }>;
+    };
   };
 }
 
@@ -183,26 +217,58 @@ function attachTranscript(ctx: FailedContext, world: World, opts: TranscriptOpti
 }
 
 /**
+ * The newest time `world` logged (a frame, mark, on-air packet or warning), at least `from`. The fixture's
+ * transcript header uses it when the test's own `afterEach` already restored real timers, since the clock then reads
+ * real time rather than the fake time the logs are stamped with.
+ */
+function lastLoggedTime(world: World, from: number): number {
+  let newest = from;
+  const see = (at: number) => {
+    if (at > newest) newest = at;
+  };
+  for (const radio of radiosOf(world)) {
+    for (const e of radio.frameLog.entries) see(e.at);
+    for (const m of radio.frameLog.marks) see(m.at);
+  }
+  for (const e of world.onAir) see(e.at);
+  for (const w of world.warnings) see(w.at);
+  return newest;
+}
+
+/**
  * A `test` with the fixtures; `defaults` are merged under each test's `mockRadioOptions`. Installs the matchers.
- * The `world` fixture registers the transcript hook (`onTestFailed`) and stops the world in teardown.
+ * The `world` fixture registers the transcript hook (`onTestFailed`) and the `failOnWarnings` check
+ * (`onTestFinished`), and stops the world in teardown.
  */
 export function createMockRadioTest(defaults: MockRadioTestOptions = {}): TestAPI<MockRadioFixtures> {
   installMatchers();
   return baseTest.extend<MockRadioFixtures>({
     mockRadioOptions: [{}, { injected: false }],
-    world: async ({ mockRadioOptions, onTestFailed }, use) => {
+    world: async ({ mockRadioOptions, onTestFailed, onTestFinished }, use) => {
       installMatchers();
       const o = mergeTestOptions(defaults, mockRadioOptions);
       const worldOpts = resolveWorldOptions(o);
       let ownTimers = false;
       if (worldOpts.clock === 'vitest') {
+        // The fixture applies `startTime` here (VitestClock would need a setSystemTime hook for it).
+        const { startTime, ...clockOptions } = worldOpts.clockOptions ?? {};
         if (o.fakeTimers !== false && !vi.isFakeTimers()) {
-          vi.useFakeTimers(typeof o.fakeTimers === 'object' ? o.fakeTimers : DEFAULT_FAKE_TIMERS);
+          const config = typeof o.fakeTimers === 'object' ? o.fakeTimers : DEFAULT_FAKE_TIMERS;
+          vi.useFakeTimers({ ...config, now: config.now ?? startTime ?? DEFAULT_VIRTUAL_START_TIME });
           ownTimers = true;
+        } else if (startTime !== undefined) {
+          if (!vi.isFakeTimers()) {
+            throw new Error(
+              "meshcore-mock-radio: clockOptions.startTime with clock: 'vitest' needs fake timers, but they are off " +
+                'and fakeTimers is false. Turn fake timers on before the fixture runs (e.g. in beforeEach) or drop ' +
+                'fakeTimers: false.',
+            );
+          }
+          vi.setSystemTime(startTime);
         }
         worldOpts.clockOptions = {
           advance: (ms: number) => vi.advanceTimersByTimeAsync(ms),
-          ...worldOpts.clockOptions,
+          ...clockOptions,
         };
       }
       let world: World;
@@ -212,13 +278,29 @@ export function createMockRadioTest(defaults: MockRadioTestOptions = {}): TestAP
         if (ownTimers) vi.useRealTimers();
         throw err;
       }
+      // `onTestFailed` runs after teardown, when real timers may be back, so the header's time is taken before
+      // `world.stop()`. `fakeStart` notes that the test began on fake time.
+      const fakeStart = world.clock.kind === 'vitest' && vi.isFakeTimers() ? world.clock.now() : undefined;
+      let endedAt: number | undefined;
       if (o.transcript !== false) {
         const topts = typeof o.transcript === 'object' ? o.transcript : {};
-        onTestFailed((ctx) => attachTranscript(ctx as FailedContext, world, topts));
+        onTestFailed((ctx) => attachTranscript(ctx as FailedContext, world, { ...topts, at: topts.at ?? endedAt }));
+      }
+      if (o.failOnWarnings ?? world.strict) {
+        // A hook rather than a throw from this fixture's teardown: Vitest 5 reports a teardown error twice. It runs
+        // after the fixtures' teardown (so warnings from `transport.close()` / `world.stop()` count) and before
+        // `onTestFailed` (so the transcript is appended, its header at `endedAt`). A test that already failed keeps its
+        // own error.
+        onTestFinished((ctx) => {
+          if (world.warnings.length > 0 && (ctx as FailedContext).task.result?.state !== 'fail') {
+            throw warningsError(world);
+          }
+        });
       }
       try {
         await use(world);
       } finally {
+        endedAt = fakeStart !== undefined && !vi.isFakeTimers() ? lastLoggedTime(world, fakeStart) : world.clock.now();
         try {
           await world.stop();
         } finally {

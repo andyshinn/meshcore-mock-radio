@@ -15,6 +15,7 @@ import {
   FW_1_17_PROFILE,
   FW_1_17_REPEATER,
   FW_1_17_SENSOR,
+  FW_1_18_COMMANDS,
   FW_1_18_FEATURES,
   FW_1_18_PROFILE,
   FW_1_18_REPEATER,
@@ -25,6 +26,7 @@ import {
   repeaterProfile,
   resolveProfile,
   sensorProfile,
+  withoutCommands,
 } from '../../src/profiles/index.js';
 import * as radioProfile from '../../src/radio/profile.js';
 
@@ -74,6 +76,53 @@ describe('registry and resolution', () => {
     expect(pathHashModes(bare)).toEqual([0, 1, 2]);
     const partial: RadioProfile = { ...bare, features: { maxSearchResults: 8 } };
     expect(companionFeatures(partial)).toEqual({ ...FW_1_18_FEATURES, maxSearchResults: 8 });
+  });
+});
+
+describe('withoutCommands', () => {
+  it('FW_1_18_COMMANDS is every command the codec knows, incl. RUN_CLI_COMMAND', () => {
+    expect([...FW_1_18_COMMANDS].sort()).toEqual([...commandCodecs.values()].map((c) => c.type).sort());
+    expect(FW_1_18_COMMANDS.has('RUN_CLI_COMMAND')).toBe(true);
+    expect([...FW_1_18_COMMANDS].filter((t) => !FW_1_17_COMMANDS.has(t))).toEqual(['RUN_CLI_COMMAND']);
+  });
+
+  it('fw-1.18 minus one command keeps every other fw-1.18 command (RUN_CLI_COMMAND too) and field', () => {
+    const p = withoutCommands('fw-1.18', ['GET_STATS']);
+    expect(p.id).toBe('fw-1.18-GET_STATS');
+    expect([...(p.commands ?? [])].sort()).toEqual([...FW_1_18_COMMANDS].filter((t) => t !== 'GET_STATS').sort());
+    expect(p.commands?.has('RUN_CLI_COMMAND')).toBe(true);
+    const { id: _id, commands: _commands, ...rest } = p;
+    const { id: _baseId, commands: _baseCommands, ...baseRest } = FW_1_18_PROFILE;
+    expect(rest).toEqual(baseRest);
+    expect(Object.isFrozen(p)).toBe(true);
+  });
+
+  it("the base set is the profile's own: fw-1.17 (by name or object) stays without RUN_CLI_COMMAND", () => {
+    const p = withoutCommands(FW_1_17_PROFILE, ['GET_AUTOADD_CONFIG', 'SET_AUTOADD_CONFIG']);
+    expect(p.id).toBe('fw-1.17-GET_AUTOADD_CONFIG-SET_AUTOADD_CONFIG');
+    expect(p.fwVerCode).toBe(13);
+    expect(p.commands?.has('RUN_CLI_COMMAND')).toBe(false);
+    expect(p.commands?.has('GET_AUTOADD_CONFIG')).toBe(false);
+    expect(p.commands?.size).toBe(FW_1_17_COMMANDS.size - 2);
+    expect(withoutCommands('fw-1.17', ['GET_STATS']).commands?.has('RUN_CLI_COMMAND')).toBe(false);
+  });
+
+  it('does not touch the input; stacks; a command the base already lacks changes nothing', () => {
+    const once = withoutCommands('fw-1.18', ['GET_STATS']);
+    const twice = withoutCommands(once, ['SEND_LOGIN', 'GET_STATS']);
+    expect(twice.id).toBe('fw-1.18-GET_STATS-SEND_LOGIN');
+    expect(twice.commands?.has('SEND_LOGIN')).toBe(false);
+    expect(once.commands?.has('SEND_LOGIN')).toBe(true);
+    expect(FW_1_18_PROFILE.commands).toBeUndefined();
+    expect(FW_1_17_COMMANDS.has('GET_STATS')).toBe(true);
+    const same = withoutCommands('fw-1.17', ['RUN_CLI_COMMAND']);
+    expect(same.id).toBe('fw-1.17');
+    expect([...(same.commands ?? [])]).toEqual([...FW_1_17_COMMANDS]);
+  });
+
+  it('throws for unknown profiles and command names', () => {
+    expect(() => withoutCommands('fw-1.16', ['GET_STATS'])).toThrow(/unknown firmware profile "fw-1.16"/);
+    expect(() => withoutCommands('fw-1.18', ['GET_STAT' as 'GET_STATS'])).toThrow(/unknown command type "GET_STAT"/);
   });
 });
 

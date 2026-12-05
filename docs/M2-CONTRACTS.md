@@ -73,7 +73,7 @@ await world.stop();
 |---|---|---|---|
 | `seed` | `number` | `1` | Root PRNG (`createPrng`). |
 | `clock` | `'virtual' \| 'real' \| 'vitest' \| Clock` | `'virtual'` | `createClock(kind, clockOptions)`; a passed `Clock` is shared and never disposed by the world. |
-| `clockOptions` | `CreateClockOptions` | — | startTime, vitest `advance` hook. |
+| `clockOptions` | `CreateClockOptions` | — | startTime, vitest `advance` / `setSystemTime` hooks. `'vitest'` with `startTime` but no `setSystemTime` throws (the `/vitest` fixture applies `startTime` itself). `'real'` ignores `startTime`. |
 | `profile` | `string \| RadioProfile` | `'fw-1.18'` | `resolveProfile` (`src/radio/profile.ts`). |
 | `strict` | `boolean` | `false` | `world.warn` throws `StrictModeError` after emitting. |
 | `hopLatency` | `Duration` | `300` ms | Per transmission → delivery. |
@@ -128,6 +128,7 @@ class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry> implem
   readonly state: RadioState;
   readonly frames: readonly FrameLogEntry[];
   knows(...nodes: NodeRef[]): this;
+  forgets(...nodes: NodeRef[]): this;                         // post-0.1: as if another client sent REMOVE_CONTACT, no frames
   hears(node: NodeRef, opts?: HearsOptions): this;            // post-0.1: the node's advert via the on-air receive path
   connectInProcess(opts?: InProcessOptions): InProcessTransport;
   listen(opts: ListenOptions): Promise<ListenHandle>;         // { tcp?: number | TcpListenOptions; ws?: … (M3) }
@@ -446,6 +447,8 @@ attach(conn), detach(conn, reason?), handleFrame(bytes, conn) }` — implemented
 (in-process, TCP, M3 WebSocket) creates a `ClientConnection` per client, calls `attach`, feeds every complete
 command frame to `handleFrame` (sequentially per connection; the radio serialises across connections), and turns
 `write(frame)` into delivery. Replies go to the requesting connection, pushes to all (DESIGN §11).
+`handleFrame` copies the frame into a plain `Uint8Array` before queueing it, whatever subclass the caller passed
+(a Node `Buffer`), so decoded commands, `radio.frames` and radio state never hold a `Buffer`.
 Connection ids are `${kind}-${n}` per radio (deterministic frame logs).
 
 ### 4.3 In-process (`InProcessTransport`, `connectInProcess`)
@@ -453,7 +456,8 @@ Connection ids are `${kind}-${n}` per radio (deterministic frame logs).
 Starts `'connected'` and attached. `send` → `handleFrame`; resolves after the radio handled the frame and the
 frames it wrote (without `delay`) were delivered to `onData`. Delivery: FIFO via `queueMicrotask`, a copy per
 frame, never synchronous inside `write`; with `delay` via `link.clock`/timers. `close()` / `faults.disconnect()`:
-state `'idle'`, `detach` once. `send` when not connected rejects.
+state `'idle'`, `detach` once. `send` when not connected rejects. `send` takes a plain `Uint8Array` copy of the
+frame when called (a `Buffer`'s `slice()` would be a view), so later changes to the client's array are not seen.
 
 ### 4.4 TCP (`listenTcp`, framing)
 

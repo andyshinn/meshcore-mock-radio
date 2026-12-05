@@ -63,7 +63,7 @@ import type { RadioContext, RadioCoreContext, TransmitRoute } from './context.js
 import { dispatchCommand, HANDLERS, isStrictModeError } from './dispatcher.js';
 import { companionFeatures } from './profile.js';
 import { receivers } from './receive/index.js';
-import { nodeNameBytes } from './receive/shared.js';
+import { lookupContact, nodeNameBytes, removeContactEntry } from './receive/shared.js';
 import { defaultRadioPrefs, RadioState, sanitisePrefs } from './state.js';
 import type {
   AdvertOutcome,
@@ -233,6 +233,25 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
       c.lastAdvertTimestamp = timestamp;
       c.lastmod = this.rtc.now();
       if (advertPacket) c.advertPacket = advertPacket;
+    }
+    return this;
+  }
+
+  /**
+   * Remove contacts as if another client had sent REMOVE_CONTACT for each one (fw: companion_radio-MyMesh.cpp:1349-1358):
+   * the entry with the node's full key is looked up in the whole table, reserved slots included, and removed with
+   * `state.removeContact` (fw: helpers-BaseChatMesh.cpp:892-906), so later entries shift down and the stored advert
+   * goes with it. No frames are sent; firmware pushes nothing for a removed contact either, so a connected client
+   * still lists it until it syncs again. A node that is not stored is skipped. Throws for an unknown node or the
+   * radio itself, like `knows()`.
+   */
+  forgets(...nodes: NodeRef[]): this {
+    for (const ref of nodes) {
+      const node = this.world.node(ref);
+      if (!node) throw new Error(`MockRadio.forgets: unknown node ${typeof ref === 'string' ? ref : ref.id}`);
+      if (node === (this as unknown)) throw new Error('MockRadio.forgets: a radio cannot forget itself');
+      const c = lookupContact(this.state, node.publicKey);
+      if (c) removeContactEntry(this.state, c);
     }
     return this;
   }
@@ -443,9 +462,14 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
   /**
    * One complete command frame. Frames are processed strictly in arrival order across connections. Frames from a
    * connection that is not attached (closed, dropped by a reboot) or arriving after `stop()` are ignored.
+   *
+   * The frame is copied into a plain `Uint8Array` first, whatever subclass the caller used (a Node `Buffer`'s
+   * `slice()` would be a `Buffer` view), so decoded commands, `frames` and radio state never hold a `Buffer` and
+   * `toEqual` against a `Uint8Array` works.
    */
   handleFrame(bytes: Uint8Array, conn: ClientConnection): Promise<void> {
-    const run = this.queue.then(() => this.processFrame(bytes.slice(), conn));
+    const frame = new Uint8Array(bytes);
+    const run = this.queue.then(() => this.processFrame(frame, conn));
     this.queue = run.catch(() => undefined);
     return run;
   }

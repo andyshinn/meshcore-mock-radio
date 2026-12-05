@@ -4,6 +4,7 @@
  * exercised in child Vitest runs (vitest-child.test.ts).
  */
 import { beforeEach, describe, expectTypeOf, vi } from 'vitest';
+import { DEFAULT_VIRTUAL_START_TIME } from '../../src/clock/index.js';
 import { decodeFrame, encodeCommand } from '../../src/codec/index.js';
 import { ERR_CODE } from '../../src/constants/companion.js';
 import { toHaveReceivedCommand, toHaveResponded, toHaveSentOnAir } from '../../src/integrations/matchers.js';
@@ -68,6 +69,16 @@ describe('fixtures', () => {
       expect(radio.name).toBe('Dflt');
     });
   });
+
+  // A failing check would fail this test; the failing side runs in the child Vitest run (vitest-child.test.ts).
+  describe('createMockRadioTest({ failOnWarnings: false }) on a strict world', () => {
+    const lenient = createMockRadioTest({ world: { strict: true }, failOnWarnings: false });
+
+    lenient('a warning the test caught does not fail it', ({ world }) => {
+      expect(() => world.warn('test', 'expected')).toThrowError(/expected/);
+      expect(world.warnings).toHaveLength(1);
+    });
+  });
 });
 
 describe("clock: 'vitest'", () => {
@@ -100,6 +111,63 @@ describe("clock: 'vitest'", () => {
   test('fake timers are restored after a test that installed them', () => {
     expect(vi.isFakeTimers()).toBe(false);
   });
+
+  describe('start time', () => {
+    describe('default', () => {
+      test.override({ mockRadioOptions: { clock: 'vitest' } });
+
+      test('fake time starts at DEFAULT_VIRTUAL_START_TIME, like the virtual clock', ({ world }) => {
+        expect(DEFAULT_VIRTUAL_START_TIME).toBe(Date.UTC(2026, 0, 1));
+        expect(world.clock.now()).toBe(DEFAULT_VIRTUAL_START_TIME);
+        expect(Date.now()).toBe(DEFAULT_VIRTUAL_START_TIME);
+      });
+    });
+
+    describe('fakeTimers: true', () => {
+      test.override({ mockRadioOptions: { clock: 'vitest', fakeTimers: true } });
+
+      test('also starts at DEFAULT_VIRTUAL_START_TIME', ({ world }) => {
+        expect(world.clock.now()).toBe(DEFAULT_VIRTUAL_START_TIME);
+      });
+    });
+
+    describe('world.clockOptions.startTime', () => {
+      test.override({ mockRadioOptions: { clock: 'vitest', world: { clockOptions: { startTime: 1_000_000 } } } });
+
+      test('sets the start', async ({ world }) => {
+        expect(world.clock.now()).toBe(1_000_000);
+        await world.advance(250);
+        expect(Date.now()).toBe(1_000_250);
+      });
+    });
+
+    describe('an explicit fakeTimers.now', () => {
+      test.override({
+        mockRadioOptions: {
+          clock: 'vitest',
+          fakeTimers: { now: 5_000, toFake: ['setTimeout', 'clearTimeout', 'Date'] },
+          world: { clockOptions: { startTime: 1_000_000 } },
+        },
+      });
+
+      test('wins over startTime', ({ world }) => {
+        expect(world.clock.now()).toBe(5_000);
+      });
+    });
+
+    describe('fakeTimers: false with fake timers off', () => {
+      const t = createMockRadioTest({ clock: 'vitest', fakeTimers: false, world: { clockOptions: { startTime: 1 } } });
+
+      // The fixture throws before building the world, so the test fails without running its body.
+      t.fails('startTime throws instead of being ignored', ({ world }) => {
+        expect(world).toBeDefined();
+      });
+
+      test('nothing leaked', () => {
+        expect(vi.isFakeTimers()).toBe(false);
+      });
+    });
+  });
 });
 
 // `vi.useFakeTimers` before the fixture: fixtures are set up after beforeEach hooks.
@@ -114,6 +182,17 @@ describe('with fake timers already on (beforeEach)', () => {
     await world.advance(1000);
     expect(Date.now()).toBe(43_000);
     vi.useRealTimers();
+  });
+
+  describe('with world.clockOptions.startTime', () => {
+    test.override({ mockRadioOptions: { clock: 'vitest', world: { clockOptions: { startTime: 7_000_000 } } } });
+
+    test('moves the caller’s fake time there (vi.setSystemTime)', async ({ world }) => {
+      expect(world.clock.now()).toBe(7_000_000);
+      await world.advance(1000);
+      expect(Date.now()).toBe(7_001_000);
+      vi.useRealTimers();
+    });
   });
 });
 
@@ -132,9 +211,9 @@ describe('option helpers', () => {
     expect(
       mergeTestOptions(
         { world: { seed: 1, strict: true }, radio: { name: 'A' } },
-        { world: { seed: 2 }, transcript: false },
+        { world: { seed: 2 }, transcript: false, failOnWarnings: false },
       ),
-    ).toEqual({ world: { seed: 2, strict: true }, radio: { name: 'A' }, transcript: false });
+    ).toEqual({ world: { seed: 2, strict: true }, radio: { name: 'A' }, transcript: false, failOnWarnings: false });
   });
 });
 

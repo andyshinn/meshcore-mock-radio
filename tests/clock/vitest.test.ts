@@ -43,6 +43,13 @@ describe('VitestClock (under vi.useFakeTimers)', () => {
     expect(fired).toBe(true);
   });
 
+  it('startTime goes through the setSystemTime hook; without one it throws', () => {
+    const clock = new VitestClock({ startTime: 9_000, setSystemTime: (ms) => vi.setSystemTime(ms) });
+    expect(clock.now()).toBe(9_000);
+    expect(Date.now()).toBe(9_000);
+    expect(() => new VitestClock({ startTime: 9_000 })).toThrow(/startTime needs a setSystemTime hook/);
+  });
+
   it('sleep() resolves through advance(); nested promise chains settle', async () => {
     const clock = new VitestClock({ advance: (ms) => vi.advanceTimersByTimeAsync(ms) });
     const t0 = clock.now();
