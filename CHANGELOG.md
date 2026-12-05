@@ -65,7 +65,8 @@ All notable changes to this project are documented here. The format follows
   from `/vitest`): `'start'` (default, the whole log), `'mark'` (only frames after the radio's latest
   `radio.frameLog.mark()`) or a mark object. `expect(radio).not.toHaveReceivedCommand('GET_CONTACTS', undefined,
   { since: 'mark' })` now ignores handshake traffic. Failure messages name the window and count the matching frames
-  before it. `since: 'mark'` with no mark set throws a `TypeError`
+  before it. `since: 'mark'` with no mark set, a mark from another radio's `frameLog`, or `{ since }` passed as the
+  second argument (where it would be read as a partial) throws a `TypeError`
   ([#33](https://github.com/andyshinn/meshcore-mock-radio/issues/33)).
 - `frameLog.ofType(type, dir?)` is typed by name, like `waitForFrame` and `expectCommand`: a frame name returns
   `LoggedFrame<FrameOf<K>>[]` and a command name (meshcore-ts aliases included) `LoggedFrame<CommandOfName<N>>[]`,
