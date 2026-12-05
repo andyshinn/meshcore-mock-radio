@@ -345,6 +345,44 @@ describe('matchers', () => {
     ).toThrowError(/has no mark/);
   });
 
+  test('since passed as the second argument throws instead of matching as a partial', async ({ radio, transport }) => {
+    const mark = radio.frameLog.mark();
+    await transport.send(encodeCommand({ type: 'GET_CONTACTS', since: 5 }));
+
+    // read as a partial, `.not` would pass: no GET_CONTACTS has since === 'mark'
+    expect(() =>
+      expect(radio).not.toHaveReceivedCommand('GET_CONTACTS', { since: 'mark' } as unknown as { since: number }),
+    ).toThrowError(
+      new TypeError(
+        `toHaveReceivedCommand: { since } looks like options; pass them as the third argument: (type, undefined, { since: 'mark' })`,
+      ),
+    );
+    expect(() => expect(radio).toHavePushed('MSG_WAITING', { since: mark } as never)).toThrowError(
+      /^toHavePushed: \{ since \} looks like options; pass them as the third argument/,
+    );
+    // a real `since` field still matches as a partial
+    expect(radio).toHaveReceivedCommand('GET_CONTACTS', { since: 5 });
+    expect(radio).toHaveReceivedCommand('GET_CONTACTS', { since: 5 }, { since: mark });
+  });
+
+  test('since: a mark from another radio throws; a hand-built mark on a holder without a frameLog works', async ({
+    world,
+    radio,
+    transport,
+  }) => {
+    const other = world.radio({ id: 'other', name: 'Other' });
+    const foreign = other.frameLog.mark('other');
+    await transport.send(encodeCommand({ type: 'GET_CONTACTS' }));
+
+    expect(() => expect(radio).toHaveReceivedCommand('GET_CONTACTS', undefined, { since: foreign })).toThrowError(
+      new TypeError(
+        `toHaveReceivedCommand: since is a mark from another radio's frameLog (radio "Base" did not set it); pass a mark from this radio's frameLog.mark()`,
+      ),
+    );
+    const holder = { id: 'x', name: 'X', frames: radio.frames };
+    expect(toHaveReceivedCommand(holder, 'GET_CONTACTS', undefined, false, { since: { seq: 0, at: 0 } }).pass).toBe(true);
+  });
+
   test('toHaveSentOnAir: world or node receiver, partial or predicate', ({ world, radio }) => {
     const alice = world.companion({ name: 'Alice' });
     const bob = world.companion({ name: 'Bob' });

@@ -23,6 +23,14 @@ All notable changes to this project are documented here. The format follows
 - `VitestClockOptions.startTime` and a `setSystemTime` hook (`(ms) => vi.setSystemTime(ms)`), which
   `createClock('vitest', …)` passes through. The constructor applies `startTime` through the hook
   ([#30](https://github.com/andyshinn/meshcore-mock-radio/issues/30)).
+- `since` option on `toHaveReceivedCommand` and `toHavePushed`, as a third argument (`LogMatcherOptions`, exported
+  from `/vitest`): `'start'` (default, the whole log), `'mark'` (only frames after the radio's latest
+  `radio.frameLog.mark()`) or a mark object. `expect(radio).not.toHaveReceivedCommand('GET_CONTACTS', undefined,
+  { since: 'mark' })` now ignores handshake traffic. Failure messages name the window and count the matching frames
+  before it. `since: 'mark'` with no mark set, a mark from another radio's `frameLog`, or `{ since }` passed as the
+  second argument (where it would be read as a partial) throws a `TypeError`
+  ([#33](https://github.com/andyshinn/meshcore-mock-radio/issues/33)).
+- `radio.frameLog.since(mark?)`: the entries after a mark (the latest one by default), e.g. to check their order.
 
 ### Changed
 
@@ -100,13 +108,6 @@ All notable changes to this project are documented here. The format follows
   `== mark "…" ==` divider line.
 - `TranscriptOptions.omit`: frame type names and/or predicates to leave out of the frame logs, with a note that
   counts what was left out by type.
-- `since` option on `toHaveReceivedCommand` and `toHavePushed`, as a third argument (`LogMatcherOptions`, exported
-  from `/vitest`): `'start'` (default, the whole log), `'mark'` (only frames after the radio's latest
-  `radio.frameLog.mark()`) or a mark object. `expect(radio).not.toHaveReceivedCommand('GET_CONTACTS', undefined,
-  { since: 'mark' })` now ignores handshake traffic. Failure messages name the window and count the matching frames
-  before it. `since: 'mark'` with no mark set throws a `TypeError`
-  ([#33](https://github.com/andyshinn/meshcore-mock-radio/issues/33)).
-- `radio.frameLog.since(mark?)`: the entries after a mark (the latest one by default), e.g. to check their order.
 - `TranscriptOptions.collapse` (default `true`) and `formatFrameLogLines(log, opts)` / `formatFrameLogMark` from
   `/vitest`.
 - Raw name bytes alongside the decoded strings, set only when the bytes are not valid UTF-8: `nameBytes` on
