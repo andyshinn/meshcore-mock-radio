@@ -1,20 +1,21 @@
 /**
  * MockRadio end to end on a real World + VirtualClock: dispatch rules (docs/M2-CONTRACTS.md §3.6), frame log,
- * connections/pushes, reboot, RX log, self advert scoping, knows(), strict mode and stop().
+ * connections/pushes, reboot, RX log, self advert scoping, knows(), forgets(), strict mode and stop().
  */
 import net from 'node:net';
 import { describe, expect, it } from 'vitest';
 import { VirtualClock } from '../../src/clock/virtual.js';
 import { CodecError, type Command, decodeFrame, encodeCommand, type Frame } from '../../src/codec/index.js';
-import { CMD, ERR_CODE, PUSH, RESP } from '../../src/constants/companion.js';
+import { CMD, COMPANION_LIMITS, ERR_CODE, PUSH, RESP } from '../../src/constants/companion.js';
 import { ADV_TYPE, PAYLOAD_TYPE, ROUTE_TYPE, TXT_TYPE } from '../../src/constants/packet.js';
-import { calcTransportCode } from '../../src/crypto/hash.js';
+import { calcTransportCode, hashtagKey } from '../../src/crypto/hash.js';
 import { createIdentity } from '../../src/crypto/identity.js';
 import { createAdvert } from '../../src/mesh/index.js';
 import { decodePacket, encodePacket } from '../../src/packet/packet.js';
 import { decodeAdvert } from '../../src/packet/payloads/advert.js';
-import { FW_1_18_PROFILE } from '../../src/radio/profile.js';
+import { FW_1_18_PROFILE, withoutCommands } from '../../src/radio/profile.js';
 import type { MockRadio } from '../../src/radio/radio.js';
+import { RadioState } from '../../src/radio/state.js';
 import type { RadioOptions, RadioProfile } from '../../src/radio/types.js';
 import type { ClientConnection } from '../../src/transports/types.js';
 import { concatBytes, fromHex } from '../../src/util/bytes.js';
@@ -127,6 +128,16 @@ describe('command path', () => {
     expect(world.warnings).toEqual([]);
   });
 
+  it("withoutCommands('fw-1.18', ['GET_STATS']): only GET_STATS is refused; RUN_CLI_COMMAND still answers", async () => {
+    const { conn, send, world } = setup({}, { profile: withoutCommands('fw-1.18', ['GET_STATS']) });
+    await send({ type: 'GET_STATS', statsType: 0 });
+    await send({ type: 'RUN_CLI_COMMAND', command: 'get tx' });
+    await send({ type: 'GET_DEVICE_TIME' });
+    expect(conn.frames.map((f) => f.type)).toEqual(['ERR', 'CLI_REPLY', 'CURR_TIME']);
+    expect(conn.frames[0]).toEqual({ type: 'ERR', errCode: ERR_CODE.UNSUPPORTED_CMD });
+    expect(world.warnings).toEqual([]);
+  });
+
   // Every firmware command has a handler since M3, so these remove one from the radio's handler map.
   const withoutCli = (radio: MockRadio) => {
     const { RUN_CLI_COMMAND: _omit, ...rest } = radio.handlers;
@@ -222,6 +233,35 @@ describe('command path', () => {
     await send({ type: 'GET_DEVICE_TIME' });
     expect(radio.frames).toEqual([]);
     expect(radio.isConnected()).toBe(false);
+  });
+
+  it('a Buffer frame is copied into a plain Uint8Array: decoded bytes, frames and state compare with toEqual (#38)', async () => {
+    const { radio, send } = setup();
+    const key = hashtagKey('#portland');
+    const setScope = Buffer.from(encodeCommand({ type: 'SET_FLOOD_SCOPE_KEY', op: 0, key }));
+    const pending = send(setScope);
+    setScope.fill(0); // the radio took its copy when handleFrame was called, not when the frame was processed
+    await pending;
+    await send(Buffer.from(encodeCommand({ type: 'SET_DEFAULT_FLOOD_SCOPE', scope: { name: 'portland', key } })));
+    expect(radio.state.sendScope).toEqual(key);
+    expect(radio.state.prefs.defaultScope).toMatchObject({ name: 'portland', key });
+    const ins = radio.frames.filter((e) => e.dir === 'in');
+    expect(ins.map((e) => e.type)).toEqual(['SET_FLOOD_SCOPE_KEY', 'SET_DEFAULT_FLOOD_SCOPE']);
+    expect(ins[0]?.frame).toEqual({ type: 'SET_FLOOD_SCOPE_KEY', op: 0, key });
+    expect(ins[0]?.bytes).toEqual(encodeCommand({ type: 'SET_FLOOD_SCOPE_KEY', op: 0, key }));
+    for (const e of ins) expect(Buffer.isBuffer(e.bytes)).toBe(false);
+  });
+
+  it('the same holds end to end over connectInProcess (meshcore-ts sends Buffers)', async () => {
+    const world = makeWorld();
+    const radio = world.radio();
+    const t = radio.connectInProcess();
+    const key = hashtagKey('#portland');
+    await t.send(Buffer.from(encodeCommand({ type: 'SET_FLOOD_SCOPE_KEY', op: 0, key })));
+    await t.send(Buffer.from(encodeCommand({ type: 'SET_DEFAULT_FLOOD_SCOPE', scope: { name: 'portland', key } })));
+    expect(radio.state.sendScope).toEqual(key);
+    expect(radio.state.prefs.defaultScope).toMatchObject({ name: 'portland', key });
+    expect(radio.frames.find((e) => e.dir === 'in')?.frame).toEqual({ type: 'SET_FLOOD_SCOPE_KEY', op: 0, key });
   });
 });
 
@@ -521,6 +561,43 @@ describe('knows()', () => {
     expect(() => radio.knows(bob)).toThrow(/contacts table full/);
     expect(() => radio.knows('nobody')).toThrow(/unknown node/);
     expect(rpt.id).toBe('hilltop');
+  });
+});
+
+describe('forgets()', () => {
+  it('removes contacts like REMOVE_CONTACT without frames; skips unstored nodes; chains; throws like knows()', async () => {
+    const { world, radio, conn, send } = setup();
+    const alice = world.companion({ name: 'Alice' });
+    const bob = world.companion({ name: 'Bob' });
+    const carol = world.companion({ name: 'Carol' });
+    radio.knows(alice, bob);
+    expect(radio.forgets(bob, 'carol').knows(carol)).toBe(radio);
+    expect(radio.state.contacts.map((c) => c.name)).toEqual(['Alice', 'Carol']);
+    expect(radio.frames).toEqual([]);
+    expect(conn.frames).toEqual([]);
+    radio.forgets(bob); // not stored: skipped
+    await send({ type: 'REMOVE_CONTACT', publicKey: bob.publicKey });
+    await send({ type: 'RESET_PATH', publicKey: bob.publicKey });
+    expect(conn.frames).toEqual([
+      { type: 'ERR', errCode: ERR_CODE.NOT_FOUND },
+      { type: 'ERR', errCode: ERR_CODE.NOT_FOUND },
+    ]);
+    expect(() => radio.forgets('nobody')).toThrow(/MockRadio.forgets: unknown node nobody/);
+    expect(() => radio.forgets(radio)).toThrow(/cannot forget itself/);
+    expect(radio.state.contacts.map((c) => c.name)).toEqual(['Alice', 'Carol']);
+  });
+
+  it('finds a contact in a reserved slot and shifts the table like removeContact (fw: helpers-BaseChatMesh.cpp:892-906)', () => {
+    const { world, radio } = setup();
+    const alice = world.companion({ name: 'Alice' });
+    const bob = world.companion({ name: 'Bob' });
+    const carol = world.companion({ name: 'Carol' });
+    radio.knows(alice, carol);
+    radio.state.anonContacts[0] = RadioState.newContact(bob.publicKey.slice(), { type: ADV_TYPE.NONE });
+    radio.forgets(bob);
+    expect(radio.state.anonContacts).toHaveLength(COMPANION_LIMITS.MAX_ANON_CONTACTS);
+    expect(radio.state.anonContacts.at(-1)?.name).toBe('Alice'); // pulled into slot 7
+    expect(radio.state.contacts.map((c) => c.name)).toEqual(['Carol']);
   });
 });
 
