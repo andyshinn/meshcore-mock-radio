@@ -513,6 +513,7 @@ interface RadioProfile { /* M2 fields */ pathHashModes?; features?: Partial<Comp
 interface CompanionFeatures { cliCommandTxtType; cliDataPathReturn; unhandledResponsePush; maxSearchResults;
   channelSearchSkipsEmpty }
 companionFeatures(p), repeaterProfile(p), sensorProfile(p), pathHashModes(p), resolveProfile(name | p)
+withoutCommands(name | p, types) // copy without `types` (base: p.commands ?? FW_1_18_COMMANDS; id 'fw-1.18-GET_STATS')
 RADIO_PROFILES = { 'fw-1.18': FW_1_18_PROFILE, 'fw-1.17': FW_1_17_PROFILE }; DEFAULT_RADIO_PROFILE = FW_1_18_PROFILE
 ```
 `RadioProfile` moved to src/profiles/types.ts (src/radio/types.ts re-exports it; src/radio/profile.ts re-exports
@@ -587,7 +588,7 @@ otherwise time stands still. Logs: frames (`FrameLog` formatting), warnings, ste
 at `/steps` before listening). On the real clock, errors thrown by world timer callbacks (e.g. a `StrictModeError`
 from a delivery or a repeater reply) are caught, logged as `error: …` and kept in `handle.errors` — nothing awaits a
 real timer, so they would otherwise crash the process. Memory is bounded: `frameLog`, `world.onAir`,
-`world.warnings`, `handle.errors` and every companion's `messages` / `channelMessages` (also for nodes added later)
+`world.delivered`, `world.warnings`, `handle.errors` and every companion's `messages` / `channelMessages` (also for nodes added later)
 keep the newest `retain` entries (each trimmed in batches, at most `retain` + slack). Stdin: lines run in order. On a
 TTY, Ctrl-D closes serve, and `quit` / Ctrl-D typed while a `wait` runs close at once (the wait reports `cut short`);
 the end of a piped / redirected / already-ended stdin only stops command input (the notice is printed after the queued
@@ -615,31 +616,50 @@ whitespace; `"…"` groups (`\"` escapes); `#` starts a comment. `parseServeComm
 
 ```ts
 export { expect };                         // vitest's
-interface MockRadioTestOptions { world?: WorldOptions; radio?: RadioOptions; transcript?: boolean | TranscriptOptions }
+interface MockRadioTestOptions { world?: WorldOptions; radio?: RadioOptions; transcript?: boolean | TranscriptOptions;
+  failOnWarnings?: boolean /* default world.strict */ }
 interface TranscriptOptions { limit?: number /* lines per section, 200 */; collapse?: boolean /* true */;
-  since?: 'mark' | 'start' /* 'mark' */; omit?: FrameOmit | FrameOmit[] }   // FrameOmit = type name | (entry) => boolean
+  since?: 'mark' | 'start' /* 'mark' */; omit?: FrameOmit | FrameOmit[]   // FrameOmit = type name | (entry) => boolean
+  at?: number /* header time; world.clock.now() */ }
 formatTranscript(world, opts?): string;  formatFrameLogLines(log, opts?): string[];
 interface MockRadioFixtures { mockRadioOptions; world: World; radio: MockRadio; transport: InProcessTransport }
 createMockRadioTest(defaults?): TestAPI<MockRadioFixtures>;   const test = createMockRadioTest();
-interface MeshcoreMatchers<R> { toHaveReceivedCommand(type, match?); toHavePushed(type, match?);
-  toHaveSentOnAir(payloadType, match?) }   // augment vitest `Matchers` (Vitest 5 type params)
+interface LogMatcherOptions { since?: 'start' /* default */ | 'mark' | FrameLogMark }
+interface MeshcoreMatchers<R> { toHaveReceivedCommand(type, match?, opts?: LogMatcherOptions);
+  toHavePushed(type, match?, opts?: LogMatcherOptions); toHaveResponded(type, match?, opts?: LogMatcherOptions);
+  toHaveSentOnAir(payloadType, match?); toHaveHeard(payloadType, match?) }   // augment vitest `Matchers` (Vitest 5 type params)
 const meshcoreMatchers; installMatchers(): void;
 createGlobalSetup(scenarioPath, opts?): (project: GlobalSetupProject) => Promise<() => Promise<void>>;
 injectMockRadio(): ProvidedMockRadio;      // ProvidedContext.meshcoreMockRadio { host, tcpPort?, wsPort?, wsUrl? }
 ```
 Fixtures: `world` = `createWorld({ seed: 1, clock: 'virtual', ...opts.world })`; with `clock: 'vitest'` the fixture
-passes `clockOptions.advance = (ms) => vi.advanceTimersByTimeAsync(ms)`; registers `onTestFailed` → attach the
+passes `clockOptions.advance = (ms) => vi.advanceTimersByTimeAsync(ms)` and starts fake time at
+`clockOptions.startTime ?? DEFAULT_VIRTUAL_START_TIME` (the `now` of its `vi.useFakeTimers`, unless `fakeTimers.now`
+is given; `vi.setSystemTime(startTime)` when fake timers were already on; throws for `startTime` with
+`fakeTimers: false` and fake timers off); registers `onTestFailed` → attach the
 transcript (`formatTranscript`: each radio's frame log + `world.onAir` lines + warnings) when `transcript !== false`,
 appended to the first
 failing error's message and stack (`context.annotate` is not available once a test has failed), falling
 back to stderr when no error can carry it;
-teardown `await world.stop()`. Transcript frame sections: frames up to the radio's latest `frameLog.mark()` are
+when `failOnWarnings ?? world.strict`, registers `onTestFinished` → fail the test with every `world.warnings` entry
+(`formatWarning`) unless it already failed (an `onTestFinished` hook rather than a teardown throw: Vitest 5 reports a
+fixture-teardown error twice; it runs after the fixtures' teardown and before `onTestFailed`, so the transcript is
+appended, with the header's `at` below);
+teardown `await world.stop()`. `onTestFailed` runs after teardown (Vitest: `afterEach`, fixture cleanup, `onFinished`,
+`onFailed`), so the fixture takes the header's `at` before `world.stop()`: `world.clock.now()`, or, when the clock is
+`'vitest'` and fake timers were on at setup but are off by then (the test's `afterEach` restored them), the newest
+time the world logged. Transcript frame sections: frames up to the radio's latest `frameLog.mark()` are
 hidden unless `since: 'start'` (marks then print as `== mark … ==` dividers), `omit` drops frames by type name /
 predicate, three or more consecutive repeats of a 1–4 frame unit (same dir, kind, type, connection) collapse into one
 `#a–#b … T1 → T2 ×n (summary)` line, and `limit` keeps the newest lines (a run is one line); each step that hides
 frames adds a `… ` note. `radio` = `world.radio(opts.radio ?? { name: 'Base' })`; `transport` =
 `radio.connectInProcess()` (closed in teardown). Matchers are synchronous over the logs and print the decoded
-entries of that type on failure; `toHaveSentOnAir` receivers: `World` or any node (filters `from`). Global setup:
+entries of that type on failure; `since: 'mark'` (the radio's latest `frameLog.mark()`, `TypeError` when there is
+none) or a `FrameLogMark` restricts `toHaveReceivedCommand` / `toHavePushed` / `toHaveResponded` to frames with
+`seq > mark.seq`, and the failure message names the window and counts the matching frames before it;
+`toHaveSentOnAir` receivers: `World` or any node (filters `from`); `toHaveHeard` checks `world.delivered` with the same
+receivers (filters `to`), a partial matches the copy's `OnAirEntry` and a predicate gets the `DeliveryEvent`. Neither
+on-air matcher takes `since` (`world.onAir` / `world.delivered` have no marks). Global setup:
 `serve({ scenario, clock: 'real', tcp: 0, ...opts })`, `project.provide('meshcoreMockRadio', …)`.
 
 ### 7.5 `/playwright` (src/integrations/playwright.ts) — integrations

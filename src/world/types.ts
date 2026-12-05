@@ -131,11 +131,17 @@ export interface OnAirEntry {
   relays: number;
 }
 
+/** One copy of a transmission that reached a node (`world.delivered`, the `'deliver'` event). */
 export interface DeliveryEvent {
+  /** The transmission this copy is of. */
   entry: OnAirEntry;
+  /** The receiver. */
   to: NodeId;
+  /** `clock.now()` at delivery. */
   at: number;
+  /** dB as heard at the receiver (link SNR + jitter). */
   snr: number;
+  /** dBm as heard at the receiver (link RSSI + jitter). */
   rssi: number;
 }
 
@@ -164,6 +170,20 @@ export type WorldEvents = {
   stop: () => void;
   error: (err: unknown, event?: PropertyKey) => void;
 };
+
+// ---------------------------------------------------------------------------------------------
+// Moving time (`world.advanceUntil`)
+// ---------------------------------------------------------------------------------------------
+
+/** Options of `world.advanceUntil`. */
+export interface AdvanceUntilOptions {
+  /** Give up after this much clock time. Default 5000 ms, like `ExpectOptions.timeout`. */
+  timeout?: Duration;
+  /** Clock time per step. Default 25 ms. The last step is cut short so the clock never passes `timeout`. */
+  step?: Duration;
+  /** Named in the timeout error; a function is called only when the wait times out. */
+  what?: string | (() => string);
+}
 
 // ---------------------------------------------------------------------------------------------
 // The world as nodes see it

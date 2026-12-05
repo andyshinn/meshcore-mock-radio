@@ -5,7 +5,9 @@
  * Runner-agnostic: no vitest import.
  */
 import type { Clock } from '../clock/types.js';
-import type { FrameLogEntry } from '../radio/types.js';
+import type { FrameOf, FrameType } from '../codec/index.js';
+import { canonicalCmdName } from '../constants/companion.js';
+import type { CommandName, CommandOfName, FrameDirection, FrameLogEntry, LoggedFrame } from '../radio/types.js';
 import { toHex } from '../util/bytes.js';
 import { EventEmitter } from '../util/events.js';
 
@@ -57,6 +59,16 @@ export class FrameLog extends EventEmitter<FrameLogEvents> {
     return mark;
   }
 
+  /**
+   * Entries after `mark` (`seq > mark.seq`), oldest first; after the latest {@link mark} when none is given. Throws
+   * when no mark is given and none has been set (so a forgotten `mark()` fails instead of returning the whole log).
+   */
+  since(mark?: FrameLogMark): FrameLogEntry[] {
+    const from = mark ?? this.lastMark;
+    if (from === undefined) throw new Error('frameLog.since(): no mark given and none set; call frameLog.mark() first');
+    return this.entries.filter((e) => e.seq > from.seq);
+  }
+
   /** Append, assign `seq` (1-based) and `at` (`clock.now()`), emit `'frame'`. Returns the stored entry. */
   append(input: FrameLogInput): FrameLogEntry {
     const entry: FrameLogEntry = { seq: this.lastSeq + 1, at: this.clock.now(), ...input };
@@ -76,9 +88,21 @@ export class FrameLog extends EventEmitter<FrameLogEvents> {
     return n;
   }
 
-  /** Entries with this `type`, optionally restricted to one direction. */
-  ofType(type: string, dir?: FrameLogEntry['dir']): FrameLogEntry[] {
-    return this.entries.filter((e) => e.type === type && (dir === undefined || e.dir === dir));
+  /**
+   * Decoded entries with this `type`, optionally restricted to one direction. A frame or command name (meshcore-ts
+   * aliases such as `SEND_CHAN_TXT_MSG` included) types `frame` as that variant: `ofType('SENT')[0]?.frame.expectedAck`.
+   * Command and frame names never overlap, so `dir` is optional. Pre-encoded outbound bytes that failed to decode are
+   * logged under their code's name with `frame: undefined`; they are left out here (they stay in `entries`, and
+   * `ofType('UNKNOWN')` still returns the entries whose code has no codec).
+   */
+  ofType<K extends FrameType>(type: K, dir?: 'out'): LoggedFrame<FrameOf<K>>[];
+  ofType<N extends CommandName>(type: N, dir?: 'in'): LoggedFrame<CommandOfName<N>>[];
+  ofType(type: string, dir?: FrameDirection): FrameLogEntry[];
+  ofType(type: string, dir?: FrameDirection): FrameLogEntry[] {
+    const t = canonicalCmdName(type) ?? type;
+    return this.entries.filter(
+      (e) => e.type === t && (dir === undefined || e.dir === dir) && (e.frame !== undefined || t === 'UNKNOWN'),
+    );
   }
 
   /** The whole log as readable lines (see `formatFrameLogEntry`). */

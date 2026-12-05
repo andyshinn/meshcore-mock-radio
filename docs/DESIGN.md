@@ -303,6 +303,7 @@ const rpt   = world.repeater({ name: 'Hilltop', password: 'hunter2', guestPasswo
 world.link(radio, rpt, { snr: 9.5, rssi: -72 });
 world.link(rpt, alice, { snr: 4.0, rssi: -101 });
 radio.knows(alice, rpt);              // pre-seed contacts (as if adverts were heard), no frames
+// radio.forgets(alice) drops a contact silently, as if another client had sent REMOVE_CONTACT
 // mid-session: radio.hears(alice, { as: 'auto-add' | 'new-advert' }) runs the on-air advert path (pushes included)
 
 // connect a client
@@ -320,6 +321,7 @@ await world.play(s => s
 
 // expectations
 await radio.expectCommand('SEND_TXT_MSG', { text: 'hello' });
+await world.advanceUntil(radio.expectCommand('SET_DEVICE_TIME')); // fake clocks: step time until it settles
 const status = await radio.waitForPush('STATUS_RESPONSE');
 rpt.on('cli', 'neighbors', () => '-none-');       // override one CLI reply
 rpt.onCli('ver', { reply: 'v1', delay: '45s' });  // a late reply: lands after the client gave up
@@ -331,7 +333,8 @@ world.clock.advance('30s');
   `getState`. That is structurally meshcore-ts's `Ports.Transport`, so no import is needed. A
   small `toMeshcoreJsConnection()` adapter covers meshcore.js.
 - `radio.frames` is a typed log of every command and response/push, decoded,
-  for assertions and debugging. `world.onAir` logs every packet with its path.
+  for assertions and debugging. `world.onAir` logs every packet with its path;
+  `world.delivered` logs every copy that reached a node.
 - Errors and unimplemented paths emit `warning` events; a `strict: true` option
   turns them into test failures.
 
@@ -412,13 +415,18 @@ The core stays runner-agnostic; thin adapters ship as subpath exports.
   CoreSense is on 4.1, meshcore-ts on 5.0):
   - `test.extend` fixtures: `world`, `radio`, `transport`, torn down after
     each test, so tests read `test('…', async ({ radio, world }) => …)`.
-  - `expect.extend` matchers: `toHaveReceivedCommand(name, partial?)`,
-    `toHavePushed(name, partial?)`, `toHaveSentOnAir(payloadType, partial?)`.
+  - `expect.extend` matchers: `toHaveReceivedCommand(name, partial?, opts?)`,
+    `toHavePushed(name, partial?, opts?)`, `toHaveResponded(name, partial?, opts?)`,
+    `toHaveSentOnAir(payloadType, partial?)`, `toHaveHeard(payloadType, partial?)`.
+    `opts.since` (`'start'` default, `'mark'`, or a `FrameLogMark`) limits the
+    radio matchers to the frames after a `radio.frameLog.mark()`; the on-air
+    matchers take no `since` (marks belong to a radio's frame log).
   - `onTestFailed` hook that attaches the decoded frame log and on-air log to
     the failure, which turns "timed out" into a readable transcript. Repeated
     command / response runs (a 40-slot `GET_CHANNEL` sweep) collapse to one
     line, `radio.frameLog.mark()` hides the setup frames, and `transcript:
-    { limit, collapse, since, omit }` tunes it.
+    { limit, collapse, since, omit, at }` tunes it. The header's time is the
+    world time when the test ended (fake time with `clock: 'vitest'`).
   - `globalSetup` helper that starts a TCP/WS server from a scenario file for
     e2e suites and passes the port via `provide`/`inject`.
   - Virtual clock vs `vi.useFakeTimers()`: the mock never touches globals, so
