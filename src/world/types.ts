@@ -131,11 +131,17 @@ export interface OnAirEntry {
   relays: number;
 }
 
+/** One copy of a transmission that reached a node (`world.delivered`, the `'deliver'` event). */
 export interface DeliveryEvent {
+  /** The transmission this copy is of. */
   entry: OnAirEntry;
+  /** The receiver. */
   to: NodeId;
+  /** `clock.now()` at delivery. */
   at: number;
+  /** dB as heard at the receiver (link SNR + jitter). */
   snr: number;
+  /** dBm as heard at the receiver (link RSSI + jitter). */
   rssi: number;
 }
 

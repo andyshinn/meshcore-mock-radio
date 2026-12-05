@@ -1,15 +1,16 @@
 /**
  * Runner-agnostic bodies of the `/vitest` matchers (DESIGN §12a, docs/M3-CONTRACTS.md §7.4):
- * `toHaveReceivedCommand`, `toHavePushed`, `toHaveResponded`, `toHaveSentOnAir`. Each is a synchronous check over what was already
- * logged (`radio.frames`, or only the frames after a `radio.frameLog.mark()` with `since`; `world.onAir`) and returns `{ pass, message }` in the shape Jest / Vitest custom matchers
- * use; `message()` is worded for the direction that failed (`isNot`). No test-runner import here.
+ * `toHaveReceivedCommand`, `toHavePushed`, `toHaveResponded`, `toHaveSentOnAir`, `toHaveHeard`. Each is a
+ * synchronous check over what was already logged (`radio.frames`, or only the frames after a `radio.frameLog.mark()`
+ * with `since`; `world.onAir`; `world.delivered`) and returns `{ pass, message }` in the shape Jest / Vitest custom
+ * matchers use; `message()` is worded for the direction that failed (`isNot`). No test-runner import here.
  */
 import { CMD, canonicalCmdName, PUSH, RESP } from '../constants/companion.js';
 import { PAYLOAD_TYPE } from '../constants/packet.js';
 import type { FrameLogEntry } from '../radio/types.js';
 import { matchesPartial } from '../testing/expect.js';
 import { describeValue, type FrameLogMark, formatFrameLogEntry } from '../testing/frameLog.js';
-import type { OnAirEntry } from '../world/types.js';
+import type { DeliveryEvent, OnAirEntry } from '../world/types.js';
 import { formatOnAirEntry, nodeLabel } from './transcript.js';
 
 export interface MatcherOutcome {
@@ -42,6 +43,10 @@ export interface LogMatcherOptions {
 /** What `toHaveSentOnAir` needs: a `World` (every entry) or a node (entries it transmitted). */
 export interface OnAirHolder {
   readonly onAir: readonly OnAirEntry[];
+}
+/** What `toHaveHeard` needs: a `World` (every delivered copy) or a node (the copies it heard). */
+export interface DeliveredHolder {
+  readonly delivered: readonly DeliveryEvent[];
 }
 export interface OnAirNode {
   readonly id: string;
@@ -93,8 +98,45 @@ export function asOnAirSource(received: unknown): { onAir: readonly OnAirEntry[]
   );
 }
 
+/** The delivery log and the node filter for `toHaveHeard`'s receiver (same receivers as `toHaveSentOnAir`). */
+export function asDeliveredSource(received: unknown): {
+  delivered: readonly DeliveryEvent[];
+  node?: OnAirNode;
+  label: string;
+} {
+  const hasDelivered = (v: unknown): v is DeliveredHolder =>
+    isObject(v) && Array.isArray((v as { delivered?: unknown }).delivered);
+  if (isObject(received) && typeof received.id === 'string' && hasDelivered(received.world)) {
+    const node = received as unknown as OnAirNode;
+    return {
+      delivered: (received.world as DeliveredHolder).delivered,
+      node,
+      label: nodeLabel(node.kind, node.id, node.name),
+    };
+  }
+  if (hasDelivered(received)) return { delivered: received.delivered, label: 'world' };
+  if (isObject(received) && hasDelivered(received.world)) return { delivered: received.world.delivered, label: 'world' };
+  throw new TypeError(
+    `toHaveHeard: expected a World or a node (radio, companion, repeater, sensor), received ${describeReceived(received)}`,
+  );
+}
+
 function radioLabel(r: FrameLogHolder): string {
   return nodeLabel('radio', r.id, r.name);
+}
+
+/** `#1 @1000 alice FLOOD ADVERT hops=0 … → hill @1300 snr=9.5 rssi=-72`. */
+function formatDelivery(e: DeliveryEvent): string {
+  const round = (n: number) => Math.round(n * 100) / 100;
+  return `${formatOnAirEntry(e.entry)} → ${e.to} @${e.at} snr=${round(e.snr)} rssi=${round(e.rssi)}`;
+}
+
+function checkPayloadType(matcher: string, payloadType: string): void {
+  if (payloadType !== 'UNKNOWN' && !Object.hasOwn(PAYLOAD_TYPE, payloadType)) {
+    throw new TypeError(
+      `${matcher}: unknown payload type "${payloadType}" (expected one of ${Object.keys(PAYLOAD_TYPE).join(', ')}, UNKNOWN)`,
+    );
+  }
 }
 
 function matchingClause(match: unknown): string {
@@ -331,11 +373,7 @@ export function toHaveResponded(
  */
 export function toHaveSentOnAir(received: unknown, payloadType: string, match: unknown, isNot = false): MatcherOutcome {
   const src = asOnAirSource(received);
-  if (payloadType !== 'UNKNOWN' && !Object.hasOwn(PAYLOAD_TYPE, payloadType)) {
-    throw new TypeError(
-      `toHaveSentOnAir: unknown payload type "${payloadType}" (expected one of ${Object.keys(PAYLOAD_TYPE).join(', ')}, UNKNOWN)`,
-    );
-  }
+  checkPayloadType('toHaveSentOnAir', payloadType);
   const node = src.node;
   const sent = node ? src.onAir.filter((e) => e.from === node.id) : src.onAir;
   return check({
@@ -347,6 +385,31 @@ export function toHaveSentOnAir(received: unknown, payloadType: string, match: u
     verb: `have sent ${payloadType} on air`,
     noun: `${payloadType} transmissions${node ? ` from ${node.id}` : ''}`,
     others: () => `On air${node ? ` from ${node.id}` : ''}: ${countTypes(sent.map((e) => e.payloadType))}`,
+    isNot,
+  });
+}
+
+/**
+ * `expect(worldOrNode).toHaveHeard(payloadType, match?)`: some `world.delivered` copy (delivered to that node when a
+ * node is given) whose entry's `payloadType` is the PAYLOAD_TYPE key name and that matches `match`. A partial is
+ * matched against the copy's `OnAirEntry` (as in `toHaveSentOnAir`); a predicate gets the whole `DeliveryEvent`, so
+ * it can check `snr`, `rssi` and the delivery `at` too.
+ */
+export function toHaveHeard(received: unknown, payloadType: string, match: unknown, isNot = false): MatcherOutcome {
+  const src = asDeliveredSource(received);
+  checkPayloadType('toHaveHeard', payloadType);
+  const node = src.node;
+  const heard = node ? src.delivered.filter((e) => e.to === node.id) : src.delivered;
+  const to = node ? ` to ${node.id}` : '';
+  return check({
+    candidates: heard.filter((e) => e.entry.payloadType === payloadType),
+    match,
+    value: (e) => (typeof match === 'function' ? e : e.entry),
+    format: formatDelivery,
+    subject: src.label,
+    verb: `have heard ${payloadType}`,
+    noun: `${payloadType} copies delivered${to}`,
+    others: () => `Delivered${to}: ${countTypes(heard.map((e) => e.entry.payloadType))}`,
     isNot,
   });
 }
