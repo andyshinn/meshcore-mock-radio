@@ -84,14 +84,24 @@ export function createFaults(init: FaultSettings | undefined, disconnect: () => 
 /**
  * The radio started handling `command` from the connection owning `faults`: remove and return the first armed
  * `replyTo` fault that matches it (the connection's own first, then its listener's). A `where` predicate that throws
- * propagates to the caller.
+ * is disarmed (so it warns once and stops shadowing faults armed after it) and the error propagates to the caller.
  */
 export function takeReplyFault(faults: Faults, command: Command): ReplyFault | undefined {
   for (let f: Faults | undefined = faults; f !== undefined; f = parentFaults.get(f)) {
     const list = armedReplies.get(f);
     if (list === undefined) continue;
-    const i = list.findIndex((a) => a.type === command.type && (a.where === undefined || matchesPartial(command, a.where)));
-    if (i >= 0) return (list.splice(i, 1)[0] as ArmedReply).fault;
+    for (let i = 0; i < list.length; i++) {
+      const a = list[i] as ArmedReply;
+      if (a.type !== command.type) continue;
+      let hit: boolean;
+      try {
+        hit = a.where === undefined || matchesPartial(command, a.where);
+      } catch (err) {
+        list.splice(i, 1); // a broken matcher is disarmed so it warns once
+        throw err;
+      }
+      if (hit) return (list.splice(i, 1)[0] as ArmedReply).fault;
+    }
   }
   return undefined;
 }
