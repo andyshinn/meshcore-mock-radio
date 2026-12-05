@@ -6,24 +6,64 @@
  */
 import { parseDuration } from '../clock/duration.js';
 import type { Clock, TimerHandle } from '../clock/types.js';
-import type { FaultSettings, Faults } from './types.js';
+import type { Command } from '../codec/index.js';
+import { canonicalCmdName } from '../constants/companion.js';
+import { matchesPartial } from '../testing/expect.js';
+import type { FaultSettings, Faults, ReplyFault } from './types.js';
 
 function count(n: number | undefined): number {
   return n !== undefined && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
 }
 
+/** One `faults.replyTo` waiting for its command. */
+interface ArmedReply {
+  /** Canonical command type. */
+  type: string;
+  fault: ReplyFault;
+  where: unknown;
+}
+
+/** Armed `replyTo` faults of each `Faults` object, in arming order. */
+const armedReplies = new WeakMap<Faults, ArmedReply[]>();
+/** A connection's `Faults` → its listener's (listener `replyTo` applies to any of its connections). */
+const parentFaults = new WeakMap<Faults, Faults>();
+
+/** Validate and copy a `replyTo` fault (an invalid duration throws now rather than when the reply is written). */
+function checkReplyFault(fault: ReplyFault): ReplyFault {
+  if (fault !== null && typeof fault === 'object') {
+    if ('drop' in fault && fault.drop === true) return { drop: true };
+    if ('delay' in fault) {
+      parseDuration(fault.delay);
+      return { delay: fault.delay };
+    }
+  }
+  throw new TypeError('faults.replyTo: fault must be { delay: Duration } or { drop: true }');
+}
+
 /**
  * Build a live `Faults` object from initial settings. `disconnect` is what `faults.disconnect()` does for the owner
- * (close one connection, or every connection of a listener).
+ * (close one connection, or every connection of a listener). `parent` is the listener's `Faults` for a connection
+ * accepted by a listener: its armed `replyTo` faults also apply to this connection.
  */
-export function createFaults(init: FaultSettings | undefined, disconnect: () => void): Faults {
+export function createFaults(init: FaultSettings | undefined, disconnect: () => void, parent?: Faults): Faults {
   const s = init ?? {};
-  return {
+  const replies: ArmedReply[] = [];
+  const faults: Faults = {
     dropNext: count(s.dropNext),
     dropNextIn: count(s.dropNextIn),
     delay: s.delay ?? 0,
     splitWrites: count(s.splitWrites),
     refuse: s.refuse === true,
+    replyTo(command: string, fault: ReplyFault, where?: unknown): () => void {
+      const type = canonicalCmdName(command);
+      if (type === undefined) throw new TypeError(`faults.replyTo: unknown command ${JSON.stringify(command)}`);
+      const armed: ArmedReply = { type, fault: checkReplyFault(fault), where };
+      replies.push(armed);
+      return () => {
+        const i = replies.indexOf(armed);
+        if (i >= 0) replies.splice(i, 1);
+      };
+    },
     disconnect,
     reset() {
       this.dropNext = 0;
@@ -31,8 +71,53 @@ export function createFaults(init: FaultSettings | undefined, disconnect: () => 
       this.delay = 0;
       this.splitWrites = 0;
       this.refuse = false;
+      replies.length = 0;
     },
   };
+  armedReplies.set(faults, replies);
+  if (parent) parentFaults.set(faults, parent);
+  return faults;
+}
+
+/**
+ * The radio started handling `command` from the connection owning `faults`: remove and return the first armed
+ * `replyTo` fault that matches it (the connection's own first, then its listener's). A `where` predicate that throws
+ * is disarmed (so it warns once and stops shadowing faults armed after it) and the error propagates to the caller.
+ */
+export function takeReplyFault(faults: Faults, command: Command): ReplyFault | undefined {
+  for (let f: Faults | undefined = faults; f !== undefined; f = parentFaults.get(f)) {
+    const list = armedReplies.get(f);
+    if (list === undefined) continue;
+    for (let i = 0; i < list.length; i++) {
+      const a = list[i] as ArmedReply;
+      if (a.type !== command.type) continue;
+      let hit: boolean;
+      try {
+        hit = a.where === undefined || matchesPartial(command, a.where);
+      } catch (err) {
+        list.splice(i, 1); // a broken matcher is disarmed so it warns once
+        throw err;
+      }
+      if (hit) return (list.splice(i, 1)[0] as ArmedReply).fault;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Delivery delay in ms for one radio→client frame: the connection's `delay` plus a `replyTo` `delay`, or undefined
+ * when a `replyTo` `drop` discards the frame.
+ */
+export function frameDelayMs(faults: Faults, fault: ReplyFault | undefined): number | undefined {
+  if (fault === undefined) return delayMs(faults);
+  if ('drop' in fault) return undefined;
+  let extra = 0;
+  try {
+    extra = Math.max(0, parseDuration(fault.delay));
+  } catch {
+    // checked when armed
+  }
+  return delayMs(faults) + extra;
 }
 
 /** Per-connection copy of a listener's current settings (`refuse` is listener-only and not copied). */

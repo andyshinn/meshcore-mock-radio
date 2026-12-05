@@ -18,8 +18,16 @@
  */
 import { createServer, type Server, type Socket } from 'node:net';
 import { COMPANION_LIMITS } from '../constants/companion.js';
-import { connectionSettings, createFaults, delayMs, OrderedDelivery, takeDrop } from './faults.js';
-import type { ClientConnection, Faults, RadioLink, TcpConnectionInfo, TcpListenOptions, TcpServerHandle } from './types.js';
+import { connectionSettings, createFaults, frameDelayMs, OrderedDelivery, takeDrop, takeReplyFault } from './faults.js';
+import type {
+  ClientConnection,
+  Faults,
+  RadioLink,
+  ReplyFault,
+  TcpConnectionInfo,
+  TcpListenOptions,
+  TcpServerHandle,
+} from './types.js';
 
 /** Client → radio frame marker. fw: helpers-ArduinoSerialInterface.cpp:46 */
 export const SERIAL_FRAME_IN = 0x3c;
@@ -174,7 +182,7 @@ class TcpConnection implements TcpConnectionInfo {
   ) {
     this.remoteAddress = socket.remoteAddress;
     this.remotePort = socket.remotePort;
-    this.faults = createFaults(connectionSettings(listenerFaults), () => this.shutdown('fault: disconnect'));
+    this.faults = createFaults(connectionSettings(listenerFaults), () => this.shutdown('fault: disconnect'), listenerFaults);
     this.delivery = new OrderedDelivery(link.clock, (bytes) => this.writeSerial(bytes));
     const self = this;
     this.connection = {
@@ -183,7 +191,8 @@ class TcpConnection implements TcpConnectionInfo {
       get open() {
         return self.isOpen;
       },
-      write: (frame) => this.radioWrite(frame),
+      write: (frame, fault) => this.radioWrite(frame, fault),
+      takeReplyFault: (command) => takeReplyFault(this.faults, command),
       close: (reason) => this.shutdown(reason ?? 'closed by radio'),
     };
 
@@ -213,13 +222,15 @@ class TcpConnection implements TcpConnectionInfo {
     }
   }
 
-  private radioWrite(frame: Uint8Array): void {
+  private radioWrite(frame: Uint8Array, fault?: ReplyFault): void {
     if (!this.isOpen) return;
+    const delay = frameDelayMs(this.faults, fault);
+    if (delay === undefined) return; // faults.replyTo drop
     if (takeDrop(this.faults, 'dropNext')) return;
     // fw: helpers-ArduinoSerialInterface.cpp:25-28 — oversize frames are silently not written.
     const framed = encodeRadioSerialFrame(frame);
     if (!framed) return;
-    this.delivery.push(framed, delayMs(this.faults));
+    this.delivery.push(framed, delay);
   }
 
   private writeSerial(framed: Uint8Array): void {

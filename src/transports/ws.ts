@@ -23,7 +23,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { Duplex } from 'node:stream';
 import { type RawData, WebSocket, WebSocketServer } from 'ws';
 import { COMPANION_LIMITS } from '../constants/companion.js';
-import { connectionSettings, createFaults, delayMs, OrderedDelivery, takeDrop } from './faults.js';
+import { connectionSettings, createFaults, frameDelayMs, OrderedDelivery, takeDrop, takeReplyFault } from './faults.js';
 import {
   encodeClientSerialFrame,
   encodeRadioSerialFrame,
@@ -36,6 +36,7 @@ import type {
   ClientConnection,
   Faults,
   RadioLink,
+  ReplyFault,
   Transport,
   TransportState,
   WsConnectionInfo,
@@ -115,7 +116,11 @@ class WsConnection implements WsConnectionInfo {
     this.remoteAddress = req.socket.remoteAddress;
     this.remotePort = req.socket.remotePort;
     this.deframer = framing === 'serial' ? new RadioSerialDeframer() : undefined;
-    this.faults = createFaults(connectionSettings(listenerFaults), () => this.shutdown('fault: disconnect', 'abort'));
+    this.faults = createFaults(
+      connectionSettings(listenerFaults),
+      () => this.shutdown('fault: disconnect', 'abort'),
+      listenerFaults,
+    );
     this.delivery = new OrderedDelivery(link.clock, (bytes) => this.send(bytes));
     const self = this;
     this.connection = {
@@ -124,7 +129,8 @@ class WsConnection implements WsConnectionInfo {
       get open() {
         return self.isOpen;
       },
-      write: (frame) => this.radioWrite(frame),
+      write: (frame, fault) => this.radioWrite(frame, fault),
+      takeReplyFault: (command) => takeReplyFault(this.faults, command),
       close: (reason) => this.shutdown(reason ?? 'closed by radio', WS_CLOSE.NORMAL),
     };
 
@@ -186,18 +192,20 @@ class WsConnection implements WsConnectionInfo {
     }
   }
 
-  private radioWrite(frame: Uint8Array): void {
+  private radioWrite(frame: Uint8Array, fault?: ReplyFault): void {
     if (!this.isOpen) return;
+    const delay = frameDelayMs(this.faults, fault);
+    if (delay === undefined) return; // faults.replyTo drop
     if (takeDrop(this.faults, 'dropNext')) return;
     // Same rule as the serial / BLE interfaces: oversize frames are silently not written
     // (fw: helpers-ArduinoSerialInterface.cpp:25-28; upstream src/helpers/esp32/SerialBLEInterface.cpp:167-171).
     if (this.framing === 'serial') {
       const framed = encodeRadioSerialFrame(frame);
       if (!framed) return;
-      this.delivery.push(framed, delayMs(this.faults));
+      this.delivery.push(framed, delay);
     } else {
       if (frame.length > MAX_FRAME_SIZE) return;
-      this.delivery.push(frame.slice(), delayMs(this.faults));
+      this.delivery.push(frame.slice(), delay);
     }
   }
 

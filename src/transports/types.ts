@@ -11,6 +11,8 @@
  * Type-only module: no runtime code.
  */
 import type { Clock, Duration } from '../clock/types.js';
+import type { Command } from '../codec/index.js';
+import type { CommandName, CommandOfName, Matcher } from '../radio/types.js';
 
 // ---------------------------------------------------------------------------------------------
 // Client side (meshcore-ts Ports.Transport, structurally)
@@ -55,6 +57,12 @@ export interface FaultSettings {
   refuse?: boolean;
 }
 
+/**
+ * What `faults.replyTo` does to the response frames of one command: `delay` holds each back that much longer than
+ * the connection's own `delay` (radio→client order is kept, so later frames wait behind it); `drop` discards them.
+ */
+export type ReplyFault = { delay: Duration } | { drop: true };
+
 /** Live, mutable fault controls. Counters decrement as they fire. */
 export interface Faults {
   dropNext: number;
@@ -62,9 +70,21 @@ export interface Faults {
   delay: Duration;
   splitWrites: number;
   refuse: boolean;
+  /**
+   * Fault the response frame(s) the radio writes to this connection while it handles the next `command` it receives
+   * from this connection (meshcore-ts aliases allowed), optionally only one that matches `where` (a partial or a
+   * predicate, as `toHaveReceivedCommand` / `expectCommand` take). Pushes are not affected. One-shot: the first
+   * matching command takes it. Several armed faults fire in arming order, one per command. Frame log entries of
+   * the faulted responses carry `fault`. `reset()` clears it. Returns a function that disarms it if it has not fired.
+   *
+   * On a TCP / WebSocket listener's `faults` it applies to the next matching command on any of its connections
+   * (a connection's own armed faults are tried first). Throws a `TypeError` for an unknown command or an invalid
+   * fault / duration.
+   */
+  replyTo<N extends CommandName>(command: N, fault: ReplyFault, where?: Matcher<CommandOfName<N>>): () => void;
   /** Drop the connection(s) now, from the radio side (client sees state 'idle' / socket close). */
   disconnect(): void;
-  /** Restore all settings to 0/false. */
+  /** Restore all settings to 0/false and disarm every `replyTo`. */
   reset(): void;
 }
 
@@ -87,8 +107,15 @@ export interface ClientConnection {
   /**
    * Radio → client: one complete, already-encoded companion frame (code byte + body). The transport applies
    * faults and framing ('>' + len16 LE + frame for TCP). Never throws; never synchronously re-enters the radio.
+   * `fault`: a `faults.replyTo` fault the radio applies to this response frame (from `takeReplyFault`).
    */
-  write(frame: Uint8Array): void;
+  write(frame: Uint8Array, fault?: ReplyFault): void;
+  /**
+   * Optional: called by the radio when it starts handling a decoded command from this connection. Returns (and
+   * disarms) the first armed `faults.replyTo` fault that matches it; the radio then passes it to `write` with
+   * every response frame it writes to this connection for that command.
+   */
+  takeReplyFault?(command: Command): ReplyFault | undefined;
   /** Close from the radio side (reboot, `world.stop()`, `faults.disconnect()`). Calls `RadioLink.detach`. */
   close(reason?: string): void;
 }

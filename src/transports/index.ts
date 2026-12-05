@@ -19,6 +19,7 @@ export type {
   ListenHandle,
   ListenOptions,
   RadioLink,
+  ReplyFault,
   TcpConnectionInfo,
   TcpListenOptions,
   TcpServerHandle,
