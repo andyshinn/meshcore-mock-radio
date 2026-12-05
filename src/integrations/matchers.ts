@@ -22,15 +22,19 @@ export interface FrameLogHolder {
   readonly id: string;
   readonly name: string;
   readonly frames: readonly FrameLogEntry[];
-  /** Read for `since: 'mark'` (a `MockRadio`'s `frameLog`). */
-  readonly frameLog?: { readonly lastMark?: FrameLogMark | undefined };
+  /**
+   * Read for `since: 'mark'` (a `MockRadio`'s `frameLog`); when `marks` is there, a mark passed as `since` must be
+   * one of them.
+   */
+  readonly frameLog?: { readonly lastMark?: FrameLogMark | undefined; readonly marks?: readonly FrameLogMark[] };
 }
 
 /** Options of `toHaveReceivedCommand` / `toHavePushed`. */
 export interface LogMatcherOptions {
   /**
    * Which frames to check: `'start'` (default) the whole log; `'mark'` only frames after the radio's latest
-   * `radio.frameLog.mark()` (a `TypeError` when there is none); a {@link FrameLogMark} only frames after that mark.
+   * `radio.frameLog.mark()` (a `TypeError` when there is none); a {@link FrameLogMark} only frames after that mark,
+   * which must come from the same radio's `frameLog` (a `TypeError` for another radio's mark).
    */
   since?: 'start' | 'mark' | FrameLogMark;
 }
@@ -135,6 +139,12 @@ function logWindow(radio: FrameLogHolder, opts: LogMatcherOptions | undefined, m
       );
     }
   } else if (isMark(since)) {
+    const marks = radio.frameLog?.marks;
+    if (Array.isArray(marks) && !marks.includes(since)) {
+      throw new TypeError(
+        `${matcher}: since is a mark from another radio's frameLog (${radioLabel(radio)} did not set it); pass a mark from this radio's frameLog.mark()`,
+      );
+    }
     mark = since;
   } else {
     throw new TypeError(
@@ -148,6 +158,21 @@ function logWindow(radio: FrameLogHolder, opts: LogMatcherOptions | undefined, m
     clause,
     before: radio.frames.filter((e) => e.seq <= at),
   };
+}
+
+/**
+ * Throws when `match` is a plain object whose `since` is a matcher window (`'start'`, `'mark'` or a mark) and no
+ * options were given: the options were passed as the second argument, where they would be read as a partial (and
+ * `.not` would pass silently). No frame field takes those values (GET_CONTACTS `since` is a number).
+ */
+function rejectOptionsAsMatch(match: unknown, opts: LogMatcherOptions | undefined, matcher: string): void {
+  if (opts !== undefined || match === null || typeof match !== 'object' || Array.isArray(match)) return;
+  const since = (match as { since?: unknown }).since;
+  if (since === 'start' || since === 'mark' || isMark(since)) {
+    throw new TypeError(
+      `${matcher}: { since } looks like options; pass them as the third argument: (type, undefined, { since: ${since === 'start' || since === 'mark' ? `'${since}'` : 'mark'} })`,
+    );
+  }
 }
 
 function safeMatch(value: unknown, match: unknown): boolean {
@@ -213,6 +238,7 @@ export function toHaveReceivedCommand(
       `toHaveReceivedCommand: unknown command name "${name}" (expected one of ${Object.keys(CMD).join(', ')})`,
     );
   }
+  rejectOptionsAsMatch(match, opts, 'toHaveReceivedCommand');
   const win = logWindow(radio, opts, 'toHaveReceivedCommand');
   const commands = win.entries.filter(isCommand);
   const named = type === name ? type : `${name} (${type})`;
@@ -246,6 +272,7 @@ export function toHavePushed(
   if (!Object.hasOwn(PUSH, name)) {
     throw new TypeError(`toHavePushed: "${name}" is not a push (expected one of ${Object.keys(PUSH).join(', ')})`);
   }
+  rejectOptionsAsMatch(match, opts, 'toHavePushed');
   const win = logWindow(radio, opts, 'toHavePushed');
   const pushes = win.entries.filter(isPush);
   return check({
