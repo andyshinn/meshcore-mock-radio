@@ -388,7 +388,8 @@ docs/M3-CONTRACTS.md §6.2). 1.17 can't be told apart from
 - **WebSocket**: one binary message per frame (no serial framing), with an option
   for serial framing inside WS to match bridges that do that.
 - All transports support injected faults: disconnect, delay, frame drop,
-  partial/split writes (TCP), and refusing connections.
+  partial/split writes (TCP), a cut partway through a frame (TCP, WS serial
+  framing), and refusing connections.
 
 ## 12. Testing the package
 

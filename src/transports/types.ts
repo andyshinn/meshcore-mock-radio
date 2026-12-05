@@ -53,6 +53,17 @@ export interface FaultSettings {
    * re-assembly). 0/undefined = one write per frame. In-process ignores it (frames are atomic, like BLE).
    */
   splitWrites?: number;
+  /**
+   * TCP and WS `'serial'` only: write just the first N bytes of the next radio→client serial frame
+   * (`'>'` + len16 + frame), then close the connection (reason `'fault: cut'`), so the client sees a partial frame
+   * followed by EOF. One-shot: cleared when it fires. 0/undefined = off. N ≥ the framed length writes the whole frame
+   * before closing. Applies to the next frame actually written: a `dropNext` or `replyTo` drop does not use it up, a
+   * `delay` or `replyTo` delay is waited out first, and any earlier frame still being written goes first. Frames
+   * queued behind it are never written. Split into `splitWrites` pieces when both are set. The cut frame and the
+   * frames behind it are reported to `write`'s `onDropped` (the cut one with the byte count), so the frame log marks
+   * them. In-process and WS `'frame'` ignore it (and leave it set).
+   */
+  cutNext?: number;
   /** Listener-level: refuse new connections while true (TCP accepts then destroys; in-process → state 'error'). */
   refuse?: boolean;
 }
@@ -69,6 +80,7 @@ export interface Faults {
   dropNextIn: number;
   delay: Duration;
   splitWrites: number;
+  cutNext: number;
   refuse: boolean;
   /**
    * Fault the response frame(s) the radio writes to this connection while it handles the next `command` it receives
@@ -94,6 +106,9 @@ export interface Faults {
 
 export type ConnectionKind = 'in-process' | 'tcp' | 'ws';
 
+/** `ClientConnection.write`'s drop report; `cutAfter` is set only for a frame `cutNext` cut short. */
+export type OnDropped = (cutAfter?: number) => void;
+
 /**
  * One connected client, as the radio sees it. Created by a transport, registered with
  * `RadioLink.attach`, unregistered with `RadioLink.detach` (exactly once, on whichever side closes first).
@@ -110,9 +125,10 @@ export interface ClientConnection {
    * `fault`: a `faults.replyTo` fault the radio applies to this response frame (from `takeReplyFault`).
    * `onDropped` is called (at most once) when the frame will never reach the client: synchronously when a fault
    * drops it (`dropNext`, a `replyTo` drop), later when a disconnect discards it while it waits for delivery
-   * (`delay`, a `replyTo` delay).
+   * (`delay`, a `replyTo` delay) or a `cutNext` cut discards it. A frame `cutNext` cuts calls it with `cutAfter`, the
+   * number of framed bytes the client did get.
    */
-  write(frame: Uint8Array, fault?: ReplyFault, onDropped?: () => void): void;
+  write(frame: Uint8Array, fault?: ReplyFault, onDropped?: OnDropped): void;
   /**
    * Optional: called by the radio when it starts handling a decoded command from this connection. Returns (and
    * disarms) the first armed `faults.replyTo` fault that matches it; the radio then passes it to `write` with

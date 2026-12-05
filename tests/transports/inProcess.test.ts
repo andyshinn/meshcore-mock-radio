@@ -260,10 +260,18 @@ describe('InProcessTransport faults', () => {
   });
 
   it('reset() clears every setting', () => {
-    const { t } = setup({ faults: { dropNext: 3, dropNextIn: 2, delay: '1s', splitWrites: 4 } });
-    expect(t.faults).toMatchObject({ dropNext: 3, dropNextIn: 2, delay: '1s', splitWrites: 4, refuse: false });
+    const { t } = setup({ faults: { dropNext: 3, dropNextIn: 2, delay: '1s', splitWrites: 4, cutNext: 5 } });
+    expect(t.faults).toMatchObject({ dropNext: 3, dropNextIn: 2, delay: '1s', splitWrites: 4, cutNext: 5, refuse: false });
     t.faults.reset();
-    expect(t.faults).toMatchObject({ dropNext: 0, dropNextIn: 0, delay: 0, splitWrites: 0, refuse: false });
+    expect(t.faults).toMatchObject({ dropNext: 0, dropNextIn: 0, delay: 0, splitWrites: 0, cutNext: 0, refuse: false });
+  });
+
+  it('cutNext is ignored (frames are atomic) and left set', async () => {
+    const { link, t, rx } = setup({ faults: { cutNext: 2 } });
+    await t.send(u8(1));
+    expect(rx).toEqual([u8(0x81)]);
+    expect(t.faults.cutNext).toBe(2);
+    expect(link.detached).toEqual([]);
   });
 
   it('a throwing onData callback does not stop later frames from being delivered', async () => {

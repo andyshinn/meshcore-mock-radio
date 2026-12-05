@@ -142,6 +142,7 @@ export function droppedEverywhere(e: FrameLogEntry): boolean {
  * One line: `#3 @1700000000123 in  [in-process-1] APP_START {"type":"APP_START",...}`, with
  * ` (dropped by fault: in-process-1)` when a transport dropped it and ` (delayed by fault: 7s)` for a `faults.replyTo`
  * delay (both in one pair of parentheses, `; `-separated, when a disconnect then discarded the delayed frame).
+ * A connection whose copy `faults.cutNext` cut short is listed as ` (cut by fault: tcp-1 after 3 bytes)` instead.
  */
 export function formatFrameLogEntry(e: FrameLogEntry): string {
   const arrow = e.dir === 'in' ? 'in ' : 'out';
@@ -150,7 +151,10 @@ export function formatFrameLogEntry(e: FrameLogEntry): string {
   const err = e.error ? ` error: ${e.error}` : '';
   const faults: string[] = [];
   if (e.fault !== undefined && 'delay' in e.fault) faults.push(`delayed by fault: ${String(e.fault.delay)}`);
-  if (e.dropped !== undefined && e.dropped.length > 0) faults.push(`dropped by fault: ${e.dropped.join(',')}`);
+  const cut = e.cut ?? [];
+  const dropped = (e.dropped ?? []).filter((id) => !cut.some((c) => c.conn === id));
+  if (dropped.length > 0) faults.push(`dropped by fault: ${dropped.join(',')}`);
+  if (cut.length > 0) faults.push(`cut by fault: ${cut.map((c) => `${c.conn} after ${c.bytes} bytes`).join(', ')}`);
   const fault = faults.length > 0 ? ` (${faults.join('; ')})` : '';
   return `#${e.seq} @${e.at} ${arrow} ${conns} ${e.kind} ${e.type} ${body}${err}${fault}`;
 }

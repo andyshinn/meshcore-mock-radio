@@ -87,6 +87,15 @@ All notable changes to this project are documented here. The format follows
     (`Dropped by fault: ADVERT ×1`).
   - Transports report drops through an optional `onDropped` callback, the new third argument of
     `ClientConnection.write` (after `fault`), and an optional `RadioLink.handleDroppedFrame(bytes, conn)`.
+- `cutNext` fault (`FaultSettings` / `Faults`) for TCP and WebSocket `'serial'` connections: the next radio→client
+  frame is written only up to its first N bytes, then the connection closes (reason `'fault: cut'`), so a client's
+  de-framer can be tested against a link that drops partway through a frame. One-shot, cleared by `reset()`; in-process
+  and WebSocket `'frame'` framing ignore it ([#27](https://github.com/andyshinn/meshcore-mock-radio/issues/27)).
+  - It fires on the next frame actually written: a `dropNext` or `faults.replyTo` drop does not use it up, and a
+    `delay` or `replyTo` delay is waited out first.
+  - The cut frame is marked in the frame log: its connection is in `dropped` and, with the byte count, in the new
+    `FrameLogEntry.cut`; the transcript line ends in `(cut by fault: tcp-1 after 3 bytes)`. Frames queued behind it
+    are never written and are marked `(dropped by fault: tcp-1)`. `onDropped` gets the byte count for a cut frame.
 
 ### Changed
 
