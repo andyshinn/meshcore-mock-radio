@@ -655,8 +655,10 @@ predicate, three or more consecutive repeats of a 1–4 frame unit (same dir, ki
 frames adds a `… ` note. `radio` = `world.radio(opts.radio ?? { name: 'Base' })`; `transport` =
 `radio.connectInProcess()` (closed in teardown). Matchers are synchronous over the logs and print the decoded
 entries of that type on failure; `since: 'mark'` (the radio's latest `frameLog.mark()`, `TypeError` when there is
-none) or a `FrameLogMark` restricts `toHaveReceivedCommand` / `toHavePushed` / `toHaveResponded` to frames with
-`seq > mark.seq`, and the failure message names the window and counts the matching frames before it;
+none) or a `FrameLogMark` (`TypeError` when the radio's `frameLog.marks` does not hold it) restricts
+`toHaveReceivedCommand` / `toHavePushed` / `toHaveResponded` to frames with `seq > mark.seq`, and the failure message
+names the window and counts the matching frames before it; a `match` object whose `since` is `'start'`, `'mark'` or a
+mark, with no `opts`, is a `TypeError` (options passed as the second argument);
 `toHaveSentOnAir` receivers: `World` or any node (filters `from`); `toHaveHeard` checks `world.delivered` with the same
 receivers (filters `to`), a partial matches the copy's `OnAirEntry` and a predicate gets the `DeliveryEvent`. Neither
 on-air matcher takes `since` (`world.onAir` / `world.delivered` have no marks). Global setup:
