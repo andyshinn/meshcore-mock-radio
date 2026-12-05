@@ -29,6 +29,13 @@ All notable changes to this project are documented here. The format follows
   TCP socket it reconnected). Set `false` for a test that provokes a warning on purpose and asserts
   `world.warnings` itself, or `true` to check a non-strict world. A test that already failed keeps its own error
   ([#32](https://github.com/andyshinn/meshcore-mock-radio/issues/32)).
+- `since` option on `toHaveReceivedCommand` and `toHavePushed`, as a third argument (`LogMatcherOptions`, exported
+  from `/vitest`): `'start'` (default, the whole log), `'mark'` (only frames after the radio's latest
+  `radio.frameLog.mark()`) or a mark object. `expect(radio).not.toHaveReceivedCommand('GET_CONTACTS', undefined,
+  { since: 'mark' })` now ignores handshake traffic. Failure messages name the window and count the matching frames
+  before it. `since: 'mark'` with no mark set, a mark from another radio's `frameLog`, or `{ since }` passed as the
+  second argument (where it would be read as a partial) throws a `TypeError`
+  ([#33](https://github.com/andyshinn/meshcore-mock-radio/issues/33)).
 
 ### Changed
 
@@ -100,6 +107,7 @@ All notable changes to this project are documented here. The format follows
   `== mark "…" ==` divider line.
 - `TranscriptOptions.omit`: frame type names and/or predicates to leave out of the frame logs, with a note that
   counts what was left out by type.
+- `radio.frameLog.since(mark?)`: the entries after a mark (the latest one by default), e.g. to check their order.
 - `TranscriptOptions.collapse` (default `true`) and `formatFrameLogLines(log, opts)` / `formatFrameLogMark` from
   `/vitest`.
 - Raw name bytes alongside the decoded strings, set only when the bytes are not valid UTF-8: `nameBytes` on

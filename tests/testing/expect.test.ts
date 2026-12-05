@@ -85,6 +85,22 @@ describe('FrameLog', () => {
     expect(log.entries.filter((e) => e.seq > second.seq).map((e) => e.seq)).toEqual([3]);
     expect(log.entries).toHaveLength(3); // marks are not entries
   });
+
+  it('since(mark?) returns the entries after a mark, the latest one by default', () => {
+    const { log, cmd, out } = setup();
+    expect(() => log.since()).toThrowError('frameLog.since(): no mark given and none set; call frameLog.mark() first');
+    const empty = log.mark('empty');
+    cmd({ type: 'GET_DEVICE_TIME' });
+    const first = log.mark('first');
+    cmd({ type: 'APP_START', appName: 'x' });
+    out({ type: 'CURR_TIME', epochSecs: 1 }, 'response');
+    expect(log.since().map((e) => e.type)).toEqual(['APP_START', 'CURR_TIME']);
+    expect(log.since(first).map((e) => e.seq)).toEqual([2, 3]);
+    expect(log.since(empty).map((e) => e.seq)).toEqual([1, 2, 3]);
+    log.mark('last');
+    expect(log.since()).toEqual([]);
+    expect(log.since(first)).toHaveLength(2);
+  });
 });
 
 describe('Expectations', () => {
