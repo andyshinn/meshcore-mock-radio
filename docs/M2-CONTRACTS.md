@@ -148,6 +148,10 @@ type RadioEvents = BaseNodeEvents & { frame; connect; disconnect; warning };
 
 `FrameLogEntry = { seq, at, dir: 'in'|'out', kind: 'command'|'response'|'push', type, frame, bytes, conns, error? }`.
 An undecodable inbound frame is logged with `type: 'UNKNOWN'`, `frame: undefined` and `error`.
+`radio.frameLog.ofType(type, dir?)` returns the decoded entries of one type. A frame name (`FrameType`) or command
+name (`CommandName`, aliases resolved) gives `LoggedFrame<FrameOf<K>>[]` / `LoggedFrame<CommandOfName<N>>[]`, where
+`LoggedFrame<F> = Omit<FrameLogEntry, 'frame'> & { frame: F }`; any other string gives `FrameLogEntry[]`. Pre-encoded
+outbound bytes that fail to decode are logged under their code's name with `frame: undefined`, and `ofType` skips them.
 
 ### 1.5 Remote node models (M2 surface)
 

@@ -6,7 +6,7 @@
 import { beforeEach, describe, expectTypeOf, vi } from 'vitest';
 import { DEFAULT_VIRTUAL_START_TIME } from '../../src/clock/index.js';
 import { decodeFrame, encodeCommand } from '../../src/codec/index.js';
-import { ERR_CODE } from '../../src/constants/companion.js';
+import { ERR_CODE, RESP } from '../../src/constants/companion.js';
 import { toHaveHeard, toHaveReceivedCommand, toHaveResponded, toHaveSentOnAir } from '../../src/integrations/matchers.js';
 import { formatTranscript } from '../../src/integrations/transcript.js';
 import {
@@ -347,6 +347,40 @@ describe('matchers', () => {
     expect(() =>
       toHaveReceivedCommand({ id: 'x', name: 'X', frames: [] }, 'APP_START', undefined, false, { since: 'mark' }),
     ).toThrowError(/has no mark/);
+  });
+
+  test('frameLog.ofType agrees with the radio matchers on aliases, undecoded entries and marks', async ({
+    radio,
+    transport,
+  }) => {
+    radio.handlers = {
+      ...radio.handlers,
+      GET_DEVICE_TIME: (_cmd, ctx) => ctx.reply(Uint8Array.of(RESP.CURR_TIME, 1)), // body too short to decode
+    };
+    await transport.send(encodeCommand({ type: 'SYNC_NEXT_MESSAGE' }));
+    const mark = radio.frameLog.mark('setup');
+    await transport.send(encodeCommand({ type: 'SYNC_NEXT_MESSAGE' }));
+    await transport.send(encodeCommand({ type: 'GET_DEVICE_TIME' }));
+    const afterMark = <E extends { seq: number }>(es: E[]) => es.filter((e) => e.seq > mark.seq);
+
+    // Alias resolution: both see the two SYNC_NEXT_MESSAGE commands, one of them after the mark.
+    expect(radio.frameLog.ofType('GET_NEXT_MSG')).toHaveLength(2);
+    expect(toHaveReceivedCommand(radio, 'GET_NEXT_MSG', undefined).pass).toBe(true);
+    const since = afterMark(radio.frameLog.ofType('GET_NEXT_MSG'));
+    expect(since.map((e) => e.seq)).toEqual(
+      radio.frameLog
+        .since(mark)
+        .filter((e) => e.type === 'SYNC_NEXT_MESSAGE')
+        .map((e) => e.seq),
+    );
+    expect(toHaveReceivedCommand(radio, 'GET_NEXT_MSG', undefined, false, { since: mark }).pass).toBe(true);
+    expect(afterMark(radio.frameLog.ofType('NO_MORE_MESSAGES'))).toHaveLength(1);
+    expect(toHaveResponded(radio, 'NO_MORE_MESSAGES', undefined, false, { since: 'mark' }).pass).toBe(true);
+
+    // An undecoded CURR_TIME is in the log, but neither ofType nor toHaveResponded counts it.
+    expect(radio.frames.at(-1)).toMatchObject({ dir: 'out', kind: 'response', type: 'CURR_TIME', frame: undefined });
+    expect(radio.frameLog.ofType('CURR_TIME')).toEqual([]);
+    expect(toHaveResponded(radio, 'CURR_TIME', undefined).pass).toBe(false);
   });
 
   test('toHaveResponded: responses only, partial on the decoded frame', async ({ world, radio, transport }) => {

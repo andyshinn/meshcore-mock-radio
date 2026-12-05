@@ -52,6 +52,10 @@ All notable changes to this project are documented here. The format follows
   before it. `since: 'mark'` with no mark set, a mark from another radio's `frameLog`, or `{ since }` passed as the
   second argument (where it would be read as a partial) throws a `TypeError`
   ([#33](https://github.com/andyshinn/meshcore-mock-radio/issues/33)).
+- `frameLog.ofType(type, dir?)` is typed by name, like `waitForFrame` and `expectCommand`: a frame name returns
+  `LoggedFrame<FrameOf<K>>[]` and a command name (meshcore-ts aliases included) `LoggedFrame<CommandOfName<N>>[]`,
+  so `ofType('SENT')[0]?.frame.expectedAck` needs no cast. `LoggedFrame<F>` is exported. A plain `string` still
+  returns `FrameLogEntry[]` ([#36](https://github.com/andyshinn/meshcore-mock-radio/issues/36)).
 
 ### Changed
 
@@ -62,6 +66,9 @@ All notable changes to this project are documented here. The format follows
   explicit `fakeTimers.now` still wins. When fake timers are already on, a given `startTime` is applied with
   `vi.setSystemTime`. Tests that expected fake time to start at the real wall clock now start at 2026-01-01; pass
   `fakeTimers: { ...DEFAULT_FAKE_TIMERS, now: Date.now() }` for the old behaviour.
+- `frameLog.ofType` resolves meshcore-ts command aliases (`ofType('SEND_CHAN_TXT_MSG')` used to return nothing) and
+  leaves out pre-encoded outbound frames that did not decode (logged under their code's name with
+  `frame: undefined`); they are still in `entries` ([#36](https://github.com/andyshinn/meshcore-mock-radio/issues/36)).
 
 ### Fixed
 

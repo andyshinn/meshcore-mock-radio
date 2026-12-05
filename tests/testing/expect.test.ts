@@ -1,10 +1,10 @@
 /**
  * src/testing: FrameLog, matchesPartial and the claim/timeout rules of Expectations (docs/M2-CONTRACTS.md §3.9).
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import { VirtualClock } from '../../src/clock/virtual.js';
-import type { Command, Frame } from '../../src/codec/index.js';
-import type { FrameLogEntry } from '../../src/radio/types.js';
+import type { Command, CommandOf, Frame, FrameOf } from '../../src/codec/index.js';
+import type { FrameLogEntry, LoggedFrame } from '../../src/radio/types.js';
 import {
   describeValue,
   ExpectationError,
@@ -62,6 +62,34 @@ describe('FrameLog', () => {
     );
     expect(log.format().split('\n')).toHaveLength(2);
     expect(describeValue({ k: Uint8Array.of(0xab, 1) })).toBe('{"k":"0xab01"}');
+  });
+
+  it('ofType types frame by name, resolves command aliases and skips undecoded entries', () => {
+    const { log, cmd, out } = setup();
+    cmd({ type: 'GET_DEVICE_TIME' });
+    out({ type: 'CURR_TIME', epochSecs: 1 }, 'response');
+    cmd({ type: 'SEND_CHANNEL_TXT_MSG', txtType: 0, channelIdx: 2, timestamp: 5, text: 'hi' });
+    // Pre-encoded bytes with a known code that did not decode (what `writeFrame` logs for a malformed raw reply).
+    log.append({ dir: 'out', kind: 'response', type: 'CURR_TIME', frame: undefined, bytes: Uint8Array.of(9), conns: [] });
+    log.append({ dir: 'in', kind: 'command', type: 'UNKNOWN', frame: undefined, bytes: Uint8Array.of(0xfe), conns: [] });
+
+    const times = log.ofType('CURR_TIME');
+    expectTypeOf(times).toEqualTypeOf<LoggedFrame<FrameOf<'CURR_TIME'>>[]>();
+    expect(times.map((e) => e.frame.epochSecs)).toEqual([1]);
+    expect(log.ofType('CURR_TIME', 'out')).toEqual(times);
+
+    const posts = log.ofType('SEND_CHAN_TXT_MSG', 'in'); // meshcore-ts alias
+    expectTypeOf(posts).toEqualTypeOf<LoggedFrame<CommandOf<'SEND_CHANNEL_TXT_MSG'>>[]>();
+    expect(posts.map((e) => e.frame.channelIdx)).toEqual([2]);
+    expect(log.ofType('SEND_CHANNEL_TXT_MSG')).toEqual(posts);
+    expect(log.ofType('SEND_CHAN_TXT_MSG', 'out')).toEqual([]);
+
+    expectTypeOf(log.ofType('CURR_TIME', 'in')).toEqualTypeOf<FrameLogEntry[]>();
+    const name: string = 'CURR_TIME';
+    expectTypeOf(log.ofType(name)).toEqualTypeOf<FrameLogEntry[]>();
+    expect(log.ofType(name)).toEqual(times);
+    expect(log.ofType('UNKNOWN').map((e) => e.seq)).toEqual([5]);
+    expect(log.ofType('NOT_A_TYPE')).toEqual([]);
   });
 
   it('describeValue prints a Buffer as hex too (not its toJSON form)', () => {
