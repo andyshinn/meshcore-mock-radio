@@ -53,7 +53,7 @@ function result(title: string): JsonAssertion {
 
 describe('child Vitest run', () => {
   it('runs every spec (the global-setup import does not break the run)', () => {
-    expect(report.numPassedTests + report.numFailedTests).toBe(6);
+    expect(report.numPassedTests + report.numFailedTests).toBe(8);
   });
 
   it('createGlobalSetup → injectMockRadio: the test reached the served radio over WebSocket', () => {
@@ -90,6 +90,18 @@ describe('child Vitest run', () => {
     expect(msg).toMatch(
       /--- radio "Base" frames \(84\) ---\n… 2 frames omitted \(omit: DEVICE_INFO ×2\)\n… 3 earlier entries omitted\n#5–#82 @[\d–]+ \[in-process-1\] GET_CHANNEL → CHANNEL_INFO ×39 \(channelIdx 1–39, name "", secret 0x0{32}\)\n== mark "handshake done" @\d+ \(after #82\) ==\n#83 @\d+ in {2}\[in-process-1\] command DEVICE_QUERY /,
     );
+  });
+
+  it("clock: 'vitest': the header shows the fake time the test ended at, not the real time at teardown", () => {
+    const msg = result('fails on fake time: the header shows when the test ended').failureMessages.join('\n');
+    expect(msg).toContain('meshcore-mock-radio transcript: seed 1, profile fw-1.18, clock vitest @1767225607000\n');
+    expect(msg).toMatch(/#1 @1767225605000 in {2}\[in-process-1\] command DEVICE_QUERY/);
+  });
+
+  it("clock: 'vitest' when the test's afterEach already restored real timers: the newest logged time", () => {
+    const msg = result('fails on fake time: the header shows the newest logged time').failureMessages.join('\n');
+    expect(msg).toContain('meshcore-mock-radio transcript: seed 1, profile fw-1.18, clock vitest @1767225605000\n');
+    expect(msg).toMatch(/#2 @1767225605000 out \[in-process-1\] response DEVICE_INFO/);
   });
 
   it('transcript: false leaves the error alone', () => {

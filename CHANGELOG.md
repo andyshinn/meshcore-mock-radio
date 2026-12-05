@@ -13,6 +13,41 @@ All notable changes to this project are documented here. The format follows
   `withoutCommands('fw-1.18', ['GET_STATS'])` keeps `RUN_CLI_COMMAND`. The id gets a suffix per removed command
   (`'fw-1.18-GET_STATS'`), and an unknown command name throws. `FW_1_18_COMMANDS` is exported as the full fw-1.18
   set; `FW_1_18_PROFILE.commands` stays undefined ([#39](https://github.com/andyshinn/meshcore-mock-radio/issues/39)).
+- `radio.forgets(...nodes)`: removes contacts as if another client had sent `REMOVE_CONTACT` for each one
+  (`state.removeContact`, so the reserved-slot shift is modelled), with no frames, as on firmware. A node that is not
+  stored is skipped; an unknown node or the radio itself throws, like `knows()`
+  ([#37](https://github.com/andyshinn/meshcore-mock-radio/issues/37)).
+- `TranscriptOptions.at`: the time printed in the transcript header (default `world.clock.now()`), so a direct
+  `formatTranscript(world, { at })` call can stamp it with a chosen time
+  ([#31](https://github.com/andyshinn/meshcore-mock-radio/issues/31)).
+- `VitestClockOptions.startTime` and a `setSystemTime` hook (`(ms) => vi.setSystemTime(ms)`), which
+  `createClock('vitest', …)` passes through. The constructor applies `startTime` through the hook
+  ([#30](https://github.com/andyshinn/meshcore-mock-radio/issues/30)).
+
+### Changed
+
+- **`clock: 'vitest'` fixtures start fake time at a fixed instant**
+  ([#30](https://github.com/andyshinn/meshcore-mock-radio/issues/30)). When the fixture installs fake timers it
+  passes `now: world.clockOptions.startTime ?? DEFAULT_VIRTUAL_START_TIME` (2026-01-01, the virtual clock's start),
+  so frame-log, on-air and transcript timestamps, advert timestamps and RTC readings repeat from run to run. An
+  explicit `fakeTimers.now` still wins. When fake timers are already on, a given `startTime` is applied with
+  `vi.setSystemTime`. Tests that expected fake time to start at the real wall clock now start at 2026-01-01; pass
+  `fakeTimers: { ...DEFAULT_FAKE_TIMERS, now: Date.now() }` for the old behaviour.
+
+### Fixed
+
+- With `clock: 'vitest'`, the failure transcript header showed the real time at teardown above frames stamped in
+  fake time: `onTestFailed` runs after the fixture has restored real timers. The fixture now stamps the header with
+  the world time when the test and its `afterEach` hooks ended. If the test's own `afterEach` already restored real
+  timers (`fakeTimers: false`), it uses the newest time the world logged
+  ([#31](https://github.com/andyshinn/meshcore-mock-radio/issues/31)).
+- Client frames are copied into plain `Uint8Array`s, so the bytes the radio decodes are never Node `Buffer`s. A client
+  that sends `Buffer`s over the in-process transport (meshcore-ts does) used to get `Buffer`s back in `radio.frames`,
+  `radio.state.sendScope`, `radio.state.prefs.defaultScope.key` and the other byte fields of decoded commands, and
+  Vitest's `toEqual` / `toMatchObject` against a `Uint8Array` (e.g. `hashtagKey('#portland')`) failed on the
+  constructor. The copy is also taken when `send` / `handleFrame` is called, not later: a `Buffer`'s `slice()` is a
+  view, so changing the client's buffer after `send` used to change what the radio read
+  ([#38](https://github.com/andyshinn/meshcore-mock-radio/issues/38)).
 
 ## [0.1.2] - 2026-11-29
 
@@ -49,10 +84,6 @@ All notable changes to this project are documented here. The format follows
   `PUSH_NEW_ADVERT` + `PUSH_CONTACTS_FULL` (table full), with `PUSH_CONTACT_DELETED` when overwrite-oldest
   evicts a contact. `as: 'auto-add' | 'new-advert'` overrides the radio's auto-add settings for that advert. A
   known contact is updated. `knows()` is unchanged and still sends no frames (#5).
-- `radio.forgets(...nodes)`: removes contacts as if another client had sent `REMOVE_CONTACT` for each one
-  (`state.removeContact`, so the reserved-slot shift is modelled), with no frames, as on firmware. A node that is not
-  stored is skipped; an unknown node or the radio itself throws, like `knows()`
-  ([#37](https://github.com/andyshinn/meshcore-mock-radio/issues/37)).
 - `node.buildAdvert(timestamp?)`: the self advert `node.advert()` sends, built but not sent.
 - The `advert` receiver takes optional per-advert options (`AdvertRecvOptions`) and returns an `AdvertOutcome`;
   `processAdvert` returns it too.
@@ -70,19 +101,9 @@ All notable changes to this project are documented here. The format follows
   `SetAdvertNameCommand`, `SelfInfoFrame`, `FloodScope` and `AdvertData`; `commandBytes` on `RunCliCommandCommand`;
   `replyBytes` on `CliReplyFrame`; `nameBytes` on the `ContactEntry`, `ChannelEntry` and `AdvertPathEntry` state
   records and `RadioPrefs.nodeNameBytes`. Encoders write the bytes instead of the string, like `textBytes`.
-- `VitestClockOptions.startTime` and a `setSystemTime` hook (`(ms) => vi.setSystemTime(ms)`), which
-  `createClock('vitest', …)` passes through. The constructor applies `startTime` through the hook
-  ([#30](https://github.com/andyshinn/meshcore-mock-radio/issues/30)).
 
 ### Changed
 
-- **`clock: 'vitest'` fixtures start fake time at a fixed instant**
-  ([#30](https://github.com/andyshinn/meshcore-mock-radio/issues/30)). When the fixture installs fake timers it
-  passes `now: world.clockOptions.startTime ?? DEFAULT_VIRTUAL_START_TIME` (2026-01-01, the virtual clock's start),
-  so frame-log, on-air and transcript timestamps, advert timestamps and RTC readings repeat from run to run. An
-  explicit `fakeTimers.now` still wins. When fake timers are already on, a given `startTime` is applied with
-  `vi.setSystemTime`. Tests that expected fake time to start at the real wall clock now start at 2026-01-01; pass
-  `fakeTimers: { ...DEFAULT_FAKE_TIMERS, now: Date.now() }` for the old behaviour.
 - `clockOptions.startTime` with `clock: 'vitest'` is no longer silently ignored: `createClock('vitest', { startTime })`
   without a `setSystemTime` hook throws a `TypeError`, and the fixture throws for `startTime` with
   `fakeTimers: false` while fake timers are off.
@@ -135,13 +156,6 @@ All notable changes to this project are documented here. The format follows
   valid UTF-8 prefix, `helpers-AdvertDataHelpers.cpp:21`) and the `"<name>: "` prefix of channel messages. The CLI's
   `set name` now cuts at 31 bytes like `StrHelper::strncpy`, not at a UTF-8 boundary. An advert whose name bytes decode
   to an empty string (a lone BOM) is no longer dropped as nameless.
-- Client frames are copied into plain `Uint8Array`s, so the bytes the radio decodes are never Node `Buffer`s. A client
-  that sends `Buffer`s over the in-process transport (meshcore-ts does) used to get `Buffer`s back in `radio.frames`,
-  `radio.state.sendScope`, `radio.state.prefs.defaultScope.key` and the other byte fields of decoded commands, and
-  Vitest's `toEqual` / `toMatchObject` against a `Uint8Array` (e.g. `hashtagKey('#portland')`) failed on the
-  constructor. The copy is also taken when `send` / `handleFrame` is called, not later: a `Buffer`'s `slice()` is a
-  view, so changing the client's buffer after `send` used to change what the radio read
-  ([#38](https://github.com/andyshinn/meshcore-mock-radio/issues/38)).
 
 ### Documentation
 

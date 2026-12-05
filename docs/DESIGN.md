@@ -418,7 +418,8 @@ The core stays runner-agnostic; thin adapters ship as subpath exports.
     the failure, which turns "timed out" into a readable transcript. Repeated
     command / response runs (a 40-slot `GET_CHANNEL` sweep) collapse to one
     line, `radio.frameLog.mark()` hides the setup frames, and `transcript:
-    { limit, collapse, since, omit }` tunes it.
+    { limit, collapse, since, omit, at }` tunes it. The header's time is the
+    world time when the test ended (fake time with `clock: 'vitest'`).
   - `globalSetup` helper that starts a TCP/WS server from a scenario file for
     e2e suites and passes the port via `provide`/`inject`.
   - Virtual clock vs `vi.useFakeTimers()`: the mock never touches globals, so
