@@ -106,6 +106,25 @@ describe("clock: 'vitest'", () => {
       expect(fired).toEqual(['mock@500', 'client@1000', 'mock@1500']);
       expect(Date.now()).toBe(1_767_225_601_500);
     });
+
+    test('world.advanceUntil moves fake time until a client timer settles a promise', async ({
+      world,
+      radio,
+      transport,
+    }) => {
+      // A client call whose reply sits behind the client's own (fake) timer.
+      const call = new Promise<string>((resolve) => setTimeout(() => resolve('reply'), 1234));
+      await expect(world.advanceUntil(call)).resolves.toBe('reply');
+      expect(Date.now()).toBe(1_767_225_600_000 + 1250);
+
+      // A waiter, satisfied by a command the client sends from a fake timer.
+      setTimeout(() => void transport.send(encodeCommand({ type: 'DEVICE_QUERY', appTargetVer: 3 })), 500);
+      await expect(world.advanceUntil(radio.expectCommand('DEVICE_QUERY'))).resolves.toEqual({
+        type: 'DEVICE_QUERY',
+        appTargetVer: 3,
+      });
+      await expect(world.advanceUntil(() => false, { timeout: '2s' })).rejects.toThrow(/timed out after 2000ms/);
+    });
   });
 
   test('fake timers are restored after a test that installed them', () => {

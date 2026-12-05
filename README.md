@@ -45,7 +45,6 @@ A Vitest test that drives a real client ([meshcore-ts](https://github.com/andysh
 ```ts
 // my-client.test.ts
 import { MeshCoreSession } from '@andyshinn/meshcore-ts';
-import { vi } from 'vitest';
 import { createMockRadioTest, expect } from '@andyshinn/meshcore-mock-radio/vitest';
 
 // Fixtures `world`, `radio`, `transport`, fresh for every test. `clock: 'vitest'` puts the mock on Vitest's fake
@@ -62,8 +61,8 @@ test('my client receives a DM', async ({ world, radio, transport }) => {
   // Your client talks to the radio over an in-process transport (TCP and WebSocket work too).
   const session = new MeshCoreSession({ transport });
   session.start();
-  await vi.advanceTimersByTimeAsync(5_000);
-  expect(session.getSyncProgress().phase).toBe('done');
+  // Your client's handshake runs on fake time: step it until the handshake is done (5 s at most).
+  await world.advanceUntil(() => session.getSyncProgress().phase === 'done');
 
   // Script the world: Alice sends a DM, two seconds pass.
   await world.play((s) => s.dm({ from: alice, text: 'psst' }).wait('2s'));
@@ -81,6 +80,16 @@ test('my client receives a DM', async ({ world, radio, transport }) => {
 If it fails, the error carries a transcript: every companion frame decoded, every packet on air, every warning. To assert on a command's reply, use `expect(radio).toHaveResponded('ERR', { errCode: ERR_CODE.NOT_FOUND })` (add `{ since: 'mark' }` as a third argument to check only the replies after `radio.frameLog.mark()`, see below). More matchers, fixtures and options: [`/vitest`](src/integrations/vitest.ts).
 
 Byte fields the radio decodes from your client's commands (`radio.frames`, `radio.state.sendScope`, `radio.state.prefs.defaultScope.key`, …) are plain `Uint8Array`s even when the client sends Node `Buffer`s, so `expect(radio.state.sendScope).toEqual(hashtagKey('#portland'))` works.
+
+On the `'vitest'` and `'virtual'` clocks, time moves only when the test moves it. `radio.expectCommand`, `waitForPush` and `waitForFrame` time out on the world clock but never move it, and neither does a client call whose reply sits behind a timer. `world.advanceUntil` moves the clock in steps until a condition holds or a promise settles:
+
+```ts
+await world.advanceUntil(() => session.getSyncProgress().phase === 'done', { timeout: '30s' });
+const cmd = await world.advanceUntil(radio.expectCommand('SET_DEVICE_TIME')); // resolves with the command
+await expect(world.advanceUntil(session.repeaterLogin(key, 'nope'), { timeout: '60s' })).rejects.toThrow(/timed out/);
+```
+
+The condition is checked before the first step and after each `world.advance(step)`. A promise settles with its own value or error, and a rejection while time moves is not reported as unhandled. Options: `timeout` (clock time, default `5000` ms like `ExpectOptions.timeout`), `step` (default `25` ms) and `what` (a string, or a function called only on timeout, named in the error). If `timeout` passes first, it rejects with an `ExpectationError` and the clock stands exactly `timeout` later. It works on every clock kind; on the real clock it waits in real time.
 
 The transcript keeps the noise down so the frames that matter fit in a terminal or CI log:
 

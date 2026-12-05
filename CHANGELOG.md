@@ -8,6 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `world.advanceUntil(condition | promise, { timeout?, step?, what? })`
+  ([#29](https://github.com/andyshinn/meshcore-mock-radio/issues/29)): moves the world clock in steps (default 25 ms)
+  until a condition holds or a promise settles, so a test can await `radio.expectCommand`, `waitForPush`,
+  `waitForFrame` or a client call on the `'vitest'` and `'virtual'` clocks without picking a fixed duration. The
+  promise form resolves or rejects with the promise's own value or error. After `timeout` of clock time (default
+  5000 ms, like `ExpectOptions.timeout`) it rejects with an `ExpectationError` naming `what`. Works on every clock
+  kind; on the real clock it waits in real time. Exports `AdvanceUntilOptions` and `DEFAULT_ADVANCE_STEP_MS`. The
+  quick start and the meshcore-ts example use it in place of fixed or hand-written waits.
 - `expect(radio).toHaveResponded(name, partial?, opts?)` Vitest matcher: asserts that the radio sent a response frame
   (code < 0x80: `OK`, `ERR`, `SENT`, `CURR_TIME`, …) of that name, e.g.
   `toHaveResponded('ERR', { errCode: ERR_CODE.NOT_FOUND })`. Like `toHavePushed`, but for the response half of the

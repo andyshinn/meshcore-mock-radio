@@ -172,6 +172,20 @@ export type WorldEvents = {
 };
 
 // ---------------------------------------------------------------------------------------------
+// Moving time (`world.advanceUntil`)
+// ---------------------------------------------------------------------------------------------
+
+/** Options of `world.advanceUntil`. */
+export interface AdvanceUntilOptions {
+  /** Give up after this much clock time. Default 5000 ms, like `ExpectOptions.timeout`. */
+  timeout?: Duration;
+  /** Clock time per step. Default 25 ms. The last step is cut short so the clock never passes `timeout`. */
+  step?: Duration;
+  /** Named in the timeout error; a function is called only when the wait times out. */
+  what?: string | (() => string);
+}
+
+// ---------------------------------------------------------------------------------------------
 // The world as nodes see it
 // ---------------------------------------------------------------------------------------------
 
