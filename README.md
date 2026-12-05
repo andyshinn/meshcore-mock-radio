@@ -27,7 +27,7 @@ Published on npm as [`@andyshinn/meshcore-mock-radio`](https://www.npmjs.com/pac
 What works today:
 
 - **The companion radio.** It implements every companion command of firmware v1.18.0, including the remote ones: login, status, telemetry, binary and anonymous requests, trace, path discovery, raw / control / channel data and `RUN_CLI_COMMAND`. It also sends every push and the offline message queue.
-- **Two firmware profiles.** `fw-1.18` is the default. `fw-1.17` has the behaviour changes confirmed from the firmware diff.
+- **Two firmware profiles.** `fw-1.18` is the default. `fw-1.17` has the behaviour changes confirmed from the firmware diff. `withoutCommands(profile, types)` derives a profile whose firmware lacks some commands.
 - **Mesh nodes.** Companions and repeaters relay with flood/direct routing, regions and loop detection. Repeaters also have the full remote-admin surface: ACL, login, status, telemetry, neighbours, owner info, anonymous requests, the CommonCLI command set and reboot. Sensors offer CayenneLPP telemetry and min/max/avg series.
 - **Scenarios.** Write them with a TypeScript builder or as YAML/JSON files, checked against a shipped JSON Schema.
 - **Ways to run it.** In-process, TCP and WebSocket transports; the `serve` CLI; Vitest fixtures and matchers; a Playwright fixture.
@@ -49,7 +49,8 @@ import { vi } from 'vitest';
 import { createMockRadioTest, expect } from '@andyshinn/meshcore-mock-radio/vitest';
 
 // Fixtures `world`, `radio`, `transport`, fresh for every test. `clock: 'vitest'` puts the mock on Vitest's fake
-// timers, so advancing fake time moves your client and the simulated mesh together.
+// timers, so advancing fake time moves your client and the simulated mesh together. Fake time starts at 2026-01-01
+// UTC, like the virtual clock, so timestamps repeat from run to run; `world: { clockOptions: { startTime } }` moves it.
 const test = createMockRadioTest({ clock: 'vitest' });
 
 test('my client receives a DM', async ({ world, radio, transport }) => {
@@ -79,6 +80,8 @@ test('my client receives a DM', async ({ world, radio, transport }) => {
 
 If it fails, the error carries a transcript: every companion frame decoded, every packet on air, every warning. To assert on a command's reply, use `expect(radio).toHaveResponded('ERR', { errCode: ERR_CODE.NOT_FOUND })` (add `{ since: 'mark' }` as a third argument to check only the replies after `radio.frameLog.mark()`, see below). More matchers, fixtures and options: [`/vitest`](src/integrations/vitest.ts).
 
+Byte fields the radio decodes from your client's commands (`radio.frames`, `radio.state.sendScope`, `radio.state.prefs.defaultScope.key`, …) are plain `Uint8Array`s even when the client sends Node `Buffer`s, so `expect(radio.state.sendScope).toEqual(hashtagKey('#portland'))` works.
+
 The transcript keeps the noise down so the frames that matter fit in a terminal or CI log:
 
 - **Repeats collapse.** Three or more consecutive repeats of the same command / response exchange print as one line. A client walking 40 channel slots becomes slot 0 in full plus `#3–#80 @… [in-process-1] GET_CHANNEL → CHANNEL_INFO ×39 (channelIdx 1–39, name "", secret 0x0000…)`. A slot that differs (a named channel) breaks the run and prints in full. A run whose frames all differ, like the `CONTACT`s of a `GET_CONTACTS` reply, prints as one line that lists the values that vary.
@@ -91,8 +94,11 @@ The transcript keeps the noise down so the frames that matter fit in a terminal 
 | `collapse` | `true` | `false` prints every frame on its own line. |
 | `since` | `'mark'` | `'start'` shows every frame, with each mark as a `== mark "…" ==` divider. |
 | `omit` | none | Frame type names and/or predicates to leave out of the frame log, e.g. `['GET_CHANNEL', 'CHANNEL_INFO']` or `(e) => e.kind === 'push'`. |
+| `at` | when the test ended | The time in the header (`clock vitest @…`). `formatTranscript` uses `world.clock.now()`. The fixture uses the world time when the test and its `afterEach` hooks ended, so with `clock: 'vitest'` the header shows fake time like the frames, not the real time at teardown. |
 
 Every hidden frame is announced with a `… ` line that says what was hidden and why (`… 80 frames before the latest mark hidden`, `… 12 frames omitted (omit: LOG_RX_DATA ×12)`, `… 3 earlier lines omitted (80 frames)`). `omit` and `since` only apply to the frame logs. The on-air log and the warnings are shown in full, up to `limit`.
+
+With `world: { strict: true }`, a warning (`mock: not implemented: …`, a dropped frame) throws `StrictModeError` where it is raised. For a bad client frame that is the client's write, and a client that catches and logs its write errors would swallow it. So in a strict world the fixture also fails the test afterwards if `world.warnings` is not empty, listing each warning. Set `failOnWarnings: false` (in `createMockRadioTest({ … })` or `test.override({ mockRadioOptions: { … } })`) for a test that provokes a warning on purpose and asserts `world.warnings` itself, or `failOnWarnings: true` to check a non-strict world too.
 
 `toHaveReceivedCommand`, `toHavePushed` and `toHaveResponded` check the whole frame log by default. Marks work there too: to check only what happened after the client's handshake, pass `since` as a third argument: `'mark'` for the latest mark, or a mark returned by `radio.frameLog.mark()`. `radio.frameLog.since(mark?)` returns those entries, for checks a matcher cannot express, such as order.
 
@@ -181,6 +187,21 @@ newer than the stored contact's, as when you call `hears` right after `knows` wi
 it has already heard. It also throws for `as: 'new-advert'` on a node that is already a contact, because firmware
 always updates a stored contact and sends `PUSH_ADVERT`.
 
+`radio.forgets(...nodes)` removes contacts as if another client had sent `REMOVE_CONTACT` for each one, and sends no
+frames: firmware pushes nothing when a contact is removed, so a connected client keeps listing it until it syncs
+again. Use it to test a client against a contact the radio lost behind its back. A node that is not stored is
+skipped, and the calls chain like `knows`:
+
+```ts
+const bob = world.companion({ name: 'Bob' });
+const carol = world.companion({ name: 'Carol' });
+radio.knows(bob); // the client syncs and lists Bob
+
+radio.forgets(bob).knows(carol); // another client removed Bob: no frames, the client still lists him
+expect(radio.state.findContact(bob.publicKey)).toBeUndefined();
+// RESET_PATH / REMOVE_CONTACT / a DM for Bob now get ERR NOT_FOUND; the next GET_CONTACTS lists only Carol
+```
+
 ## Repeater and sensor admin
 
 `world.repeater()` answers a client's admin panel the way simple_repeater firmware does. That covers login (admin, guest, ACL, and silence for a wrong password), GET_STATUS, telemetry, neighbours, the ACL list, owner info, anonymous REGIONS / OWNER / CLOCK requests, and the remote CLI with firmware reply strings. Each CLI command can be overridden.
@@ -257,6 +278,17 @@ const old = createWorld({ profile: 'fw-1.17' }); // DEVICE_INFO v1.17.1, 1.17 co
 const sw = createWorldFromScenario(await loadScenario('examples/scenarios/repeater-admin.yaml')); // build only
 await sw.play({ settle: '2s' });
 const handle = await serve({ scenario: 'examples/scenarios/busy-channel.yaml', tcp: 0, ws: 0 }); // what the CLI runs
+```
+
+To test a client against firmware that lacks a command, pass `withoutCommands(profile, types)`. The radio answers those commands `ERR UNSUPPORTED_CMD` and logs no warning, as firmware does. The other commands come from the profile itself, so `'fw-1.18'` keeps `RUN_CLI_COMMAND` and `'fw-1.17'` does not gain it. `FW_1_18_COMMANDS` and `FW_1_17_COMMANDS` are the full sets.
+
+```ts
+import { createWorld, withoutCommands } from '@andyshinn/meshcore-mock-radio';
+
+const noStats = createWorld({ profile: withoutCommands('fw-1.18', ['GET_STATS']) }); // id 'fw-1.18-GET_STATS'
+// firmware before v1.12.0 had no auto-add config: GET/SET_AUTOADD_CONFIG → ERR, manual add keeps adverts out
+const pre112 = createWorld({ profile: withoutCommands('fw-1.18', ['GET_AUTOADD_CONFIG', 'SET_AUTOADD_CONFIG']) });
+pre112.radio({ prefs: { manualAddContacts: 1 } });
 ```
 
 Scenario files are validated against `@andyshinn/meshcore-mock-radio/scenario.schema.json`. Add `# yaml-language-server: $schema=…` to a file for editor completion. Every validation issue names its line and column.
