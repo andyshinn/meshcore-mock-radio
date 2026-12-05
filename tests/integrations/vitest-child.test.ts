@@ -1,7 +1,7 @@
 /**
  * The parts of `/vitest` that only show in a real run, checked in a child Vitest process
  * (tests/integrations/fixtures/child): the global setup (import in a globalSetup file, `serve`, `provide` →
- * `injectMockRadio`, teardown) and the failure transcript appended to failing tests' errors.
+ * `injectMockRadio`, teardown), the failure transcript appended to failing tests' errors, and `failOnWarnings`.
  */
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -53,7 +53,7 @@ function result(title: string): JsonAssertion {
 
 describe('child Vitest run', () => {
   it('runs every spec (the global-setup import does not break the run)', () => {
-    expect(report.numPassedTests + report.numFailedTests).toBe(8);
+    expect(report.numPassedTests + report.numFailedTests).toBe(15);
   });
 
   it('createGlobalSetup → injectMockRadio: the test reached the served radio over WebSocket', () => {
@@ -108,5 +108,55 @@ describe('child Vitest run', () => {
     const msg = result('fails without a transcript').failureMessages.join('\n');
     expect(msg).toContain('there were no APP_START commands');
     expect(msg).not.toContain('meshcore-mock-radio transcript');
+  });
+
+  describe('failOnWarnings', () => {
+    it('strict world: a warning the client swallowed fails the test, listing it, with the transcript', () => {
+      const r = result('fails when the client swallows a strict-mode rejection');
+      expect(r.status).toBe('failed');
+      expect(r.failureMessages).toHaveLength(1);
+      expect(r.failureMessages[0]).toMatch(
+        /^Error: meshcore-mock-radio: the world recorded 1 warning \(failOnWarnings\):\n {2}@\d+ \[radio\] in-process: client frame dropped: 200 bytes > MAX_FRAME_SIZE \d+ \(BLE drops oversize writes\)\nSet `mockRadioOptions\.failOnWarnings: false` /,
+      );
+      expect(r.failureMessages[0]).toMatch(/--- warnings \(1\) ---\n@\d+ \[radio\] in-process: client frame dropped/);
+    });
+
+    it("clock: 'vitest': the failOnWarnings transcript header shows the fake time the test ended at", () => {
+      const r = result('fails on fake time: the transcript header shows when the test ended');
+      expect(r.failureMessages).toHaveLength(1);
+      const msg = r.failureMessages[0];
+      expect(msg).toMatch(
+        /the world recorded 1 warning \(failOnWarnings\):\n {2}@1767225605000 \[radio\] in-process: client frame dropped/,
+      );
+      expect(msg).toContain('meshcore-mock-radio transcript: seed 1, profile fw-1.18, clock vitest @1767225607000\n');
+    });
+
+    it('a test that already failed keeps only its own error', () => {
+      const r = result('fails once when the StrictModeError reaches the test');
+      expect(r.status).toBe('failed');
+      expect(r.failureMessages).toHaveLength(1);
+      expect(r.failureMessages[0]).toMatch(/^StrictModeError: \[radio\] in-process: client frame dropped/);
+      expect(r.failureMessages[0]).not.toContain('failOnWarnings');
+    });
+
+    it('strict world without warnings passes', () => {
+      expect(result('passes without warnings').status).toBe('passed');
+    });
+
+    it('failOnWarnings: false lets a strict test assert world.warnings itself', () => {
+      expect(result('passes and asserts world.warnings itself').status).toBe('passed');
+    });
+
+    it('a non-strict world is not checked by default', () => {
+      expect(result('passes with warnings (off by default)').status).toBe('passed');
+    });
+
+    it('failOnWarnings: true checks a non-strict world and lists every warning', () => {
+      const r = result('fails listing every warning');
+      expect(r.status).toBe('failed');
+      expect(r.failureMessages.join('\n')).toMatch(
+        /the world recorded 2 warnings \(failOnWarnings\):\n {2}@\d+ \[alice\] first\n {2}@\d+ \[bob\] second\n/,
+      );
+    });
   });
 });

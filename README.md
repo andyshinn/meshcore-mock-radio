@@ -95,6 +95,8 @@ The transcript keeps the noise down so the frames that matter fit in a terminal 
 
 Every hidden frame is announced with a `… ` line that says what was hidden and why (`… 80 frames before the latest mark hidden`, `… 12 frames omitted (omit: LOG_RX_DATA ×12)`, `… 3 earlier lines omitted (80 frames)`). `omit` and `since` only apply to the frame logs. The on-air log and the warnings are shown in full, up to `limit`.
 
+With `world: { strict: true }`, a warning (`mock: not implemented: …`, a dropped frame) throws `StrictModeError` where it is raised. For a bad client frame that is the client's write, and a client that catches and logs its write errors would swallow it. So in a strict world the fixture also fails the test afterwards if `world.warnings` is not empty, listing each warning. Set `failOnWarnings: false` (in `createMockRadioTest({ … })` or `test.override({ mockRadioOptions: { … } })`) for a test that provokes a warning on purpose and asserts `world.warnings` itself, or `failOnWarnings: true` to check a non-strict world too.
+
 Without a test runner, the same world by hand:
 
 ```ts
