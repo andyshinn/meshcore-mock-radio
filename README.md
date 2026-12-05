@@ -224,6 +224,22 @@ const disarm = transport.faults.replyTo('SEND_CHANNEL_TXT_MSG', { drop: true }, 
 
 It takes the response frames the radio writes while it handles the next matching command from that connection. Pushes are not affected. The command name and the optional partial (or predicate) are the ones `toHaveReceivedCommand` takes. It is one-shot, `reset()` clears it, and the returned function disarms it if it has not fired yet. Faulted responses carry `fault` in `radio.frames`, and the transcript marks them `(dropped by fault: in-process-1)` / `(delayed by fault: 7s)`. A frame `cutNext` cut short is marked `(cut by fault: tcp-1 after 3 bytes)`; a `replyTo` drop does not use up `cutNext`, and a `replyTo` delay is waited out before it. On a TCP / WebSocket listener's `faults` it applies to the next matching command on any of its connections.
 
+## Disconnects and reconnects
+
+The in-process `transport` can drop and come back, so a client is tested across a reconnect with the same session
+and transport, on the same (fake) timeline:
+
+```ts
+transport.faults.disconnect(); // radio side drops the link: state 'idle', onStateChange('idle')
+// (or transport.close() from the client side, or a REBOOT / radio.stop() closing it)
+transport.reconnect(); // a new link: state 'connected', onStateChange('connected'); your client re-handshakes
+transport.connection.id; // 'in-process-2': each link gets the next id, so the frame log tells them apart
+```
+
+`reconnect()` keeps the `onData` / `onStateChange` callbacks and the `faults` object, and throws when the transport is
+already connected. Frames still in flight on the old link are dropped, and sends queued on it reject. With
+`faults.refuse = true` it goes to `'error'` instead; clear `refuse` and call it again.
+
 ## Repeater and sensor admin
 
 `world.repeater()` answers a client's admin panel the way simple_repeater firmware does. That covers login (admin, guest, ACL, and silence for a wrong password), GET_STATUS, telemetry, neighbours, the ACL list, owner info, anonymous REGIONS / OWNER / CLOCK requests, and the remote CLI with firmware reply strings. Each CLI command can be overridden.

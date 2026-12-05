@@ -477,7 +477,9 @@ Starts `'connected'` and attached. `send` → `handleFrame`; resolves after the 
 frames it wrote (without `delay`) were delivered to `onData`. Delivery: FIFO via `queueMicrotask`, a copy per
 frame, never synchronous inside `write`; with `delay` via `link.clock`/timers. `close()` / `faults.disconnect()`:
 state `'idle'`, `detach` once. `send` when not connected rejects. `send` takes a plain `Uint8Array` copy of the
-frame when called (a `Buffer`'s `slice()` would be a view), so later changes to the client's array are not seen.
+frame when called (a `Buffer`'s `slice()` would be a view), so later changes to the client's array are not seen. `reconnect()` (from `'idle'` / `'error'`; throws
+when connected): a new `connection` (next `in-process-N`), attached, state `'connected'` notified through
+`onStateChange`; same `faults` object and callbacks; `faults.refuse` → `'error'`.
 
 ### 4.4 TCP (`listenTcp`, framing)
 
