@@ -493,7 +493,7 @@ which removes and returns the first armed fault whose command (aliases resolved)
 response frame (not push) the radio writes to that connection goes out as `write(frame, fault)`, and its frame log
 entry carries `fault`. The transport drops it (without consuming `dropNext`) or adds the `delay` to the
 connection's own, through the same ordered delivery queue. One-shot; `reset()` disarms; `replyTo` returns a disarm
-function. A throwing `where` is a radio warning and the reply is not faulted.
+function. A throwing `where` is a radio warning, the reply is not faulted, and that fault is disarmed (it warns once).
 
 ### 4.6 WebSocket (M3)
 

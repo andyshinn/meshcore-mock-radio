@@ -170,15 +170,20 @@ describe('faults.replyTo (#25)', () => {
     expect(types(a.frames)).toEqual(['CURR_TIME', 'CURR_TIME']);
   });
 
-  it('a throwing `where` predicate is a radio warning; the reply is not faulted', async () => {
+  it('a throwing `where` predicate is a radio warning once; the reply is not faulted and the matcher is disarmed', async () => {
     const { radio, a } = rig();
     const warnings: string[] = [];
     radio.on('warning', (m) => warnings.push(m));
     a.t.faults.replyTo('GET_DEVICE_TIME', { drop: true }, () => {
       throw new Error('boom');
     });
+    a.t.faults.replyTo('GET_DEVICE_TIME', { drop: true });
     await a.send(time);
     expect(types(a.frames)).toEqual(['CURR_TIME']);
+    await a.send(time); // the broken matcher no longer shadows the fault armed after it
+    expect(types(a.frames)).toEqual(['CURR_TIME']);
+    await a.send(time);
+    expect(types(a.frames)).toEqual(['CURR_TIME', 'CURR_TIME']);
     expect(warnings).toEqual(['faults.replyTo matcher threw: boom']);
   });
 
