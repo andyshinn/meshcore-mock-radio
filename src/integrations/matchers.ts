@@ -9,7 +9,7 @@ import { CMD, canonicalCmdName, PUSH, RESP } from '../constants/companion.js';
 import { PAYLOAD_TYPE } from '../constants/packet.js';
 import type { FrameLogEntry } from '../radio/types.js';
 import { matchesPartial } from '../testing/expect.js';
-import { describeValue, type FrameLogMark, formatFrameLogEntry } from '../testing/frameLog.js';
+import { describeValue, droppedEverywhere, type FrameLogMark, formatFrameLogEntry } from '../testing/frameLog.js';
 import type { DeliveryEvent, OnAirEntry } from '../world/types.js';
 import { formatOnAirEntry, nodeLabel } from './transcript.js';
 
@@ -156,6 +156,12 @@ function countTypes(types: readonly string[]): string {
   return counts.size === 0 ? 'none' : [...counts].map(([t, n]) => `${t} ×${n}`).join(', ');
 }
 
+/** `\nDropped by fault: SEND_TXT_MSG ×1` for the dropped entries of `type`, or '' when there are none. */
+function droppedNote(dropped: readonly FrameLogEntry[], type: string): string {
+  const named = dropped.filter((e) => e.type === type);
+  return named.length === 0 ? '' : `\nDropped by fault: ${countTypes(named.map((e) => e.type))}`;
+}
+
 /** The part of a radio's frame log a matcher checks, per {@link LogMatcherOptions.since}. */
 interface LogWindow {
   entries: readonly FrameLogEntry[];
@@ -265,7 +271,8 @@ const isResponse = (e: FrameLogEntry) => e.dir === 'out' && e.kind === 'response
 
 /**
  * `expect(radio).toHaveReceivedCommand(name, match?, opts?)`: some logged inbound command of that (alias-resolved)
- * name, in the part of the log `opts.since` selects.
+ * name, in the part of the log `opts.since` selects. A command a transport fault dropped (`dropNextIn`) never
+ * reached the radio and does not count.
  */
 export function toHaveReceivedCommand(
   received: unknown,
@@ -283,7 +290,8 @@ export function toHaveReceivedCommand(
   }
   rejectOptionsAsMatch(match, opts, 'toHaveReceivedCommand');
   const win = logWindow(radio, opts, 'toHaveReceivedCommand');
-  const commands = win.entries.filter(isCommand);
+  const logged = win.entries.filter(isCommand);
+  const commands = logged.filter((e) => !droppedEverywhere(e));
   const named = type === name ? type : `${name} (${type})`;
   return check({
     candidates: commands.filter((e) => e.type === type),
@@ -293,7 +301,8 @@ export function toHaveReceivedCommand(
     subject: radioLabel(radio),
     verb: `have received command ${named}`,
     noun: `${type} commands`,
-    others: () => `Commands received${win.clause}: ${countTypes(commands.map((e) => e.type))}`,
+    others: () =>
+      `Commands received${win.clause}: ${countTypes(commands.map((e) => e.type))}${droppedNote(logged.filter(droppedEverywhere), type)}`,
     window: win.clause,
     skipped: win.before.filter((e) => isCommand(e) && e.type === type).length,
     isNot,
@@ -302,7 +311,8 @@ export function toHaveReceivedCommand(
 
 /**
  * `expect(radio).toHavePushed(name, match?, opts?)`: some logged push frame (code ≥ 0x80) of that name, in the part
- * of the log `opts.since` selects.
+ * of the log `opts.since` selects. A push that transport faults dropped (or a disconnect discarded) on every
+ * connection it was written to does not count.
  */
 export function toHavePushed(
   received: unknown,
@@ -317,7 +327,8 @@ export function toHavePushed(
   }
   rejectOptionsAsMatch(match, opts, 'toHavePushed');
   const win = logWindow(radio, opts, 'toHavePushed');
-  const pushes = win.entries.filter(isPush);
+  const logged = win.entries.filter(isPush);
+  const pushes = logged.filter((e) => !droppedEverywhere(e));
   return check({
     candidates: pushes.filter((e) => e.type === name),
     match,
@@ -326,7 +337,8 @@ export function toHavePushed(
     subject: radioLabel(radio),
     verb: `have pushed ${name}`,
     noun: `${name} pushes`,
-    others: () => `Pushes sent${win.clause}: ${countTypes(pushes.map((e) => e.type))}`,
+    others: () =>
+      `Pushes sent${win.clause}: ${countTypes(pushes.map((e) => e.type))}${droppedNote(logged.filter(droppedEverywhere), name)}`,
     window: win.clause,
     skipped: win.before.filter((e) => isPush(e) && e.type === name).length,
     isNot,
@@ -335,7 +347,8 @@ export function toHavePushed(
 
 /**
  * `expect(radio).toHaveResponded(name, match?, opts?)`: some logged response frame (code < 0x80) of that name, in the
- * part of the log `opts.since` selects.
+ * part of the log `opts.since` selects. Like a push, a response that transport faults dropped (`dropNext`,
+ * `faults.replyTo`) on every connection it was written to does not count.
  */
 export function toHaveResponded(
   received: unknown,
@@ -350,7 +363,8 @@ export function toHaveResponded(
   }
   rejectOptionsAsMatch(match, opts, 'toHaveResponded');
   const win = logWindow(radio, opts, 'toHaveResponded');
-  const responses = win.entries.filter(isResponse);
+  const logged = win.entries.filter(isResponse);
+  const responses = logged.filter((e) => !droppedEverywhere(e));
   return check({
     candidates: responses.filter((e) => e.type === name),
     match,
@@ -359,7 +373,8 @@ export function toHaveResponded(
     subject: radioLabel(radio),
     verb: `have responded ${name}`,
     noun: `${name} responses`,
-    others: () => `Responses sent${win.clause}: ${countTypes(responses.map((e) => e.type))}`,
+    others: () =>
+      `Responses sent${win.clause}: ${countTypes(responses.map((e) => e.type))}${droppedNote(logged.filter(droppedEverywhere), name)}`,
     window: win.clause,
     skipped: win.before.filter((e) => isResponse(e) && e.type === name).length,
     isNot,
