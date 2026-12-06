@@ -23,6 +23,12 @@ All notable changes to this project are documented here. The format follows
 - `VitestClockOptions.startTime` and a `setSystemTime` hook (`(ms) => vi.setSystemTime(ms)`), which
   `createClock('vitest', …)` passes through. The constructor applies `startTime` through the hook
   ([#30](https://github.com/andyshinn/meshcore-mock-radio/issues/30)).
+- `failOnWarnings` in the Vitest fixture options (`MockRadioTestOptions`): after the test, fail it if
+  `world.warnings` is not empty, listing each warning. It defaults to `world.strict`, so a strict-mode warning
+  fails the test even when the client swallowed the `StrictModeError` (a rejected write it caught and logged, or a
+  TCP socket it reconnected). Set `false` for a test that provokes a warning on purpose and asserts
+  `world.warnings` itself, or `true` to check a non-strict world. A test that already failed keeps its own error
+  ([#32](https://github.com/andyshinn/meshcore-mock-radio/issues/32)).
 
 ### Changed
 
@@ -53,12 +59,6 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
-- `failOnWarnings` in the Vitest fixture options (`MockRadioTestOptions`): after the test, fail it if
-  `world.warnings` is not empty, listing each warning. It defaults to `world.strict`, so a strict-mode warning
-  fails the test even when the client swallowed the `StrictModeError` (a rejected write it caught and logged, or a
-  TCP socket it reconnected). Set `false` for a test that provokes a warning on purpose and asserts
-  `world.warnings` itself, or `true` to check a non-strict world. A test that already failed keeps its own error
-  ([#32](https://github.com/andyshinn/meshcore-mock-radio/issues/32)).
 - `relays` on `ReceivedText` and `ReceivedChannelText` (companion `messages` / `channelMessages` and their events):
   how many relays the accepted copy actually crossed, whatever its route. With several routes to the receiver it
   describes the copy that was accepted. Also on `OnAirEntry` (`world.onAir`, so `toHaveSentOnAir` can match it) and,
