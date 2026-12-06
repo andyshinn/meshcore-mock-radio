@@ -87,6 +87,7 @@ All notable changes to this project are documented here. The format follows
     (`Dropped by fault: ADVERT ×1`).
   - Transports report drops through an optional `onDropped` callback, the new third argument of
     `ClientConnection.write` (after `fault`), and an optional `RadioLink.handleDroppedFrame(bytes, conn)`.
+- `radio.frameLog.since(mark?)`: the entries after a mark (the latest one by default), e.g. to check their order.
 
 ### Changed
 
@@ -161,7 +162,6 @@ All notable changes to this project are documented here. The format follows
   `== mark "…" ==` divider line.
 - `TranscriptOptions.omit`: frame type names and/or predicates to leave out of the frame logs, with a note that
   counts what was left out by type.
-- `radio.frameLog.since(mark?)`: the entries after a mark (the latest one by default), e.g. to check their order.
 - `TranscriptOptions.collapse` (default `true`) and `formatFrameLogLines(log, opts)` / `formatFrameLogMark` from
   `/vitest`.
 - Raw name bytes alongside the decoded strings, set only when the bytes are not valid UTF-8: `nameBytes` on
