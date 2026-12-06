@@ -36,7 +36,7 @@ describe.each(['in-process', 'tcp'] as const)('meshcore-ts session over %s', { t
 
     // meshcore-ts announces protocol version 4 (≥ 3 → V3 message frames, fw: companion_radio-MyMesh.cpp:1058)
     await expect(radio.expectCommand('DEVICE_QUERY', { appTargetVer: 4 })).resolves.toBeDefined();
-    await expect(radio.waitForFrame('DEVICE_INFO', { fwVerCode: 14, fwVersion: 'v1.18.0' })).resolves.toBeDefined();
+    await expect(radio.waitForFrame('DEVICE_INFO', { fwVerCode: 14, fwVersion: 'v1.19.0' })).resolves.toBeDefined();
     await expect(radio.expectCommand('APP_START', { appName: 'meshcore-ts' })).resolves.toBeDefined();
     await expect(radio.waitForFrame('SELF_INFO', { name: 'Base', publicKey: radio.publicKey })).resolves.toBeDefined();
     expect(radio.state.appTargetVer).toBe(4);
@@ -54,7 +54,7 @@ describe.each(['in-process', 'tcp'] as const)('meshcore-ts session over %s', { t
     });
     expect(session.state.getDeviceInfo()).toMatchObject({
       firmwareVerCode: 14,
-      firmwareVersion: 'v1.18.0',
+      firmwareVersion: 'v1.19.0',
       deviceModel: 'Mock Radio',
       maxContacts: 350,
       maxChannels: 40,

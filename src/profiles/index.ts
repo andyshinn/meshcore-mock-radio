@@ -6,7 +6,8 @@
  */
 import type { CommandType } from '../codec/index.js';
 import { FW_1_17_PROFILE } from './fw-1.17.js';
-import { FW_1_18_COMMANDS, FW_1_18_FEATURES, FW_1_18_PROFILE, FW_1_18_REPEATER, FW_1_18_SENSOR } from './fw-1.18.js';
+import { FW_1_18_PROFILE } from './fw-1.18.js';
+import { FW_1_19_COMMANDS, FW_1_19_FEATURES, FW_1_19_PROFILE, FW_1_19_REPEATER, FW_1_19_SENSOR } from './fw-1.19.js';
 import type { CompanionFeatures, RadioProfile, RepeaterProfile, SensorProfile } from './types.js';
 
 export {
@@ -23,12 +24,20 @@ export {
   FW_1_18_REPEATER,
   FW_1_18_SENSOR,
 } from './fw-1.18.js';
+export {
+  FW_1_19_COMMANDS,
+  FW_1_19_FEATURES,
+  FW_1_19_PROFILE,
+  FW_1_19_REPEATER,
+  FW_1_19_SENSOR,
+} from './fw-1.19.js';
 export type * from './types.js';
 
-export const DEFAULT_RADIO_PROFILE: RadioProfile = FW_1_18_PROFILE;
+export const DEFAULT_RADIO_PROFILE: RadioProfile = FW_1_19_PROFILE;
 
 /** Profiles by name. */
 export const RADIO_PROFILES: Readonly<Record<string, RadioProfile>> = Object.freeze({
+  'fw-1.19': FW_1_19_PROFILE,
   'fw-1.18': FW_1_18_PROFILE,
   'fw-1.17': FW_1_17_PROFILE,
 });
@@ -42,19 +51,19 @@ export function resolveProfile(profile: string | RadioProfile | undefined): Radi
   return p;
 }
 
-/** The profile's companion behaviour switches, missing fields filled with the fw-1.18 behaviour. */
+/** The profile's companion behaviour switches, missing fields filled with the fw-1.19 behaviour. */
 export function companionFeatures(profile: RadioProfile): CompanionFeatures {
-  return { ...FW_1_18_FEATURES, ...profile.features };
+  return { ...FW_1_19_FEATURES, ...profile.features };
 }
 
-/** The profile's repeater section (fw-1.18 repeater when absent). */
+/** The profile's repeater section (fw-1.19 repeater when absent). */
 export function repeaterProfile(profile: RadioProfile): RepeaterProfile {
-  return profile.repeater ?? FW_1_18_REPEATER;
+  return profile.repeater ?? FW_1_19_REPEATER;
 }
 
-/** The profile's sensor section (fw-1.18 sensor when absent). */
+/** The profile's sensor section (fw-1.19 sensor when absent). */
 export function sensorProfile(profile: RadioProfile): SensorProfile {
-  return profile.sensor ?? FW_1_18_SENSOR;
+  return profile.sensor ?? FW_1_19_SENSOR;
 }
 
 /** SET_PATH_HASH_MODE values the profile accepts (default 0..2). */
@@ -71,10 +80,10 @@ export function pathHashModes(profile: RadioProfile): readonly number[] {
  */
 export function withoutCommands(profile: string | RadioProfile, types: readonly CommandType[]): RadioProfile {
   const base = resolveProfile(profile);
-  const commands = new Set(base.commands ?? FW_1_18_COMMANDS);
+  const commands = new Set(base.commands ?? FW_1_19_COMMANDS);
   const removed: CommandType[] = [];
   for (const type of types) {
-    if (!FW_1_18_COMMANDS.has(type)) throw new TypeError(`unknown command type "${type}"`);
+    if (!FW_1_19_COMMANDS.has(type)) throw new TypeError(`unknown command type "${type}"`);
     if (commands.delete(type)) removed.push(type);
   }
   return Object.freeze({ ...base, id: [base.id, ...removed].join('-'), commands });

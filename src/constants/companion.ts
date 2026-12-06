@@ -350,11 +350,11 @@ export const COMPANION_TIMING = {
   LAZY_CONTACTS_WRITE_DELAY: 5000, // fw: companion_radio-MyMesh.cpp:112
 } as const;
 
-/** Firmware defaults for the default profile (fw-1.18). */
+/** Firmware defaults for the default profile (fw-1.19). */
 export const COMPANION_DEFAULTS = {
   FIRMWARE_VER_CODE: 14, // fw: companion_radio-MyMesh.h:7
-  FIRMWARE_BUILD_DATE: '15 Oct 2026', // fw: companion_radio-MyMesh.h:10
-  FIRMWARE_VERSION: 'v1.18.0', // fw: companion_radio-MyMesh.h:14
+  FIRMWARE_BUILD_DATE: '3 Dec 2026', // fw-1.19: companion_radio-MyMesh.h:10 (fw-1.18: '15 Oct 2026')
+  FIRMWARE_VERSION: 'v1.19.0', // fw-1.19: companion_radio-MyMesh.h:14 (fw-1.18: 'v1.18.0')
   LORA_FREQ_MHZ: 915.0, // fw: companion_radio-MyMesh.h:39
   LORA_BW_KHZ: 250, // fw: companion_radio-MyMesh.h:42
   LORA_SF: 10, // fw: companion_radio-MyMesh.h:45

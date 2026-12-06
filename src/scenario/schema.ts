@@ -82,7 +82,7 @@ export const SCENARIO_SCHEMA = {
     profile: {
       type: 'string',
       enum: Object.keys(RADIO_PROFILES),
-      description: "Firmware profile. Default 'fw-1.18'.",
+      description: "Firmware profile. Default 'fw-1.19'.",
     },
     clock: {
       type: 'string',

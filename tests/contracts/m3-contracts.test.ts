@@ -14,6 +14,7 @@ import {
   companionFeatures,
   FW_1_17_PROFILE,
   FW_1_18_PROFILE,
+  FW_1_19_PROFILE,
   RADIO_PROFILES,
   repeaterProfile,
   resolveProfile,
@@ -32,10 +33,10 @@ const key = (n: number) => createIdentity(createPrng(n)).publicKey;
 const fakeSecret = (pub: Uint8Array) => pub.slice(0, 32).reverse();
 
 describe('profiles', () => {
-  it('registers fw-1.18 (default) and fw-1.17; src/radio/profile.ts re-exports the same bindings', () => {
-    expect(resolveProfile(undefined)).toBe(FW_1_18_PROFILE);
+  it('registers fw-1.19 (default), fw-1.18 and fw-1.17; src/radio/profile.ts re-exports the same bindings', () => {
+    expect(resolveProfile(undefined)).toBe(FW_1_19_PROFILE);
     expect(resolveProfile('fw-1.17')).toBe(FW_1_17_PROFILE);
-    expect(Object.keys(RADIO_PROFILES)).toEqual(['fw-1.18', 'fw-1.17']);
+    expect(Object.keys(RADIO_PROFILES)).toEqual(['fw-1.19', 'fw-1.18', 'fw-1.17']);
     expect(radioProfile.resolveProfile).toBe(resolveProfile);
     expect(radioProfile.FW_1_18_PROFILE).toBe(FW_1_18_PROFILE);
     expect(() => resolveProfile('fw-0.1')).toThrow(/unknown firmware profile/);

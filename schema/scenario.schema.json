@@ -25,10 +25,11 @@
     "profile": {
       "type": "string",
       "enum": [
+        "fw-1.19",
         "fw-1.18",
         "fw-1.17"
       ],
-      "description": "Firmware profile. Default 'fw-1.18'."
+      "description": "Firmware profile. Default 'fw-1.19'."
     },
     "clock": {
       "type": "string",

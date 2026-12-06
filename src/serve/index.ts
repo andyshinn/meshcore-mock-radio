@@ -694,7 +694,7 @@ Options:
   --loop                       Restart the scenario steps when they finish
   --ws-framing <frame|serial>  One binary message per frame (default) or serial framing inside WS
   --seed <n>                   Override the scenario seed
-  --profile <name>             Override the firmware profile (fw-1.18, fw-1.17)
+  --profile <name>             Override the firmware profile (fw-1.19, fw-1.18, fw-1.17)
   --quiet                      Do not print the frame log or scenario steps
   --on-air                     Also print one line per on-air transmission
   --no-stdin                   Do not read commands from stdin

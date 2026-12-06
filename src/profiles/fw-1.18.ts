@@ -1,8 +1,9 @@
 /**
- * Firmware v1.18.0 (companion FIRMWARE_VER_CODE 14) — the default profile (docs/IMPLEMENTATION.md).
+ * Firmware v1.18.0 (companion FIRMWARE_VER_CODE 14) — the previous release; the default profile is fw-1.19.
  *
  * Authority: the vendored v1.18.0 sources (docs/firmware/, tag companion-v1.18.0 = repeater-v1.18.0). Every value
- * that differs in fw-1.17 is listed in src/profiles/fw-1.17.ts with both cites.
+ * that differs in fw-1.17 is listed in src/profiles/fw-1.17.ts with both cites; every value that differs in fw-1.19 is a
+ * switch set here to the 1.18 behaviour, citing both releases (`fw-1.19:` = docs/firmware/v1.19.0/).
  */
 import { type CommandType, commandCodecs } from '../codec/index.js';
 import { COMPANION_DEFAULTS, COMPANION_LIMITS } from '../constants/companion.js';
@@ -65,8 +66,8 @@ export const FW_1_18_SENSOR: SensorProfile = Object.freeze({
 export const FW_1_18_PROFILE: RadioProfile = Object.freeze({
   id: 'fw-1.18',
   fwVerCode: COMPANION_DEFAULTS.FIRMWARE_VER_CODE, // fw: companion_radio-MyMesh.h:7 (14)
-  fwVersion: COMPANION_DEFAULTS.FIRMWARE_VERSION, // fw: companion_radio-MyMesh.h:14
-  buildDate: COMPANION_DEFAULTS.FIRMWARE_BUILD_DATE, // fw: companion_radio-MyMesh.h:10
+  fwVersion: 'v1.18.0', // fw: companion_radio-MyMesh.h:14
+  buildDate: '15 Oct 2026', // fw: companion_radio-MyMesh.h:10
   manufacturer: 'Mock Radio',
   maxContacts: COMPANION_LIMITS.MAX_CONTACTS_TYPICAL_BUILD,
   maxGroupChannels: COMPANION_LIMITS.MAX_GROUP_CHANNELS,

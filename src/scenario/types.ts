@@ -241,7 +241,7 @@ export interface ScenarioFile {
   name?: string;
   description?: string;
   seed?: number;
-  /** `'fw-1.18'` (default) or `'fw-1.17'`. */
+  /** `'fw-1.19'` (default), `'fw-1.18'` or `'fw-1.17'`. */
   profile?: string;
   /** Runner default when the caller does not choose (`serve` defaults to real regardless). */
   clock?: 'virtual' | 'real';

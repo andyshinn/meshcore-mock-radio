@@ -273,7 +273,7 @@ describe.each(TRANSPORT_KINDS)('repeater admin via meshcore-ts over %s', { timeo
     expect((await outcome(e, e.session.repeaterSendCli(e.key(e.rpt), 'set owner.info Net|net@example.com'))).ok).toBe('OK');
     const req = await outcome(e, e.session.sendBinaryRequest(e.key(e.rpt), Buffer.from([0x07])));
     // "<fw version>\n<name>\n<owner>", AES zero padding after it
-    expect(req.ok?.toString('utf8').replace(/\0+$/, '')).toBe('v1.18.0\nHilltop\nNet\nnet@example.com');
+    expect(req.ok?.toString('utf8').replace(/\0+$/, '')).toBe('v1.19.0\nHilltop\nNet\nnet@example.com');
   });
 
   it('anon REGIONS / BASIC answer only a direct request; a flooded one gets no reply (rpt:147-209, :585-600)', async () => {
@@ -322,7 +322,7 @@ describe.each(TRANSPORT_KINDS)('repeater admin via meshcore-ts over %s', { timeo
       await login(e, 'hunter2');
       const t0 = e.world.clock.now();
       const res = await outcome(e, e.session.repeaterSendCli(e.key(e.rpt), 'ver'));
-      expect(res.ok).toBe('v1.18.0 (Build: 15 Oct 2026)');
+      expect(res.ok).toBe('v1.19.0 (Build: 3 Dec 2026)');
       await e.advance(500); // the session's follow-up SYNC_NEXT_MESSAGE → NO_MORE_MESSAGES
       // 300 ms each way on air + 600 ms CLI_REPLY_DELAY, then meshcore-ts pulls after its 250 ms back-off
       expect(air(e, t0)).toEqual([
@@ -338,7 +338,7 @@ describe.each(TRANSPORT_KINDS)('repeater admin via meshcore-ts over %s', { timeo
       expect(out(e, 'CONTACT_MSG_RECV_V3', t0)).toEqual([
         expect.objectContaining({
           txtType: 1, // TXT_TYPE_CLI_DATA
-          text: 'v1.18.0 (Build: 15 Oct 2026)',
+          text: 'v1.19.0 (Build: 3 Dec 2026)',
           pathLen: 0xff, // direct packet (fw: companion_radio-MyMesh.cpp:453)
           pubKeyPrefix: e.rpt.publicKey.slice(0, 6),
         }),

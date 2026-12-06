@@ -1,0 +1,79 @@
+/**
+ * Firmware v1.19.0 (companion FIRMWARE_VER_CODE 14, unchanged from 1.18) — the default profile (docs/IMPLEMENTATION.md).
+ *
+ * Authority: the vendored v1.19.0 sources (docs/firmware/v1.19.0/, tag companion-v1.19.0 = repeater-v1.19.0 =
+ * room-server-v1.19.0), cited as `fw-1.19: <file>:<line>`. Every value that differs in fw-1.18 is listed in
+ * src/profiles/fw-1.18.ts with both cites (`fw:` = the vendored v1.18.0 copy in docs/firmware/).
+ *
+ * 1.19 adds no companion command, response or push code and changes no frame layout
+ * (`git diff companion-v1.18.0 companion-v1.19.0 -- examples/companion_radio/MyMesh.cpp`); the differences are
+ * behaviour switches, the CLI command tables and the version strings.
+ */
+import { type CommandType, commandCodecs } from '../codec/index.js';
+import { COMPANION_DEFAULTS, COMPANION_LIMITS } from '../constants/companion.js';
+import { FIRMWARE_VER_LEVEL } from '../constants/packet.js';
+import type { CompanionFeatures, RadioProfile, RepeaterProfile, SensorProfile } from './types.js';
+
+/** fw-1.19 companion behaviour switches (see `CompanionFeatures` for the cites). */
+export const FW_1_19_FEATURES: CompanionFeatures = Object.freeze({
+  cliCommandTxtType: true, // unchanged from fw-1.18
+  cliDataPathReturn: false, // unchanged from fw-1.18
+  unhandledResponsePush: true, // unchanged from fw-1.18
+  maxSearchResults: 24, // unchanged from fw-1.18
+  channelSearchSkipsEmpty: true, // unchanged from fw-1.18
+  maxChannelDataLength: COMPANION_LIMITS.MAX_GROUP_DATA_LENGTH, // unchanged from fw-1.18 (165)
+});
+
+/** Every command the codec knows: fw-1.19 has the same command set as fw-1.18 (last is CMD_RUN_CLI_COMMAND, 66). */
+export const FW_1_19_COMMANDS: ReadonlySet<CommandType> = new Set([...commandCodecs.values()].map((c) => c.type));
+
+/** simple_repeater @ repeater-v1.19.0. */
+export const FW_1_19_REPEATER: RepeaterProfile = Object.freeze({
+  fwVersion: 'v1.19.0', // fw-1.19: simple_repeater-MyMesh.h:74-76
+  buildDate: '3 Dec 2026', // fw-1.19: simple_repeater-MyMesh.h:70-72
+  fwLevel: FIRMWARE_VER_LEVEL.REPEATER, // unchanged (= 2)
+  role: 'repeater', // fw-1.19: simple_repeater-MyMesh.h:195 (`getRole()` literal; FIRMWARE_ROLE is gone)
+  maxClients: 32,
+  maxNeighbours: 50,
+  loopDetectDefault: 1,
+  cliCommandTxtType: true,
+  loginResponse: 'server-login-ok',
+  manufacturer: 'Mock Repeater',
+  discoverWhenHidden: false,
+  transportCodeZeroWildcard: true,
+  powerCommand: true,
+});
+
+/** simple_sensor @ repeater-v1.19.0 (same tag family). */
+export const FW_1_19_SENSOR: SensorProfile = Object.freeze({
+  fwVersion: 'v1.19.0', // fw-1.19: simple_sensor-SensorMesh.h:41-43
+  buildDate: '3 Dec 2026', // fw-1.19: simple_sensor-SensorMesh.h:37-39
+  fwLevel: FIRMWARE_VER_LEVEL.SENSOR, // unchanged (= 1)
+  role: 'sensor',
+  maxClients: 32,
+  manufacturer: 'Mock Sensor',
+  maxSearchResults: 24,
+  cliCommandTxtType: true,
+  subscribeRequests: true,
+  mcuTemperatureTelemetry: true,
+  scopedFloodReplies: true,
+});
+
+/** Companion firmware v1.19.0 (FIRMWARE_VER_CODE 14). Build-flag limits as in fw-1.18. */
+export const FW_1_19_PROFILE: RadioProfile = Object.freeze({
+  id: 'fw-1.19',
+  fwVerCode: COMPANION_DEFAULTS.FIRMWARE_VER_CODE, // fw-1.19: companion_radio-MyMesh.h:7 (14)
+  fwVersion: COMPANION_DEFAULTS.FIRMWARE_VERSION, // fw-1.19: companion_radio-MyMesh.h:14
+  buildDate: COMPANION_DEFAULTS.FIRMWARE_BUILD_DATE, // fw-1.19: companion_radio-MyMesh.h:10
+  manufacturer: 'Mock Radio',
+  maxContacts: COMPANION_LIMITS.MAX_CONTACTS_TYPICAL_BUILD,
+  maxGroupChannels: COMPANION_LIMITS.MAX_GROUP_CHANNELS,
+  offlineQueueSize: COMPANION_LIMITS.OFFLINE_QUEUE_SIZE,
+  maxTxPowerDbm: COMPANION_LIMITS.TX_POWER_MAX_DBM,
+  privateKeyExport: true,
+  privateKeyImport: true,
+  pathHashModes: Object.freeze([0, 1, 2]),
+  features: FW_1_19_FEATURES,
+  repeater: FW_1_19_REPEATER,
+  sensor: FW_1_19_SENSOR,
+});

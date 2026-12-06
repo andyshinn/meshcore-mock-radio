@@ -13,7 +13,7 @@ import { World } from './world.js';
  * - clock: `createClock(opts.clock ?? 'virtual', opts.clockOptions)`; the world owns (and `stop()` disposes)
  *   the clock only when the caller did not pass a ready `Clock`.
  * - seed: `opts.seed ?? 1` (uint32).
- * - profile: `resolveProfile(opts.profile)` (default `'fw-1.18'`).
+ * - profile: `resolveProfile(opts.profile)` (default `'fw-1.19'`).
  * - strict: `opts.strict ?? false`; hopLatencyMs: `parseDuration(opts.hopLatency ?? 300)`, must be ≥ 0.
  *
  * No timers are started and no node exists until the caller creates one.
