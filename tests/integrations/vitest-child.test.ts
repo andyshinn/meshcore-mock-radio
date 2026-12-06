@@ -65,7 +65,7 @@ describe('child Vitest run', () => {
     expect(r.status).toBe('failed');
     const msg = r.failureMessages.join('\n');
     expect(msg).toContain('expected radio "Base" to have pushed MSG_WAITING, but there were no MSG_WAITING pushes.');
-    expect(msg).toContain('meshcore-mock-radio transcript: seed 1, profile fw-1.18, clock virtual');
+    expect(msg).toContain('meshcore-mock-radio transcript: seed 1, profile fw-1.19, clock virtual');
     expect(msg).toMatch(/#1 @\d+ in {2}\[in-process-1\] command DEVICE_QUERY/);
     expect(msg).toMatch(/#2 @\d+ out \[in-process-1\] response DEVICE_INFO/);
     expect(msg).toMatch(/--- on air \(1\) ---\n#1 @\d+ alice FLOOD ADVERT/);
@@ -94,13 +94,13 @@ describe('child Vitest run', () => {
 
   it("clock: 'vitest': the header shows the fake time the test ended at, not the real time at teardown", () => {
     const msg = result('fails on fake time: the header shows when the test ended').failureMessages.join('\n');
-    expect(msg).toContain('meshcore-mock-radio transcript: seed 1, profile fw-1.18, clock vitest @1767225607000\n');
+    expect(msg).toContain('meshcore-mock-radio transcript: seed 1, profile fw-1.19, clock vitest @1767225607000\n');
     expect(msg).toMatch(/#1 @1767225605000 in {2}\[in-process-1\] command DEVICE_QUERY/);
   });
 
   it("clock: 'vitest' when the test's afterEach already restored real timers: the newest logged time", () => {
     const msg = result('fails on fake time: the header shows the newest logged time').failureMessages.join('\n');
-    expect(msg).toContain('meshcore-mock-radio transcript: seed 1, profile fw-1.18, clock vitest @1767225605000\n');
+    expect(msg).toContain('meshcore-mock-radio transcript: seed 1, profile fw-1.19, clock vitest @1767225605000\n');
     expect(msg).toMatch(/#2 @1767225605000 out \[in-process-1\] response DEVICE_INFO/);
   });
 
@@ -128,7 +128,7 @@ describe('child Vitest run', () => {
       expect(msg).toMatch(
         /the world recorded 1 warning \(failOnWarnings\):\n {2}@1767225605000 \[radio\] in-process: client frame dropped/,
       );
-      expect(msg).toContain('meshcore-mock-radio transcript: seed 1, profile fw-1.18, clock vitest @1767225607000\n');
+      expect(msg).toContain('meshcore-mock-radio transcript: seed 1, profile fw-1.19, clock vitest @1767225607000\n');
     });
 
     it('a test that already failed keeps only its own error', () => {

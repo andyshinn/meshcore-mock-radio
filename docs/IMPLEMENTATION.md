@@ -4,9 +4,10 @@ Companion to [DESIGN.md](DESIGN.md). Every contributor (human or agent) follows 
 
 ## Firmware authority
 
-- Default target is **firmware v1.18.0** (`FIRMWARE_VER_CODE` 14, version string `"v1.18.0"`),
-  vendored under `docs/firmware/` (see its PROVENANCE.md for the file-name mapping).
-  Default profile `fw-1.18`, older profile `fw-1.17` (DESIGN.md §2, §10).
+- Default target is **firmware v1.19.0** (`FIRMWARE_VER_CODE` 14, version string `"v1.19.0"`),
+  vendored under `docs/firmware/v1.19.0/` and cited as `fw-1.19: <file>:<line>`. The v1.18.0 copy stays in
+  `docs/firmware/` and keeps the plain `fw: <file>:<line>` cite (see PROVENANCE.md for why and for the
+  file-name mapping). Default profile `fw-1.19`, older profiles `fw-1.18` and `fw-1.17` (DESIGN.md §2, §10).
 - A full upstream checkout (all tags) is at `/Users/andy/GitHub/meshcore-dev/MeshCore`
   for diffs against older tags (`companion-v1.17.1`, …). Use `git -C <path> show "<tag>:<file>"`.
 - Every byte layout, constant and reply string must be confirmed against firmware.
@@ -53,7 +54,7 @@ Companion to [DESIGN.md](DESIGN.md). Every contributor (human or agent) follows 
 | `src/crypto/` | identities, ECDH, AES/HMAC, channels, advert signing |
 | `src/mesh/` | composition of packet + crypto: build/open encrypted payloads, adverts |
 | `src/radio/` | MockRadio (device under test): dispatcher, `handlers/{device,contacts,channels,messaging,remote}.ts`, on-air receivers `receive/**`, the companion's own CLI (`cli.ts`), state, air time |
-| `src/profiles/` | firmware profiles: `fw-1.18` (default) and `fw-1.17` data + `companionFeatures` / `repeaterProfile` / `sensorProfile` / `pathHashModes` switches, `withoutCommands` (`src/radio/profile.ts` re-exports) |
+| `src/profiles/` | firmware profiles: `fw-1.19` (default), `fw-1.18` and `fw-1.17` data + `companionFeatures` / `repeaterProfile` / `sensorProfile` / `pathHashModes` switches, `withoutCommands` (`src/radio/profile.ts` re-exports) |
 | `src/world/` | World medium, links, timers, `BaseNode`, `createWorld` |
 | `src/world/nodes/` | `CompanionNode`, `RepeaterNode` (relay + remote-admin glue), `SensorNode` (simple_sensor) |
 | `src/world/repeater/` | repeater remote admin by concern: `state`, `acl` (ClientACL), `login`, `anon`, `requests` (GET_STATUS, telemetry, ACL, neighbours, owner), `text` (CLI transport), `neighbours`, `regions` (RegionMap), `control` (discovery), `routing` (reply route / scope) |

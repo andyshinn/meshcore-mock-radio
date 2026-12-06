@@ -20,6 +20,11 @@ import {
   FW_1_18_PROFILE,
   FW_1_18_REPEATER,
   FW_1_18_SENSOR,
+  FW_1_19_COMMANDS,
+  FW_1_19_FEATURES,
+  FW_1_19_PROFILE,
+  FW_1_19_REPEATER,
+  FW_1_19_SENSOR,
   pathHashModes,
   RADIO_PROFILES,
   type RadioProfile,
@@ -31,14 +36,17 @@ import {
 import * as radioProfile from '../../src/radio/profile.js';
 
 describe('registry and resolution', () => {
-  it('fw-1.18 is the default; names resolve; objects pass through; unknown names throw', () => {
-    expect(DEFAULT_RADIO_PROFILE).toBe(FW_1_18_PROFILE);
-    expect(resolveProfile(undefined)).toBe(FW_1_18_PROFILE);
+  it('fw-1.19 is the default; names resolve; objects pass through; unknown names throw', () => {
+    expect(DEFAULT_RADIO_PROFILE).toBe(FW_1_19_PROFILE);
+    expect(resolveProfile(undefined)).toBe(FW_1_19_PROFILE);
+    expect(resolveProfile('fw-1.19')).toBe(FW_1_19_PROFILE);
     expect(resolveProfile('fw-1.18')).toBe(FW_1_18_PROFILE);
     expect(resolveProfile('fw-1.17')).toBe(FW_1_17_PROFILE);
     const custom: RadioProfile = { ...FW_1_17_PROFILE, id: 'custom' };
     expect(resolveProfile(custom)).toBe(custom);
-    expect(() => resolveProfile('fw-1.16')).toThrow(/unknown firmware profile "fw-1.16" \(known: fw-1.18, fw-1.17\)/);
+    expect(() => resolveProfile('fw-1.16')).toThrow(
+      /unknown firmware profile "fw-1.16" \(known: fw-1.19, fw-1.18, fw-1.17\)/,
+    );
     for (const [name, p] of Object.entries(RADIO_PROFILES)) expect(p.id).toBe(name);
   });
 
@@ -49,7 +57,7 @@ describe('registry and resolution', () => {
   });
 
   it('profiles and their sections are frozen plain data', () => {
-    for (const p of [FW_1_18_PROFILE, FW_1_17_PROFILE]) {
+    for (const p of [FW_1_19_PROFILE, FW_1_18_PROFILE, FW_1_17_PROFILE]) {
       expect(Object.isFrozen(p)).toBe(true);
       expect(Object.isFrozen(p.features)).toBe(true);
       expect(Object.isFrozen(p.repeater)).toBe(true);
@@ -58,7 +66,7 @@ describe('registry and resolution', () => {
     }
   });
 
-  it('missing sections / fields resolve to the fw-1.18 behaviour', () => {
+  it('missing sections / fields resolve to the fw-1.19 behaviour', () => {
     const bare: RadioProfile = {
       id: 'bare',
       fwVerCode: 14,
@@ -70,12 +78,12 @@ describe('registry and resolution', () => {
       offlineQueueSize: 16,
       maxTxPowerDbm: 22,
     };
-    expect(companionFeatures(bare)).toEqual(FW_1_18_FEATURES);
-    expect(repeaterProfile(bare)).toBe(FW_1_18_REPEATER);
-    expect(sensorProfile(bare)).toBe(FW_1_18_SENSOR);
+    expect(companionFeatures(bare)).toEqual(FW_1_19_FEATURES);
+    expect(repeaterProfile(bare)).toBe(FW_1_19_REPEATER);
+    expect(sensorProfile(bare)).toBe(FW_1_19_SENSOR);
     expect(pathHashModes(bare)).toEqual([0, 1, 2]);
     const partial: RadioProfile = { ...bare, features: { maxSearchResults: 8 } };
-    expect(companionFeatures(partial)).toEqual({ ...FW_1_18_FEATURES, maxSearchResults: 8 });
+    expect(companionFeatures(partial)).toEqual({ ...FW_1_19_FEATURES, maxSearchResults: 8 });
   });
 });
 
@@ -83,6 +91,7 @@ describe('withoutCommands', () => {
   it('FW_1_18_COMMANDS is every command the codec knows, incl. RUN_CLI_COMMAND', () => {
     expect([...FW_1_18_COMMANDS].sort()).toEqual([...commandCodecs.values()].map((c) => c.type).sort());
     expect(FW_1_18_COMMANDS.has('RUN_CLI_COMMAND')).toBe(true);
+    expect([...FW_1_19_COMMANDS].sort()).toEqual([...FW_1_18_COMMANDS].sort()); // 1.19 adds no companion command
     expect([...FW_1_18_COMMANDS].filter((t) => !FW_1_17_COMMANDS.has(t))).toEqual(['RUN_CLI_COMMAND']);
   });
 
@@ -251,5 +260,28 @@ describe('fw-1.17 (upstream companion-v1.17.1 / repeater-v1.17.1)', () => {
     });
     expect(FW_1_17_SENSOR.fwLevel).toBe(FIRMWARE_VER_LEVEL.SENSOR);
     expect(sensorProfile(FW_1_17_PROFILE)).toBe(FW_1_17_SENSOR);
+  });
+});
+
+describe('fw-1.19 (vendored v1.19.0, docs/firmware/v1.19.0/)', () => {
+  it('identity: FIRMWARE_VER_CODE 14 (unchanged), "v1.19.0", "3 Dec 2026" on companion, repeater and sensor', () => {
+    expect(FW_1_19_PROFILE).toMatchObject({ id: 'fw-1.19', fwVerCode: 14, fwVersion: 'v1.19.0', buildDate: '3 Dec 2026' }); // fw-1.19: companion_radio-MyMesh.h:7, :10, :14
+    expect(FW_1_19_REPEATER).toMatchObject({ fwVersion: 'v1.19.0', buildDate: '3 Dec 2026', fwLevel: 2 }); // fw-1.19: simple_repeater-MyMesh.h:70-76
+    expect(FW_1_19_SENSOR).toMatchObject({ fwVersion: 'v1.19.0', buildDate: '3 Dec 2026', fwLevel: 1 }); // fw-1.19: simple_sensor-SensorMesh.h:37-43
+    expect(FW_1_19_PROFILE.commands).toBeUndefined();
+    expect(pathHashModes(FW_1_19_PROFILE)).toEqual([0, 1, 2]);
+  });
+
+  it('same build limits and private-key flags as fw-1.18', () => {
+    for (const k of [
+      'maxContacts',
+      'maxGroupChannels',
+      'offlineQueueSize',
+      'maxTxPowerDbm',
+      'privateKeyExport',
+      'privateKeyImport',
+    ] as const) {
+      expect(FW_1_19_PROFILE[k], k).toEqual(FW_1_18_PROFILE[k]);
+    }
   });
 });

@@ -50,7 +50,7 @@ control: "channel post, wait 5 s, another post, wait 2 s, a DM".
 | Transports (v1) | In-process, TCP server, WebSocket server |
 | Runtime | Node only (`engines.node >= 22`, matching meshcore-ts) |
 | Scenarios | Typed TS builder **and** JSON/YAML files, compiled to the same step list; CLI runner for files |
-| Firmware target | Latest (1.18.0) by default, plus **firmware profiles** for older behaviour |
+| Firmware target | Latest (1.19.0) by default, plus **firmware profiles** for older behaviour |
 | Design doc | This Markdown file |
 
 ## 3. Dependencies and independence

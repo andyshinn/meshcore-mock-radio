@@ -24,11 +24,11 @@ import type { World } from '../../src/world/world.js';
 describe('fixtures', () => {
   let previous: World | undefined;
 
-  test('world: seed 1, virtual clock, fw-1.18; radio "Base"; transport connected', async ({ world, radio, transport }) => {
+  test('world: seed 1, virtual clock, fw-1.19; radio "Base"; transport connected', async ({ world, radio, transport }) => {
     previous = world;
     expect(world.seed).toBe(1);
     expect(world.clock.kind).toBe('virtual');
-    expect(world.profile.id).toBe('fw-1.18');
+    expect(world.profile.id).toBe('fw-1.19');
     expect(radio.name).toBe('Base');
     expect(world.nodes).toContain(radio);
     expect(transport.getState()).toBe('connected');
@@ -710,7 +710,7 @@ describe('transcript', () => {
     alice.advert();
     world.warn('alice', 'something odd');
     const text = formatTranscript(world);
-    expect(text).toMatch(/^meshcore-mock-radio transcript: seed 1, profile fw-1\.18, clock virtual @\d+$/m);
+    expect(text).toMatch(/^meshcore-mock-radio transcript: seed 1, profile fw-1\.19, clock virtual @\d+$/m);
     expect(text).toContain('--- radio "Base" frames (2) ---');
     expect(text).toMatch(/#1 @\d+ in {2}\[in-process-1\] command DEVICE_QUERY \{"type":"DEVICE_QUERY","appTargetVer":3\}/);
     expect(text).toMatch(/#2 @\d+ out \[in-process-1\] response DEVICE_INFO /);

@@ -39,7 +39,7 @@ describe('oracle: meshcore-ts MeshCoreSession against serve (real clock)', () =>
 
     for (const s of [tcpSession, wsSession]) {
       expect(s.state.getOwner()).toMatchObject({ name: 'Base', publicKeyHex: toHex(h.radio.publicKey) });
-      expect(s.state.getDeviceInfo()).toMatchObject({ firmwareVerCode: 14, firmwareVersion: 'v1.18.0' });
+      expect(s.state.getDeviceInfo()).toMatchObject({ firmwareVerCode: 14, firmwareVersion: 'v1.19.0' });
       expect(
         s.state
           .getContacts()

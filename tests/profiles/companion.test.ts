@@ -84,8 +84,15 @@ function deviceInfoBytes(verCode: number, buildDate: string, version: string): s
 }
 
 describe('DEVICE_INFO per profile', () => {
-  it('fw-1.18 (default): ver code 14, "15 Oct 2026", "v1.18.0" (fw: companion_radio-MyMesh.h:7, :10, :14)', async () => {
+  it('fw-1.19 (default): ver code 14, "3 Dec 2026", "v1.19.0" (fw-1.19: companion_radio-MyMesh.h:7, :10, :14)', async () => {
     const c = setup(undefined);
+    const [reply] = await c.send({ type: 'DEVICE_QUERY', appTargetVer: 3 });
+    expect(reply).toHaveLength(82);
+    expect(toHex(reply as Uint8Array)).toBe(deviceInfoBytes(14, '3 Dec 2026', 'v1.19.0'));
+  });
+
+  it('fw-1.18: ver code 14, "15 Oct 2026", "v1.18.0" (fw: companion_radio-MyMesh.h:7, :10, :14)', async () => {
+    const c = setup('fw-1.18');
     const [reply] = await c.send({ type: 'DEVICE_QUERY', appTargetVer: 3 });
     expect(reply).toHaveLength(82);
     expect(toHex(reply as Uint8Array)).toBe(deviceInfoBytes(14, '15 Oct 2026', 'v1.18.0'));

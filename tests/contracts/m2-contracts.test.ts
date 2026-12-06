@@ -9,7 +9,7 @@ import { COMPANION_LIMITS, RESP } from '../../src/constants/companion.js';
 import { OUT_PATH_UNKNOWN } from '../../src/constants/packet.js';
 import { channelHash, PUBLIC_CHANNEL } from '../../src/crypto/channel.js';
 import { createIdentity } from '../../src/crypto/identity.js';
-import { FW_1_18_PROFILE, resolveProfile } from '../../src/radio/profile.js';
+import { FW_1_18_PROFILE, FW_1_19_PROFILE, resolveProfile } from '../../src/radio/profile.js';
 import { defaultRadioPrefs, isChannelMsgFrame, RadioState } from '../../src/radio/state.js';
 import { createPrng } from '../../src/util/prng.js';
 import { NodeRtc } from '../../src/world/node.js';
@@ -116,8 +116,8 @@ describe('NodeRtc', () => {
 });
 
 describe('profiles', () => {
-  it('resolves fw-1.18 by default and rejects unknown names', () => {
-    expect(resolveProfile(undefined)).toBe(FW_1_18_PROFILE);
+  it('resolves fw-1.19 by default and rejects unknown names', () => {
+    expect(resolveProfile(undefined)).toBe(FW_1_19_PROFILE);
     expect(resolveProfile('fw-1.18').fwVerCode).toBe(14);
     expect(() => resolveProfile('fw-0.1')).toThrow(/unknown firmware profile/);
   });

@@ -265,10 +265,10 @@ describe('header time', () => {
     await world.advance('3s');
     const now = world.clock.now();
     expect(formatTranscript(world).split('\n')[0]).toBe(
-      `meshcore-mock-radio transcript: seed 1, profile fw-1.18, clock virtual @${now}`,
+      `meshcore-mock-radio transcript: seed 1, profile fw-1.19, clock virtual @${now}`,
     );
     expect(formatTranscript(world, { at: 42 }).split('\n')[0]).toBe(
-      'meshcore-mock-radio transcript: seed 1, profile fw-1.18, clock virtual @42',
+      'meshcore-mock-radio transcript: seed 1, profile fw-1.19, clock virtual @42',
     );
   });
 });

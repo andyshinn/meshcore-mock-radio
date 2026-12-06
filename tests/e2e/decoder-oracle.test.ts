@@ -154,7 +154,7 @@ describe('meshcore-decoder over world.onAir', () => {
       }
     }
     expect([...texts].sort()).toEqual(
-      ['bob here', 'direct now?', 'hello base', 'hi alice', 'hi bob', 'ver', 'v1.18.0 (Build: 15 Oct 2026)'].sort(),
+      ['bob here', 'direct now?', 'hello base', 'hi alice', 'hi bob', 'ver', 'v1.19.0 (Build: 3 Dec 2026)'].sort(),
     );
   });
 

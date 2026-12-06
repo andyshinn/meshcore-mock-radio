@@ -9,6 +9,32 @@ Pinned tag: `companion-v1.18.0` = `repeater-v1.18.0` = `room-server-v1.18.0`
 Commit: `81dbae592ffad40b4212bc0b37e82b38da08f4bc` (FIRMWARE_VER_CODE 14, "v1.18.0")
 Vendored: 2026-11-27
 
+## v1.19.0 (default profile `fw-1.19`)
+
+A second, complete copy for `companion-v1.19.0` = `repeater-v1.19.0` = `room-server-v1.19.0`
+(commit `55a952c70d9a887488d1b8fad7bf7d5ca06813eb`, FIRMWARE_VER_CODE 14, "v1.19.0"; vendored 2026-12-06)
+lives in `docs/firmware/v1.19.0/`, same file naming. Cite it as `fw-1.19: <file>:<line>`.
+
+The v1.18.0 copy in this directory was **not** replaced: every existing `fw:` citation in `src/` and
+`tests/` refers to its line numbers, and re-vendoring in place would shift them all. So `fw:` keeps
+meaning the v1.18.0 copy and `fw-1.19:` means the copy in `v1.19.0/`. Code that 1.19 did not change
+keeps its `fw:` cite; code that 1.19 changed or added cites `fw-1.19:` (and `fw:` for the 1.18 behaviour).
+
+Files in `v1.19.0/` that have no v1.18.0 counterpart here:
+
+| Local file | Upstream path |
+|---|---|
+| `helpers-CompanionNodePrefs.h` | `src/helpers/CompanionNodePrefs.h` (was `examples/companion_radio/NodePrefs.h`) |
+| `helpers-CommonGpsPrefs.cpp` / `.h` | `src/helpers/CommonGpsPrefs.cpp` / `.h` (new in 1.19) |
+| `helpers-CommonRadioPrefs.cpp` / `.h` | `src/helpers/CommonRadioPrefs.cpp` / `.h` |
+| `helpers-GPSLocHelper.h` | `src/helpers/GPSLocHelper.h` |
+| `helpers-MeshEventListener.h` | `src/helpers/MeshEventListener.h` (new in 1.19) |
+| `helpers-ReplyEchoGuard.h` | `src/helpers/ReplyEchoGuard.h` (new in 1.19) |
+| `helpers-RoutingPolicy.h` | `src/helpers/RoutingPolicy.h` |
+| `helpers-UTF8Helpers.h` | `src/helpers/UTF8Helpers.h` |
+| `docs-cli_commands.md` | `docs/cli_commands.md` |
+| `docs-companion_cli.md` | `docs/companion_cli.md` (new in 1.19) |
+
 Older profile reference: `companion-v1.17.1` = `d92964352441e53b93e8667b802e04f6e072b39e`
 (not vendored; diff upstream with `git diff companion-v1.17.1 companion-v1.18.0 -- <path>`).
 

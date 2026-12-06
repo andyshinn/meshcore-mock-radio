@@ -9,18 +9,19 @@ import {
   encodeCommand,
   type Frame,
   FW_1_18_PROFILE,
+  FW_1_19_PROFILE,
   StrictModeError,
   VirtualClock,
   World,
 } from '../../src/index.js';
 
 describe('createWorld options', () => {
-  it('defaults: virtual clock (owned), seed 1, fw-1.18, not strict, 300 ms hop latency', async () => {
+  it('defaults: virtual clock (owned), seed 1, fw-1.19, not strict, 300 ms hop latency', async () => {
     const w = createWorld();
     expect(w).toBeInstanceOf(World);
     expect(w.clock.kind).toBe('virtual');
     expect(w.seed).toBe(1);
-    expect(w.profile).toBe(FW_1_18_PROFILE);
+    expect(w.profile).toBe(FW_1_19_PROFILE);
     expect(w.strict).toBe(false);
     expect(w.hopLatencyMs).toBe(300);
     expect(w.nodes).toEqual([]);

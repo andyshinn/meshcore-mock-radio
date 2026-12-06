@@ -95,7 +95,7 @@ export interface MockRadioTestOptions {
   world?: WorldOptions;
   /** Shorthand for `world.seed`. */
   seed?: number;
-  /** Shorthand for `world.profile` (`'fw-1.18'` default, `'fw-1.17'`, or a profile object). */
+  /** Shorthand for `world.profile` (`'fw-1.19'` default, `'fw-1.18'`, `'fw-1.17'`, or a profile object). */
   profile?: string | RadioProfile;
   /**
    * Shorthand for `world.clock`. `'vitest'` drives the mock from Vitest's fake timers, so

@@ -46,7 +46,7 @@ export interface WorldOptions {
   clock?: ClockKind | Clock;
   /** Passed to `createClock` for the built-in kinds (startTime, vitest advance hook, ...). */
   clockOptions?: CreateClockOptions;
-  /** Firmware profile name or object. Default `'fw-1.18'` (docs/IMPLEMENTATION.md). */
+  /** Firmware profile name or object. Default `'fw-1.19'` (docs/IMPLEMENTATION.md). */
   profile?: string | RadioProfile;
   /** Warnings throw `StrictModeError` at the call site (DESIGN §8). Default false. */
   strict?: boolean;
