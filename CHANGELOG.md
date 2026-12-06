@@ -52,6 +52,7 @@ All notable changes to this project are documented here. The format follows
   before it. `since: 'mark'` with no mark set, a mark from another radio's `frameLog`, or `{ since }` passed as the
   second argument (where it would be read as a partial) throws a `TypeError`
   ([#33](https://github.com/andyshinn/meshcore-mock-radio/issues/33)).
+- `radio.frameLog.since(mark?)`: the entries after a mark (the latest one by default), e.g. to check their order.
 
 ### Changed
 
@@ -123,7 +124,6 @@ All notable changes to this project are documented here. The format follows
   `== mark "…" ==` divider line.
 - `TranscriptOptions.omit`: frame type names and/or predicates to leave out of the frame logs, with a note that
   counts what was left out by type.
-- `radio.frameLog.since(mark?)`: the entries after a mark (the latest one by default), e.g. to check their order.
 - `TranscriptOptions.collapse` (default `true`) and `formatFrameLogLines(log, opts)` / `formatFrameLogMark` from
   `/vitest`.
 - Raw name bytes alongside the decoded strings, set only when the bytes are not valid UTF-8: `nameBytes` on
