@@ -6,6 +6,7 @@
  * Owned by the world implementer (docs/M2-CONTRACTS.md §2.5).
  */
 import { parseDuration } from '../../clock/duration.js';
+import { COMPANION_LIMITS } from '../../constants/companion.js';
 import { ADV_TYPE, OUT_PATH_UNKNOWN, PAYLOAD_TYPE, TXT_TYPE } from '../../constants/packet.js';
 import {
   composeTextMessage,
@@ -21,6 +22,8 @@ import { PacketFormatError } from '../../packet/errors.js';
 import { isRouteFlood, packetPathLen, pathHashCount } from '../../packet/packet.js';
 import { decodeGrpTxtPlain, encodeGrpTxtPlain } from '../../packet/plain/group.js';
 import { decodeTxtMsgPlain } from '../../packet/plain/txtMsg.js';
+import { isValidUtf8TextAndPadding } from '../../packet/text.js';
+import { companionFeatures } from '../../profiles/index.js';
 import { hasPrefix, toHex } from '../../util/bytes.js';
 import { BaseNode } from '../node.js';
 import type {
@@ -38,10 +41,11 @@ import type {
 
 /** fw: helpers-BaseChatMesh.cpp:8-10 TXT_ACK_DELAY. */
 export const TXT_ACK_DELAY_MS = 200;
-/** fw: helpers-BaseChatMesh.cpp:389 handleReturnPathRetry delay (only reachable for flooded RESPONSEs, M3). */
+/**
+ * handleReturnPathRetry delay (fw: helpers-BaseChatMesh.cpp:389; fw-1.19: helpers-BaseChatMesh.cpp:401). Reached from a
+ * flooded ACK on fw-1.19 (`ackReturnPathRetry`); the flooded-RESPONSE retry is not modelled (no requests here).
+ */
 export const RETURN_PATH_RETRY_DELAY_MS = 3000;
-/** fw: helpers-BaseChatMesh.h:12 MAX_SEARCH_RESULTS. */
-const MAX_SEARCH_RESULTS = 24;
 /** Bound on remembered expected ACKs (the radio's table is 8; a remote node model keeps more). */
 const MAX_PENDING_ACKS = 64;
 const DEFAULT_AUTO_REPLY_DELAY_MS = 1000;
@@ -56,6 +60,19 @@ export interface CompanionPeer {
   outPath: Uint8Array;
 }
 
+/** `ContactInfo::isEmptySlot` (fw-1.19: helpers-ContactInfo.h:34-39): the pub_key is all zero. */
+function isEmptySlot(publicKey: Uint8Array): boolean {
+  return publicKey.every((b) => b === 0);
+}
+
+/**
+ * One of the MAX_ANON_CONTACTS reserved slots at the head of BaseChatMesh `contacts[]`, memset to zero
+ * (fw: helpers-BaseChatMesh.h:97-100): all-zero key, out_path_len 0, no world node.
+ */
+function emptyAnonSlot(): CompanionPeer {
+  return { publicKey: new Uint8Array(32), node: undefined, outPathLen: 0, outPath: new Uint8Array(0) };
+}
+
 interface PendingAck {
   sentAt: number;
   peer: CompanionPeer;
@@ -68,7 +85,11 @@ function u32le(b: Uint8Array): number {
 /**
  * Behaviour (each cites the BaseChatMesh code it mirrors):
  * - Peers: `knowsAll` (default) → `searchPeersByHash` matches every world node's key (as if all adverts were
- *   heard); else only `knows(...)` nodes. Max 24 matches (fw: helpers-BaseChatMesh.cpp:203-211).
+ *   heard); else only `knows(...)` nodes. Max profile `maxSearchResults` matches (fw: helpers-BaseChatMesh.cpp:203-211).
+ *   Up to fw-1.18 the 8 empty reserved anon slots (all-zero key, zero shared secret) come first and match hash 0x00;
+ *   fw-1.19 skips every all-zero key (`skipEmptyContactSlots`, fw-1.19: helpers-BaseChatMesh.cpp:212).
+ * - fw-1.19 (`txtMsgUtf8Validation`): a TXT_MSG whose text is not valid UTF-8 + zero padding is dropped before any
+ *   branch — no event, no ACK (fw-1.19: helpers-BaseChatMesh.cpp:246-249).
  * - Received TXT_MSG PLAIN (fw: helpers-BaseChatMesh.cpp:231-262): emit `'message'`; unless `ack: false`,
  *   reply with `plainTextAck` — flood arrival → PATH return carrying ACK extra, flooded after TXT_ACK_DELAY
  *   200 ms (fw: :251-255); direct arrival → `sendAckTo` (fw: :43-58). Then optional `autoReply`.
@@ -76,8 +97,16 @@ function u32le(b: Uint8Array): number {
  * - Received PATH (fw: helpers-BaseChatMesh.cpp:341-370): store out-path, emit `'path'`, process an ACK extra;
  *   return true so the router sends the reciprocal path for floods.
  * - Received ACK (fw: :372-383): match own expected ACKs → emit `'ack'` with round trip, mark do-not-retransmit.
+ *   fw-1.19 (`ackReturnPathRetry`): a flooded one from a peer with a known out-path also gets a reciprocal PATH,
+ *   direct, after 3 s (fw-1.19: helpers-BaseChatMesh.cpp:388-391, :397-401).
  * - Received GRP_TXT on a known channel (fw: :410-433): emit `'channelMessage'` (no ACK, no queue).
  * - `allowPacketForward` false: companions never relay (fw: Mesh.cpp:14).
+ *
+ * Not modelled here (no counterpart in this node): the other fw-1.19 empty-slot skips (`lookupContactByPubKey`,
+ * `searchContactsByPrefix`, `removeContact`, `onAdvertRecv`; fw-1.19: helpers-BaseChatMesh.cpp:132, :886, :895, :913) —
+ * the node has no contact table API or advert handling; the CLI_COMMAND reply buffer growth (fw-1.19: :272-274) — the
+ * base `onCLICommandRecv` never replies; the negative `text_len` guard in `sendGroupMessage` (fw-1.19: :531-534) —
+ * `channelPost` always passes a non-negative length.
  */
 export class CompanionNode extends BaseNode<CompanionEvents, CompanionPeer, ResolvedChannel> {
   /** Channels this node can read/post, resolved (`resolveChannel`). */
@@ -96,6 +125,8 @@ export class CompanionNode extends BaseNode<CompanionEvents, CompanionPeer, Reso
   private readonly peers = new Map<string, CompanionPeer>();
   private readonly explicitPeers = new Set<string>();
   private readonly pendingAcks = new Map<number, PendingAck>();
+  /** The reserved anon slots (fw: helpers-BaseChatMesh.h:97-100); only searched when empty slots are not skipped. */
+  private readonly anonSlots: CompanionPeer[] = Array.from({ length: COMPANION_LIMITS.MAX_ANON_CONTACTS }, emptyAnonSlot);
 
   constructor(world: WorldPort, opts: CompanionOptions = {}) {
     super(world, 'companion', opts, { name: (_identity, id) => id });
@@ -208,12 +239,27 @@ export class CompanionNode extends BaseNode<CompanionEvents, CompanionPeer, Reso
     return { publicKey: p.publicKey, secret: this.sharedSecretWith(p.publicKey), ref: p };
   }
 
-  /** fw: helpers-BaseChatMesh.cpp:203-211 — first-byte hash match over the contacts, max 24. */
+  /**
+   * fw: helpers-BaseChatMesh.cpp:203-211 — first-byte hash match over `contacts[]` (anon slots, then contacts), at
+   * most `maxSearchResults` (24; 8 on fw-1.17). Up to fw-1.18 the empty anon slots match hash 0x00 like any entry, so
+   * a datagram with src hash 0x00 encrypted with the all-zero secret is accepted as from a keyless peer; fw-1.19
+   * skips all-zero keys (`skipEmptyContactSlots`, fw-1.19: helpers-BaseChatMesh.cpp:208-212) — also a world node
+   * given an all-zero key.
+   */
   protected override searchPeersByHash(hash: number): readonly PeerMatch<CompanionPeer>[] {
+    const features = companionFeatures(this.world.profile);
+    const max = features.maxSearchResults;
     const out: PeerMatch<CompanionPeer>[] = [];
+    if (!features.skipEmptyContactSlots && hash === 0) {
+      for (const slot of this.anonSlots) {
+        if (out.length >= max) break;
+        if (isEmptySlot(slot.publicKey)) out.push(this.match(slot));
+      }
+    }
     for (const n of this.world.nodes) {
-      if (out.length >= MAX_SEARCH_RESULTS) break;
+      if (out.length >= max) break;
       if (n.publicKey[0] !== hash || !this.isKnown(n)) continue;
+      if (features.skipEmptyContactSlots && isEmptySlot(n.publicKey)) continue; // fw-1.19: :212
       out.push(this.match(this.peerFor(n)));
     }
     return out;
@@ -319,6 +365,13 @@ export class CompanionNode extends BaseNode<CompanionEvents, CompanionPeer, Reso
     // fw: helpers-BaseChatMesh.cpp:231 — TXT_MSG with len > 5. REQ/RESPONSE: base `onContactRequest` returns 0
     // (no reply) and there are no outstanding requests in M2, so they are ignored.
     if (payloadType !== PAYLOAD_TYPE.TXT_MSG || data.length <= 5) return;
+    if (companionFeatures(this.world.profile).txtMsgUtf8Validation) {
+      // fw-1.19: helpers-BaseChatMesh.cpp:246-249 — the text (after the 4-byte sender prefix for SIGNED_PLAIN) up to
+      // the end of the decrypted block must be valid UTF-8 + zero padding, else the message is dropped before any
+      // branch: no event, no ACK, no auto-reply. fw-1.18 has no check (fw: :236-239).
+      const textOfs = (data[4] as number) >> 2 === TXT_TYPE.SIGNED_PLAIN ? 9 : 5;
+      if (data.length < textOfs || !isValidUtf8TextAndPadding(data.subarray(textOfs))) return;
+    }
     let plain: ReturnType<typeof decodeTxtMsgPlain>;
     try {
       plain = decodeTxtMsgPlain(data);
@@ -419,13 +472,41 @@ export class CompanionNode extends BaseNode<CompanionEvents, CompanionPeer, Reso
     this.emit('channelMessage', m);
   }
 
-  /** fw: helpers-BaseChatMesh.cpp:372-383. */
+  /** fw: helpers-BaseChatMesh.cpp:372-383; fw-1.19: helpers-BaseChatMesh.cpp:383-395. */
   protected override onAckRecv(inbound: InboundPacket, ackCrc: number): void {
     const peer = this.processAck(ackCrc);
     if (!peer) return;
+    if (companionFeatures(this.world.profile).ackReturnPathRetry) {
+      // fw-1.19: :388-391 — the route is tested BEFORE markDoNotRetransmit() rewrites the header: a flooded ACK from a
+      // peer we already have a direct path to gets a reciprocal PATH, in case it never received our earlier one.
+      const pkt = inbound.packet;
+      if (isRouteFlood(pkt.routeType) && peer.outPathLen !== OUT_PATH_UNKNOWN) {
+        this.handleReturnPathRetry(peer, pkt.path, packetPathLen(pkt));
+      }
+      inbound.markDoNotRetransmit(); // fw-1.19: :393
+      return;
+    }
     inbound.markDoNotRetransmit(); // fw: :376
     // fw: :378-381 — the `packet->isRouteFlood()` guard on handleReturnPathRetry reads the header AFTER
     // markDoNotRetransmit() set it to 0xFF (fw: Packet.h:89), i.e. route bits 3 = TRANSPORT_DIRECT
-    // (fw: Packet.h:62-64): always false, so firmware never sends a return-path retry from an ACK.
+    // (fw: Packet.h:62-64): always false, so v1.18.0 (and v1.17.1) never send a return-path retry from an ACK.
+  }
+
+  /**
+   * `handleReturnPathRetry` (fw-1.19: helpers-BaseChatMesh.cpp:397-401): a reciprocal path with no extra (0xFF + 4
+   * random bytes), sent DIRECT along the peer's out-path after 3 s.
+   */
+  private handleReturnPathRetry(peer: CompanionPeer, path: Uint8Array, pathLen: number): void {
+    const rpath = createPathReturn(
+      this.identity,
+      peer.publicKey,
+      this.sharedSecretWith(peer.publicKey),
+      path,
+      pathLen,
+      0,
+      new Uint8Array(0),
+      this.prng,
+    );
+    if (rpath) this.mesh.sendDirect(rpath, peer.outPath, peer.outPathLen, { delayMs: RETURN_PATH_RETRY_DELAY_MS });
   }
 }

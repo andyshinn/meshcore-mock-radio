@@ -4,12 +4,16 @@
  * learning, auto-reply, channel posts and adverts.
  */
 import { describe, expect, it } from 'vitest';
-import { TXT_TYPE } from '../../src/constants/packet.js';
+import { PAYLOAD_TYPE, TXT_TYPE } from '../../src/constants/packet.js';
+import type { Identity } from '../../src/crypto/identity.js';
+import { createDatagram } from '../../src/mesh/index.js';
+import { FW_1_17_PROFILE, FW_1_18_PROFILE, FW_1_19_PROFILE, type RadioProfile } from '../../src/profiles/index.js';
+import { ByteWriter } from '../../src/util/bytes.js';
 import type { CompanionNode } from '../../src/world/nodes/companion.js';
 import { CompanionNode as Companion } from '../../src/world/nodes/companion.js';
 import { RepeaterNode } from '../../src/world/nodes/repeater.js';
 import type { CompanionOptions, ReceivedChannelText, ReceivedText } from '../../src/world/types.js';
-import { makeWorld } from './helpers.js';
+import { makeWorld, Recorder } from './helpers.js';
 
 const L = { snr: 5, rssi: -80 } as const;
 
@@ -121,7 +125,7 @@ describe('CompanionNode DMs', () => {
     expect(bob.messages.map((m) => m.text)).toEqual(['now?']);
   });
 
-  it('a flooded ACK while the sender holds a direct path → no return-path retry (fw: helpers-BaseChatMesh.cpp:376-381, Packet.h:89)', async () => {
+  it('fw-1.18: a flooded ACK while the sender holds a direct path → no return-path retry (fw: helpers-BaseChatMesh.cpp:376-381, Packet.h:89)', async () => {
     const w = makeWorld({ seed: 5 });
     const alice: CompanionNode = new Companion(w, { name: 'Alice' });
     const bob: CompanionNode = new Companion(w, { name: 'Bob' });
@@ -210,5 +214,136 @@ describe('CompanionNode inboxLimit (mock-only bound)', () => {
     alice.dm(bob, 'dm 5');
     await w.advance('5s');
     expect(bob.messages.map((m) => m.text)).toEqual(['dm 5']);
+  });
+});
+
+/**
+ * fw-1.19 BaseChatMesh changes on the remote companion, driven by the world profile's `CompanionFeatures`
+ * (makeWorld defaults to FW_1_18_PROFILE). Cites: `fw-1.19:` = docs/firmware/v1.19.0/, `fw:` = the v1.18.0 copy.
+ */
+describe('CompanionNode fw-1.19 BaseChatMesh changes', () => {
+  const air = (w: ReturnType<typeof makeWorld>) => w.onAir.map((e) => `${e.from}:${e.payloadType}:${e.routeType}`);
+
+  /** Alice holds a zero-hop direct path to Bob; Bob has none back, so he floods his ACK. */
+  async function floodedAck(profile: RadioProfile) {
+    const w = makeWorld({ seed: 5, profile });
+    const alice: CompanionNode = new Companion(w, { name: 'Alice' });
+    const bob: CompanionNode = new Companion(w, { name: 'Bob' });
+    w.link(alice, bob, L);
+    const toBob = alice.peer(bob);
+    if (!toBob) throw new Error('no peer');
+    toBob.outPathLen = 0;
+    const sent = alice.dm(bob, 'hi', { route: 'direct' });
+    await w.advance('10s');
+    expect(alice.awaitingAcks).not.toContain(sent.expectedAck);
+    return { w, alice, bob };
+  }
+
+  it('ackReturnPathRetry: a flooded ACK from a peer with a known out-path → reciprocal PATH, direct, 3 s later (fw-1.19: helpers-BaseChatMesh.cpp:388-391, :397-401)', async () => {
+    const { w, alice, bob } = await floodedAck(FW_1_19_PROFILE);
+    expect(air(w)).toEqual(['alice:TXT_MSG:DIRECT', 'bob:ACK:FLOOD', 'alice:PATH:DIRECT']);
+    const ackAt = w.onAir[1]?.at ?? 0;
+    // the ACK reaches Alice one hop (300 ms) after it went on air; the retry is queued 3000 ms after that
+    expect((w.onAir[2]?.at ?? 0) - ackAt).toBe(300 + 3000);
+    expect(w.onAir[2]?.hops).toBe(0); // along Alice's zero-hop out-path to Bob
+    // Bob learns the path back to Alice from it (the ACK's flood path: 0 hops)
+    expect(bob.peer(alice)?.outPathLen).toBe(0);
+  });
+
+  it('ackReturnPathRetry: no retry for a flooded ACK when the out-path is unknown', async () => {
+    const w = makeWorld({ seed: 5, profile: FW_1_19_PROFILE });
+    const alice: CompanionNode = new Companion(w, { name: 'Alice' });
+    const bob: CompanionNode = new Companion(w, { name: 'Bob' });
+    w.link(alice, bob, L);
+    const toBob = alice.peer(bob);
+    if (!toBob) throw new Error('no peer');
+    alice.dm(bob, 'hi', { route: 'direct' }); // out-path unknown: direct with an empty path
+    await w.advance('10s');
+    expect(air(w)).toEqual(['alice:TXT_MSG:DIRECT', 'bob:ACK:FLOOD']);
+  });
+
+  it('fw-1.17: no return-path retry either (upstream companion-v1.17.1 src/helpers/BaseChatMesh.cpp:347-358)', async () => {
+    const { w } = await floodedAck(FW_1_17_PROFILE);
+    expect(air(w)).toEqual(['alice:TXT_MSG:DIRECT', 'bob:ACK:FLOOD']);
+  });
+
+  it('txtMsgUtf8Validation: fw-1.19 drops a TXT_MSG whose text has a control character — no event, no ACK, no auto-reply (fw-1.19: :246-249)', async () => {
+    const w = makeWorld({ seed: 5, profile: FW_1_19_PROFILE });
+    const alice: CompanionNode = new Companion(w, { name: 'Alice' });
+    const bob: CompanionNode = new Companion(w, { name: 'Bob', autoReply: 'echo' });
+    w.link(alice, bob, L);
+    const got: ReceivedText[] = [];
+    bob.on('message', (m) => got.push(m));
+    const sent = alice.dm(bob, 'bell\u0007');
+    await w.advance('5s');
+    expect(got).toEqual([]);
+    expect(bob.messages).toEqual([]);
+    expect(alice.awaitingAcks).toEqual([sent.expectedAck]);
+    expect(air(w)).toEqual(['alice:TXT_MSG:FLOOD']);
+    // valid multi-byte text and TAB / LF / CR pass
+    alice.dm(bob, 'caf\u00e9 \u{1f600}\t\r\n');
+    await w.advance('5s');
+    expect(got.map((m) => m.text)).toEqual(['caf\u00e9 \u{1f600}\t\r\n']);
+  });
+
+  it('txtMsgUtf8Validation: SIGNED_PLAIN is checked from byte 9 (the 4-byte sender prefix may be anything); CLI_DATA is checked too', async () => {
+    const w = makeWorld({ seed: 5, profile: FW_1_19_PROFILE });
+    const alice: CompanionNode = new Companion(w, { name: 'Alice' });
+    const bob: CompanionNode = new Companion(w, { name: 'Bob' });
+    w.link(alice, bob, L);
+    alice.dm(bob, 'signed', { txtType: TXT_TYPE.SIGNED_PLAIN });
+    alice.dm(bob, 'data\u0001', { txtType: TXT_TYPE.CLI_DATA });
+    await w.advance('5s');
+    expect(bob.messages.map((m) => [m.txtType, m.text])).toEqual([[TXT_TYPE.SIGNED_PLAIN, 'signed']]);
+  });
+
+  it('fw-1.18: the same text is accepted and ACKed (fw: helpers-BaseChatMesh.cpp:236-239)', async () => {
+    const w = makeWorld({ seed: 5 });
+    const alice: CompanionNode = new Companion(w, { name: 'Alice' });
+    const bob: CompanionNode = new Companion(w, { name: 'Bob' });
+    w.link(alice, bob, L);
+    alice.dm(bob, 'bell\u0007');
+    await w.advance('5s');
+    expect(bob.messages.map((m) => m.text)).toEqual(['bell\u0007']);
+    expect(alice.awaitingAcks).toEqual([]);
+  });
+
+  /**
+   * A TXT_MSG with src hash 0x00 encrypted with the all-zero secret — what an empty reserved anon slot (zero key)
+   * shares with anyone (fw-1.19: helpers-BaseChatMesh.cpp:208-211).
+   */
+  function nullKeyDm(profile: RadioProfile) {
+    const w = makeWorld({ seed: 5, profile });
+    const alice: CompanionNode = new Companion(w, { name: 'Alice' });
+    const src = new Recorder(w, { name: 'Src' });
+    w.link(src, alice, L);
+    const zero = new Uint8Array(32);
+    const self = { publicKey: zero } as unknown as Identity;
+    const plain = new ByteWriter()
+      .u32(1_800_000_000)
+      .u8(TXT_TYPE.PLAIN << 2)
+      .bytes(new TextEncoder().encode('sink'))
+      .finish();
+    const pkt = createDatagram(PAYLOAD_TYPE.TXT_MSG, self, alice.publicKey, zero, plain);
+    if (!pkt) throw new Error('no packet');
+    w.transmit(src, pkt);
+    return { w, alice };
+  }
+
+  it('skipEmptyContactSlots: fw-1.19 ignores src hash 0x00 from an empty slot (fw-1.19: helpers-BaseChatMesh.cpp:212)', async () => {
+    const { w, alice } = nullKeyDm(FW_1_19_PROFILE);
+    await w.advance('3s');
+    expect(alice.messages).toEqual([]);
+    expect(air(w)).toEqual(['src:TXT_MSG:FLOOD']);
+  });
+
+  it('fw-1.18 / fw-1.17: an empty anon slot matches hash 0x00, so the DM is accepted from a keyless peer and ACKed (fw: helpers-BaseChatMesh.cpp:203-211, BaseChatMesh.h:97-100)', async () => {
+    for (const profile of [FW_1_18_PROFILE, FW_1_17_PROFILE]) {
+      const { w, alice } = nullKeyDm(profile);
+      await w.advance('3s');
+      expect(alice.messages).toHaveLength(1);
+      expect(alice.messages[0]).toMatchObject({ from: undefined, text: 'sink', fromPublicKey: new Uint8Array(32) });
+      expect(air(w)).toEqual(['src:TXT_MSG:FLOOD', 'alice:PATH:FLOOD']); // PATH return carrying the ACK (fw: :251-255)
+    }
   });
 });
