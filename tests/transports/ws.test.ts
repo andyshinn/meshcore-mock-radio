@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { type RawData, WebSocket } from 'ws';
 import { VirtualClock } from '../../src/clock/virtual.js';
 import { encodeClientSerialFrame } from '../../src/transports/tcp.js';
-import type { ClientConnection, WsListenOptions, WsServerHandle } from '../../src/transports/types.js';
+import type { ClientConnection, WsConnectionInfo, WsListenOptions, WsServerHandle } from '../../src/transports/types.js';
 import { connectWsClient, listenWs } from '../../src/transports/ws.js';
 import { fromHex, toHex } from '../../src/util/bytes.js';
 import { FakeLink, u8, waitFor } from './helpers.js';
@@ -424,6 +424,30 @@ describe('listenWs faults', () => {
     await clock.advance('1s');
     await waitFor(() => c.messages.length === 2);
     expect(c.messages).toEqual([u8(0x81), u8(0x82)]);
+  });
+
+  it('replyTo: listener faults reach every connection (its own first); write(frame, fault) drops or delays', async () => {
+    const { handle, clock } = await server();
+    const c = await rawClient(handle);
+    const info = handle.connections[0] as WsConnectionInfo;
+    const cmd = { type: 'GET_DEVICE_TIME' } as const;
+    handle.faults.replyTo('GET_DEVICE_TIME', { delay: '1s' });
+    info.faults.replyTo('GET_DEVICE_TIME', { drop: true });
+    expect(info.connection.takeReplyFault?.(cmd)).toEqual({ drop: true });
+    expect(info.connection.takeReplyFault?.(cmd)).toEqual({ delay: '1s' });
+    expect(info.connection.takeReplyFault?.(cmd)).toBeUndefined();
+
+    info.faults.dropNext = 1;
+    info.connection.write(u8(0x81), { drop: true }); // replyTo drop: dropNext not consumed
+    expect(info.faults.dropNext).toBe(1);
+    info.faults.dropNext = 0;
+    info.connection.write(u8(0x82), { delay: '1s' });
+    info.connection.write(u8(0x83));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(c.messages).toEqual([]);
+    await clock.advance('1s');
+    await waitFor(() => c.messages.length === 2);
+    expect(c.messages).toEqual([u8(0x82), u8(0x83)]);
   });
 
   it('per-connection disconnect() and listener disconnect() drop sockets abruptly (1006)', async () => {

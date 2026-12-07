@@ -486,6 +486,15 @@ undefined for frames > 176 (fw: :25-28). Oracle: meshcore-ts `Transports.Tcp` + 
 (mutable numbers + `disconnect()`, `reset()`) on each in-process transport, each TCP connection, and each TCP
 listener (`refuse`, defaults for new connections, `disconnect()` = all). In-process ignores `splitWrites`.
 
+`faults.replyTo(command, { delay } | { drop: true }, where?)` (issue #25) faults the response frames of one command:
+when the radio starts handling a decoded command it calls the optional `ClientConnection.takeReplyFault(command)`,
+which removes and returns the first armed fault whose command (aliases resolved) and `where` (`Matcher`, as
+`expectCommand`) match — the connection's own first, then its listener's. Until that command is handled, every
+response frame (not push) the radio writes to that connection goes out as `write(frame, fault)`, and its frame log
+entry carries `fault`. The transport drops it (without consuming `dropNext`) or adds the `delay` to the
+connection's own, through the same ordered delivery queue. One-shot; `reset()` disarms; `replyTo` returns a disarm
+function. A throwing `where` is a radio warning, the reply is not faulted, and that fault is disarmed (it warns once).
+
 ### 4.6 WebSocket (M3)
 
 `radio.listen({ ws })` rejects with `Error('WebSocket transport lands in M3')`. M3 adds `src/transports/ws.ts`

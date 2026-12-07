@@ -7,7 +7,7 @@ import { Transports } from '@andyshinn/meshcore-ts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { VirtualClock } from '../../src/clock/virtual.js';
 import { DEFAULT_MAX_BUFFERED_BYTES, encodeClientSerialFrame, listenTcp } from '../../src/transports/tcp.js';
-import type { TcpListenOptions, TcpServerHandle } from '../../src/transports/types.js';
+import type { TcpConnectionInfo, TcpListenOptions, TcpServerHandle } from '../../src/transports/types.js';
 import { fromHex, toHex } from '../../src/util/bytes.js';
 import { FakeLink, u8, waitFor } from './helpers.js';
 
@@ -280,6 +280,30 @@ describe('listenTcp faults', () => {
     await clock.advance('1s');
     await waitFor(() => c.frames().length === 2);
     expect(c.frames()).toEqual([u8(0x81), u8(0x82)]);
+  });
+
+  it('replyTo: listener faults reach every connection (its own first); write(frame, fault) drops or delays', async () => {
+    const { handle, clock } = await server();
+    const c = await rawClient(handle);
+    const info = handle.connections[0] as TcpConnectionInfo;
+    const cmd = { type: 'GET_DEVICE_TIME' } as const;
+    handle.faults.replyTo('GET_DEVICE_TIME', { delay: '1s' });
+    info.faults.replyTo('GET_DEVICE_TIME', { drop: true });
+    expect(info.connection.takeReplyFault?.(cmd)).toEqual({ drop: true });
+    expect(info.connection.takeReplyFault?.(cmd)).toEqual({ delay: '1s' });
+    expect(info.connection.takeReplyFault?.(cmd)).toBeUndefined();
+
+    info.faults.dropNext = 1;
+    info.connection.write(u8(0x81), { drop: true }); // replyTo drop: dropNext not consumed
+    expect(info.faults.dropNext).toBe(1);
+    info.faults.dropNext = 0;
+    info.connection.write(u8(0x82), { delay: '1s' });
+    info.connection.write(u8(0x83));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(c.bytes).toEqual([]);
+    await clock.advance('1s');
+    await waitFor(() => c.frames().length === 2);
+    expect(c.frames()).toEqual([u8(0x82), u8(0x83)]);
   });
 
   it('splitWrites sends each framed chunk in pieces the client must re-assemble', async () => {

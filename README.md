@@ -212,6 +212,17 @@ expect(radio.state.findContact(bob.publicKey)).toBeUndefined();
 // RESET_PATH / REMOVE_CONTACT / a DM for Bob now get ERR NOT_FOUND; the next GET_CONTACTS lists only Carol
 ```
 
+## Link faults
+
+Every transport has live `faults`: `dropNext` / `dropNextIn` (lose the next N frames out / in), `delay` (latency on the radio clock, order kept), `splitWrites` (TCP / serial WebSocket), `refuse`, `disconnect()` and `reset()`. They apply to every frame on the connection. To fault the reply to one command, use `faults.replyTo`:
+
+```ts
+transport.faults.replyTo('SEND_CHANNEL_TXT_MSG', { delay: '7s' }); // the OK is 7 s late; later frames wait behind it
+const disarm = transport.faults.replyTo('SEND_CHANNEL_TXT_MSG', { drop: true }, { text: 'a' }); // lost, only for "a"
+```
+
+It takes the response frames the radio writes while it handles the next matching command from that connection. Pushes are not affected. The command name and the optional partial (or predicate) are the ones `toHaveReceivedCommand` takes. It is one-shot, `reset()` clears it, and the returned function disarms it if it has not fired yet. Faulted responses carry `fault` in `radio.frames`, and the transcript shows `fault: drop` / `fault: delay 7s`. On a TCP / WebSocket listener's `faults` it applies to the next matching command on any of its connections.
+
 ## Repeater and sensor admin
 
 `world.repeater()` answers a client's admin panel the way simple_repeater firmware does. That covers login (admin, guest, ACL, and silence for a wrong password), GET_STATUS, telemetry, neighbours, the ACL list, owner info, anonymous REGIONS / OWNER / CLOCK requests, and the remote CLI with firmware reply strings. Each CLI command can be overridden.
