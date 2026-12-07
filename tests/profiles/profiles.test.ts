@@ -4,6 +4,7 @@
  * `git diff repeater-v1.17.1 repeater-v1.18.0` (cites in src/profiles/fw-1.17.ts).
  */
 import { describe, expect, it } from 'vitest';
+import { VirtualClock } from '../../src/clock/virtual.js';
 import { commandCodecs } from '../../src/codec/index.js';
 import { COMPANION_LIMITS } from '../../src/constants/companion.js';
 import { FIRMWARE_VER_LEVEL } from '../../src/constants/packet.js';
@@ -34,6 +35,7 @@ import {
   withoutCommands,
 } from '../../src/profiles/index.js';
 import * as radioProfile from '../../src/radio/profile.js';
+import { World } from '../../src/world/world.js';
 
 describe('registry and resolution', () => {
   it('fw-1.19 is the default; names resolve; objects pass through; unknown names throw', () => {
@@ -84,6 +86,30 @@ describe('registry and resolution', () => {
     expect(pathHashModes(bare)).toEqual([0, 1, 2]);
     const partial: RadioProfile = { ...bare, features: { maxSearchResults: 8 } };
     expect(companionFeatures(partial)).toEqual({ ...FW_1_19_FEATURES, maxSearchResults: 8 });
+    // An explicitly undefined override is "not set" (fw-1.19 default); explicit false is kept.
+    const holes: RadioProfile = { ...bare, features: { channelTxtLengthGuard: undefined, txtMsgUtf8Validation: false } };
+    const resolved = companionFeatures(holes);
+    expect(resolved).toEqual({ ...FW_1_19_FEATURES, txtMsgUtf8Validation: false });
+    expect(resolved.channelTxtLengthGuard).toBe(true);
+  });
+
+  it('repeater / sensor sections with explicitly undefined fw-1.19 switches behave like fw-1.19', () => {
+    const repeater = { ...FW_1_19_REPEATER, readOnlyPassword: undefined, signedTxPower: undefined };
+    const sensor = { ...FW_1_19_SENSOR, strictIoCommand: undefined };
+    const world = new World({
+      clock: new VirtualClock(),
+      ownsClock: true,
+      seed: 1,
+      strict: false,
+      hopLatencyMs: 0,
+      profile: { ...FW_1_19_PROFILE, id: 'holes', repeater, sensor },
+    });
+    const rpt = world.repeater({ name: 'R', roPassword: 'ro' });
+    expect(rpt.cli('get ro.password')).toBe('> ro'); // fw-1.19: helpers-CommonCLI.cpp:492-493
+    rpt.cli('set tx -9');
+    expect(rpt.cli('get tx')).toBe('> -9'); // fw-1.19: helpers-CommonRadioPrefs.cpp:153-155
+    const sensorNode = world.sensor({ name: 'S' });
+    expect(sensorNode.cli('io zz')).toBe('Err - bad params'); // fw-1.19: simple_sensor-SensorMesh.cpp:598-601
   });
 });
 
