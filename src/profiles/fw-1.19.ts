@@ -104,7 +104,18 @@ export const FW_1_19_REPEATER: RepeaterProfile = Object.freeze({
   scopeZeroUnscoped: true, // fw-1.19: helpers-RegionMap.cpp:191, helpers-RoutingPolicy.h:20
 });
 
-/** simple_sensor @ repeater-v1.19.0 (same tag family). */
+/**
+ * simple_sensor @ repeater-v1.19.0 (same tag family).
+ *
+ * Not modelled for the sensor (no observable effect in the mock, or the sensor CLI is not modelled): the UITask move
+ * to a shared helper and the `getRole()` / FIRMWARE_ROLE tidy-up (fw-1.19: simple_sensor-SensorMesh.h:58, main.cpp —
+ * UI only, the role string is unchanged); `applyGpsPrefs` / `gps_interval` (fw-1.19: simple_sensor-SensorMesh.h:175-182,
+ * GPS hardware); `ClientACL::save` skipping shared logins (fw-1.19: helpers-ClientACL.cpp:64 — the sensor has no
+ * reboot / persistence model); the CommonCLI changes (`ro.password`, `guest.password` checks, `gps …`, `advert.loc`,
+ * fw-1.19: helpers-CommonCLI.cpp) — the sensor's CommonCLI is not modelled (lines go to `cliHandler`, else "mock: not
+ * implemented"); set the passwords with the `guestPassword` / `roPassword` options or fields instead; `_err_flags` is
+ * kept (`SensorNode.errFlags`) but the `stats-core` CLI that reports it (fw-1.19: :1070) is not modelled.
+ */
 export const FW_1_19_SENSOR: SensorProfile = Object.freeze({
   fwVersion: 'v1.19.0', // fw-1.19: simple_sensor-SensorMesh.h:41-43
   buildDate: '3 Dec 2026', // fw-1.19: simple_sensor-SensorMesh.h:37-39
@@ -117,6 +128,14 @@ export const FW_1_19_SENSOR: SensorProfile = Object.freeze({
   subscribeRequests: true,
   mcuTemperatureTelemetry: true,
   scopedFloodReplies: true,
+  sharedPasswordLogins: true, // fw-1.19: simple_sensor-SensorMesh.cpp:446-482
+  aclKeepsAdmins: true, // fw-1.19: helpers-ClientACL.cpp:118-119, simple_sensor-SensorMesh.cpp:462
+  telemetryPermsByRole: true, // fw-1.19: simple_sensor-SensorMesh.cpp:216-221
+  gpsMovementDeltas: true, // fw-1.19: simple_sensor-SensorMesh.cpp:152-167, :188-194 (#3936)
+  textPayloadValidation: true, // fw-1.19: simple_sensor-SensorMesh.cpp:736-738
+  replyEchoGuard: true, // fw-1.19: simple_sensor-SensorMesh.cpp:739-740, :779
+  cliReplyMaxBytes: 163, // fw-1.19: simple_sensor-SensorMesh.cpp:764-765 temp[169]
+  strictIoCommand: true, // fw-1.19: simple_sensor-SensorMesh.cpp:583-603 (#3974)
 });
 
 /** Companion firmware v1.19.0 (FIRMWARE_VER_CODE 14). Build-flag limits as in fw-1.18. */

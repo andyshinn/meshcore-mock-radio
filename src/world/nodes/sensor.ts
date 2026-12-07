@@ -3,12 +3,16 @@
  * min/max/avg series, access list, subscribe / unsubscribe, node discovery. Firmware: simple_sensor-SensorMesh.cpp
  * (cited `fw: :<line>` below when the file is that one).
  *
- * Not modelled (docs/M3-CONTRACTS.md §9): alerts (`alertIf` / `sendAlert`, fw: :262-313, :1075-1109) and telemetry
- * pushes to subscribers (fw: :1042-1068) — subscriptions are stored but never pushed; advert timers; the sensor CLI
- * (lines are answered by `cliHandler`, else `mock: not implemented: <cmd>` plus a warning); a region map beyond one
- * optional default region.
+ * Telemetry pushes to subscribers run on a 60 s read timer while a subscription is active (fw: :1031-1073;
+ * fw-1.19: :1126-1174; same mock timing as the repeater, see src/world/repeater/telemetry.ts).
+ *
+ * Not modelled (docs/M3-CONTRACTS.md §9): alerts (`alertIf` / `sendAlert`, fw: :262-313, :1075-1109); advert timers;
+ * the sensor CLI beyond `io` (lines are answered by `cliHandler` — firmware's `handleCustomCommand` — then `io`, else
+ * `mock: not implemented: <cmd>` plus a warning); a region map beyond one optional default region; reboot / ACL
+ * persistence.
  */
 import { parseDuration } from '../../clock/duration.js';
+import type { TimerHandle } from '../../clock/types.js';
 import {
   ADV_TYPE,
   MAX_PACKET_PAYLOAD,
@@ -26,14 +30,18 @@ import { snrToTraceByte } from '../../mesh/router.js';
 import type { InboundPacket, PathRecv, PeerMatch } from '../../mesh/types.js';
 import { isRouteFlood, type Packet, packetPathLen } from '../../packet/packet.js';
 import type { PathHashSize } from '../../packet/path.js';
+import { validUtf8PrefixLength } from '../../packet/text.js';
 import { sensorProfile } from '../../profiles/index.js';
 import type { SensorProfile } from '../../profiles/types.js';
 import { ByteWriter, bytesEqual, concatBytes, fromHex } from '../../util/bytes.js';
-import { encodeMinMaxAvg, LPP, LppBuilder, type LppReading, lppTypeId, TELEM_CHANNEL_SELF } from '../lpp.js';
+import { encodeMinMaxAvg, LPP, LppBuilder, type LppReading, lppDataSize, lppTypeId, TELEM_CHANNEL_SELF } from '../lpp.js';
 import { BaseNode } from '../node.js';
 import { aclRoleBits, ClientAcl, isAdmin } from '../repeater/acl.js';
 import { chooseReplyScope } from '../repeater/routing.js';
-import type { ClientInfo, SensorSubscription } from '../repeater/types.js';
+import { emptySubscription, telemHasChanged } from '../repeater/telemetry.js';
+import { ERR_EVENT_DIAG1 } from '../repeater/text.js';
+import type { ClientInfo } from '../repeater/types.js';
+import { ReplyEchoGuard } from '../replyEchoGuard.js';
 import type {
   AdvertOptions,
   OnAirEntry,
@@ -44,6 +52,7 @@ import type {
   SensorTelemetrySource,
   WorldPort,
 } from '../types.js';
+import { isValidUtf8TextAndPadding } from '../utf8.js';
 
 /** fw: simple_sensor-SensorMesh.cpp:33-35 ADMIN_PASSWORD. */
 export const SENSOR_DEFAULT_PASSWORD = 'password';
@@ -66,8 +75,12 @@ export const SENSOR_DEFAULTS = {
   maxSeries: 8,
   /** fw: helpers-ClientACL.h:35 `min_deltas[14]`. */
   maxMinDeltas: 14,
-  /** fw: helpers-CommonCLI.h:31 `char password[16]` (15 chars + NUL). */
+  /** fw: helpers-CommonCLI.h:31 `char password[16]` (15 chars + NUL; also guest_password / ro_password). */
   maxPasswordLen: 15,
+  /** fw: simple_sensor-SensorMesh.cpp:45-47 SENSOR_READ_INTERVAL_SECS (the subscription push cadence). */
+  readIntervalSecs: 60,
+  /** fw: simple_sensor-SensorMesh.cpp:670 `temp[166]` → 160 reply bytes; fw-1.19: :765 `temp[169]` → 163. */
+  cliReplyMaxBytes: 163,
   /** Mock id of the default region (firmware ids start at 1, fw: helpers-RegionMap.cpp:166). */
   defaultRegionId: 1,
 } as const;
@@ -108,8 +121,45 @@ function cstr(b: Uint8Array, at: number): Uint8Array {
   return nul < 0 ? rest : rest.subarray(0, nul);
 }
 
-function emptySubscription(): SensorSubscription {
-  return { expiryTimestamp: 0, pushTag: 0, scopeRegionId: 0, minDeltas: new Uint8Array(0), prevTelem: new Uint8Array(0) };
+/**
+ * `hasGPSDelta(deltas, len)` (fw-1.19: simple_sensor-SensorMesh.cpp:114-119): an LPP_GPS entry among the min deltas,
+ * stepping each entry by `2 + getDataSize(type)`.
+ */
+function hasGpsDelta(deltas: Uint8Array, len: number): boolean {
+  for (let i = 0; i + 2 < len; i = (i + 2 + lppDataSize(deltas[i + 1] ?? 0)) & 0xff) {
+    if (deltas[i + 1] === LPP.GPS) return true;
+  }
+  return false;
+}
+
+/**
+ * `copyTelemWithoutGPS(dest, buf, size)` (fw-1.19: simple_sensor-SensorMesh.cpp:99-112): the LPP records except
+ * LPP_GPS ones; a truncated trailing record ends the copy.
+ */
+export function copyTelemWithoutGps(buf: Uint8Array): Uint8Array {
+  const out: Uint8Array[] = [];
+  let i = 0;
+  while (i + 2 < buf.length) {
+    const t = buf[i + 1] as number;
+    const sz = 2 + lppDataSize(t); // :103 channel, type, data
+    if (i + sz > buf.length) break; // :104 truncated record
+    if (t !== LPP.GPS) out.push(buf.subarray(i, i + sz)); // :105-108
+    i += sz;
+  }
+  return concatBytes(...out);
+}
+
+/**
+ * `sscanf(s, "%x", &val) == 1` (strtoul rules): leading white space, an optional sign, an optional `0x`, then hex
+ * digits. Undefined when nothing converts. A value past 32 bits saturates at 0xFFFFFFFF (strtoul's ULONG_MAX on the
+ * 32-bit MCUs); a '-' negates modulo 2^32.
+ */
+function scanHex(s: string): number | undefined {
+  const m = /^[ \t\n\v\f\r]*([+-]?)(?:0[xX](?=[0-9a-fA-F]))?([0-9a-fA-F]+)/.exec(s);
+  if (!m) return undefined;
+  const v = BigInt(`0x${m[2]}`);
+  const sat = v > 0xffffffffn ? 0xffffffff : Number(v);
+  return m[1] === '-' ? (0x100000000 - sat) % 0x100000000 : sat;
 }
 
 /**
@@ -135,6 +185,20 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
   readonly profile: ResolvedSensorProfile;
   /** Admin password (mutable). */
   password: string;
+  /**
+   * fw-1.19 guest password (`guest.password`, blank = disabled; profile `sharedPasswordLogins`). Mutable. The fw-1.18 /
+   * fw-1.17 sensor has no guest login (fw: simple_sensor-SensorMesh.cpp:378).
+   */
+  guestPassword: string;
+  /** fw-1.19 read-only password (`ro.password`, blank = disabled; profile `sharedPasswordLogins`). Mutable. */
+  roPassword: string;
+  /** The board GPIO register read and written by the `io` CLI command (`board.getGpio()` / `setGpio()`). Mutable. */
+  gpio: number;
+  /**
+   * `_err_flags` (fw-1.19: simple_sensor-SensorMesh.cpp:738): ERR_EVENT_DIAG1 (1 << 8) is set when an admin text is
+   * not valid UTF-8 text + zero padding (profile `textPayloadValidation`). Firmware reports it in `stats-core`.
+   */
+  errFlags = 0;
   battMv: number;
   mcuTemperature: number | undefined;
   readonly acl: ClientAcl;
@@ -146,6 +210,11 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
   defaultRegion: string | undefined;
   /** Answers admin CLI lines (see `SensorCliHandler`). */
   cliHandler: SensorCliHandler | undefined;
+  /** fw-1.19 `_reply_echo` (profile `replyEchoGuard`). */
+  readonly replyEcho = new ReplyEchoGuard();
+  /** RTC seconds of the last subscription telemetry read (`last_read_time`; the first `loop()` reads at boot). */
+  private lastReadTime: number;
+  private readLoop: TimerHandle | undefined;
 
   constructor(world: WorldPort, opts: SensorOptions = {}) {
     super(world, 'sensor', opts, { name: (_identity, id) => id });
@@ -160,15 +229,19 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
       ...(opts.manufacturer !== undefined ? { manufacturer: opts.manufacturer } : {}),
     };
     this.password = opts.password ?? SENSOR_DEFAULT_PASSWORD;
+    this.guestPassword = opts.guestPassword ?? ''; // NodePrefs memset 0: blank = disabled
+    this.roPassword = opts.roPassword ?? '';
+    this.gpio = (opts.gpio ?? 0) >>> 0;
+    this.lastReadTime = this.rtc.now(); // fw: :792 last_read_time = 0 → the first loop() reads at boot
     this.battMv = opts.battMv ?? 4100;
     this.mcuTemperature = opts.mcuTemperature;
     this.readings = opts.telemetry;
     this.series = opts.series;
     this.defaultRegion = opts.defaultRegion;
-    // fw-1.18 ClientACL semantics until the sensor models fw-1.19 (shared_login / keep-admins, see `ClientAclOptions`).
+    // fw-1.19 ClientACL (shared_login, keep admins); fw-1.18 / fw-1.17 profiles switch both off (see `ClientAclOptions`).
     this.acl = new ClientAcl(this.profile.maxClients, (pub) => this.sharedSecretWith(pub), {
-      sharedLogins: false,
-      keepAdmins: false,
+      sharedLogins: this.profile.sharedPasswordLogins !== false,
+      keepAdmins: this.profile.aclKeepsAdmins !== false,
     });
     for (const seed of opts.acl ?? []) {
       let key: Uint8Array;
@@ -333,6 +406,14 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
       // fw: :642 a CLI command
       const senderTimestamp = u32le(data, 0); // fw: :643-644
       const flags = (data[4] as number) >> 2; // fw: :645
+      if (this.profile.textPayloadValidation !== false && !isValidUtf8TextAndPadding(data.subarray(5))) {
+        this.errFlags |= ERR_EVENT_DIAG1; // fw-1.19: :736-738 invalid text payload, any text type
+        return;
+      }
+      // fw-1.19: :739-740 our own CLI reply coming back (hash of timestamp + flags + text up to the NUL)
+      if (this.profile.replyEchoGuard !== false && this.replyEcho.matches(data.subarray(0, 5 + cstr(data, 5).length))) {
+        return;
+      }
       if (senderTimestamp <= from.lastTimestamp) return; // fw: :647 replay
       // fw: :648-662 PLAIN: handleIncomingMsg returns false (fw: :703-710) → no ACK, nothing sent.
       const cliType =
@@ -343,13 +424,21 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
       const command = utf8Decoder.decode(cstr(data, 5)); // fw: :668-671
       const text = this.runCli(command, senderTimestamp, from); // fw: :673
       if (text.length === 0) return; // fw: :676
+      let body = utf8.encode(text);
+      const max = this.profile.cliReplyMaxBytes ?? SENSOR_DEFAULTS.cliReplyMaxBytes;
+      if (body.length > max) {
+        // Firmware would overflow `temp[166]` / `temp[169]` (fw: :670; fw-1.19: :765); the mock cuts and warns.
+        this.world.warn(this.id, `CLI reply longer than ${max} bytes truncated`, { command, length: body.length });
+        body = body.subarray(0, validUtf8PrefixLength(body, max));
+      }
       let ts = this.rtc.nowUnique(); // fw: :677
       if (ts === senderTimestamp) ts = (ts + 1) >>> 0; // fw: :678-681
-      const plain = new ByteWriter(5 + text.length)
+      const plain = new ByteWriter(5 + body.length)
         .u32(ts) // fw: :682
         .u8(TXT_TYPE.CLI_DATA << 2) // fw: :683
-        .bytes(utf8.encode(text))
+        .bytes(body)
         .finish();
+      if (this.profile.replyEchoGuard !== false) this.replyEcho.note(plain); // fw-1.19: :779 (before createDatagram)
       const out = createDatagram(PAYLOAD_TYPE.TXT_MSG, this.identity, peer.publicKey, peer.secret, plain); // fw: :685
       if (!out) return;
       if (from.outPathLen === OUT_PATH_UNKNOWN) {
@@ -392,7 +481,11 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
 
   // ---- firmware logic --------------------------------------------------------------------------
 
-  /** `handleLoginReq` (fw: :367-414). Undefined = no reply (firmware never sends a login failure). */
+  /**
+   * `handleLoginReq` (fw: :367-414; fw-1.19: :435-498). Undefined = no reply (firmware never sends a login failure).
+   * Profile `sharedPasswordLogins` (fw-1.19): read-only / guest passwords, `shared_login` entries, the `saved` rule and
+   * `last_activity` on every path; `aclKeepsAdmins` (fw-1.19): a full table of admins → no reply.
+   */
   private handleLoginReq(
     senderPublicKey: Uint8Array,
     secret: Uint8Array,
@@ -400,24 +493,47 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
     password: Uint8Array,
     isFlood: boolean,
   ): Uint8Array | undefined {
+    const shared = this.profile.sharedPasswordLogins !== false;
     let client: ClientInfo | undefined;
     if (password.length === 0) {
       client = this.acl.getClient(senderPublicKey); // fw: :369-376 blank password → must be in the ACL
     } else {
-      // fw: :378 strcmp against the admin password (NodePrefs.password[16], fw: helpers-CommonCLI.h:31)
-      const expected = utf8.encode(this.password).subarray(0, SENSOR_DEFAULTS.maxPasswordLen);
-      if (bytesEqual(password, expected)) {
-        const c = this.acl.putClient(senderPublicKey, SENSOR_PERM.RECV_ALERTS_HI | SENSOR_PERM.RECV_ALERTS_LO); // fw: :385
-        if (senderTimestamp > c.lastTimestamp) {
+      // fw: :378 strcmp against NodePrefs.password[16] (fw: helpers-CommonCLI.h:31); fw-1.19: :447-458 then a
+      // non-blank ro_password → READ_ONLY, a non-blank guest_password → GUEST.
+      const matches = (pw: string) => bytesEqual(password, utf8.encode(pw).subarray(0, SENSOR_DEFAULTS.maxPasswordLen));
+      let perms: number | undefined;
+      if (matches(this.password)) perms = PERM_ACL.ADMIN;
+      else if (shared && this.roPassword !== '' && matches(this.roPassword))
+        perms = PERM_ACL.READ_ONLY; // fw-1.19: :449
+      else if (shared && this.guestPassword !== '' && matches(this.guestPassword)) perms = PERM_ACL.GUEST; // fw-1.19: :451
+      if (perms !== undefined) {
+        const sharedPw = perms !== PERM_ACL.ADMIN; // fw-1.19: :460
+        const alerts = SENSOR_PERM.RECV_ALERTS_HI | SENSOR_PERM.RECV_ALERTS_LO;
+        // fw: :385 / fw-1.19: :461 add to contacts (if not already known); NULL (table of admins) → no reply (:462)
+        const c = this.acl.tryPutClient(senderPublicKey, sharedPw ? 0 : alerts, sharedPw);
+        if (c && senderTimestamp > c.lastTimestamp) {
           // fw: :386-389 replay → no reply
           c.lastTimestamp = senderTimestamp; // fw: :392
-          c.lastActivity = this.rtc.now(); // fw: :393
-          c.permissions = (c.permissions | PERM_ACL.ADMIN) & 0xff; // fw: :394
-          c.sharedSecret = secret.slice(); // fw: :395
+          if (!shared) {
+            c.lastActivity = this.rtc.now(); // fw: :393
+            c.permissions = (c.permissions | PERM_ACL.ADMIN) & 0xff; // fw: :394
+          } else {
+            const saved = c.permissions !== 0 && !c.sharedLogin; // fw-1.19: :470
+            if (!sharedPw) {
+              if (!saved) c.permissions |= alerts; // fw-1.19: :472 same defaults as a new admin
+              c.permissions = (c.permissions | PERM_ACL.ADMIN) & 0xff; // fw-1.19: :473
+              c.sharedLogin = false; // fw-1.19: :474
+            } else if (!saved) {
+              c.permissions = perms; // fw-1.19: :476-479 shared passwords don't change saved entries
+              c.sharedLogin = true;
+            }
+          }
+          c.sharedSecret = secret.slice(); // fw: :395 / fw-1.19: :480
           client = c;
         }
       }
     }
+    if (client && shared) client.lastActivity = this.rtc.now(); // fw-1.19: :482 every successful login
     const event = { publicKey: senderPublicKey.slice(), password: utf8Decoder.decode(password), isFlood };
     if (!client) {
       this.emit('login', { ...event, success: false });
@@ -454,8 +570,13 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
 
     if (reqType === REQ_TYPE.GET_TELEMETRY_DATA) {
       // fw: :148-164 allow all; payload[0] is the inverse permission mask
-      const permMask = ~at(0) & 0xff; // fw: :149
-      return w.bytes(this.telemetry(0xff & permMask)).finish(); // fw: :154, :161-163
+      let permMask = ~at(0) & 0xff; // fw: :149
+      if (this.profile.telemetryPermsByRole !== false) {
+        if (role === PERM_ACL.GUEST)
+          permMask = 0; // fw-1.19: :216-217 just base telemetry allowed
+        else if (from.sharedLogin) permMask &= ~TELEM_PERM.LOCATION; // fw-1.19: :218-219 shared read-only, no location
+      }
+      return w.bytes(this.telemetry(0xff & permMask)).finish(); // fw: :154, :161-163; fw-1.19: :221
     }
     if (reqType === REQ_TYPE.GET_AVG_MIN_MAX && role >= PERM_ACL.READ_ONLY) {
       // fw: :165-198
@@ -491,11 +612,17 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
       // fw: :219-224 request scope when known and not the wildcard, else the default region — with only the default
       // region modelled both branches name it.
       const region = this.defaultRegion;
-      if (region !== undefined && minDeltasLen >= 3 && minDeltasLen <= SENSOR_DEFAULTS.maxMinDeltas) {
+      if (
+        region !== undefined &&
+        minDeltasLen >= 3 &&
+        minDeltasLen <= SENSOR_DEFAULTS.maxMinDeltas &&
+        !(from.sharedLogin && hasGpsDelta(payload.subarray(8), minDeltasLen)) // fw-1.19: :293-294 no movement alerts
+      ) {
         sub.scopeRegionId = SENSOR_DEFAULTS.defaultRegionId; // fw: :227
         sub.expiryTimestamp = (this.rtc.now() + timeoutSecs) >>> 0; // fw: :228
         sub.minDeltas = payload.slice(8, 8 + minDeltasLen); // fw: :229-230
         w.u16(timeoutSecs).u16(0).bytes(utf8.encode(region)); // fw: :232-235
+        this.scheduleReadLoop();
       } else {
         w.u32(0); // fw: :237-238 expiry 0 = error
       }
@@ -503,7 +630,7 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
     }
     if (subscribe && reqType === REQ_TYPE.UNSUBSCRIBE && role >= PERM_ACL.READ_ONLY) {
       // fw: :242-251
-      from.sensor = { ...emptySubscription(), prevTelem: from.sensor?.prevTelem ?? new Uint8Array(0) }; // fw: :243-246
+      from.sensor = { ...emptySubscription(), prevTelem: from.sensor?.prevTelem ?? new Uint8Array(14) }; // fw: :243-246
       return w.bytes(new Uint8Array(8)).bytes(this.prng.bytes(2)).finish(); // fw: :248-250
     }
     return undefined; // fw: :252 unknown command (incl. GET_STATUS, KEEP_ALIVE, not permitted)
@@ -585,7 +712,8 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
       prefix = cmd.slice(0, 3);
       cmd = cmd.slice(3);
     }
-    let reply = this.cliHandler?.(cmd, { senderTimestamp, client, node: this });
+    // fw: :460-462 handleCustomCommand first (the mock's `cliHandler`), then the sensor commands (`io`, fw: :499-517)
+    let reply = this.cliHandler?.(cmd, { senderTimestamp, client, node: this }) ?? this.ioCommand(cmd);
     if (reply === undefined) {
       reply = `mock: not implemented: ${cmd}`;
       this.world.warn(this.id, `sensor CLI not implemented: ${cmd}`, { command: cmd });
@@ -598,6 +726,111 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
       ...(client ? { client } : {}),
     });
     return text;
+  }
+
+  /**
+   * The `io` command (fw: :499-517; fw-1.19: :583-606): `io` reads, `io <hex>` writes, `io r|s|t<hex>` resets / sets /
+   * toggles bits; the reply is the register in lower-case hex. fw-1.19 (profile `strictIoCommand`): only `io` / `io …`
+   * match and an unparsable value answers "Err - bad params"; fw-1.18: anything starting with "io" matches and an
+   * unparsable value writes the uninitialised `val` (the mock uses 0, with a warning). Undefined = not an io command.
+   */
+  private ioCommand(cmd: string): string | undefined {
+    const strict = this.profile.strictIoCommand !== false;
+    if (strict ? !(cmd === 'io' || cmd.startsWith('io ')) : !cmd.startsWith('io')) return undefined; // fw-1.19: :583
+    if (cmd[2] === ' ') {
+      // fw: :500 a write
+      const g = this.gpio;
+      const op = cmd[3];
+      const parsed = scanHex(cmd.slice(op === 'r' || op === 's' || op === 't' ? 4 : 3)); // fw: :503-514
+      if (parsed === undefined) {
+        if (strict) return 'Err - bad params'; // fw-1.19: :600-603
+        this.world.warn(this.id, 'sensor io: unparsable value writes an uninitialised val in fw-1.18 (mock: 0)', {
+          command: cmd,
+        });
+      }
+      const v = parsed ?? 0; // fw-1.19: :585 `val = 0`
+      let val: number;
+      if (op === 'r')
+        val = g & ~v; // fw: :505
+      else if (op === 's')
+        val = v | g; // fw: :508
+      else if (op === 't')
+        val = v ^ g; // fw: :511
+      else val = v; // fw: :513
+      this.gpio = val >>> 0; // fw: :515 board.setGpio
+    }
+    return (this.gpio >>> 0).toString(16); // fw: :517 sprintf("%x", board.getGpio())
+  }
+
+  // ---- subscription pushes (fw: :1031-1073; fw-1.19: :1126-1174) -------------------------------
+
+  /** A subscription the read loop would look at now (fw-1.19: :1141-1144). */
+  private hasActiveSubscription(now: number): boolean {
+    return this.acl.clients.some((c) => {
+      const s = c.sensor;
+      return (
+        c.permissions !== 0 && s !== undefined && s.scopeRegionId !== 0 && s.minDeltas.length > 0 && now <= s.expiryTimestamp
+      );
+    });
+  }
+
+  /**
+   * Keep the SENSOR_READ_INTERVAL_SECS read timer running while a subscription is active (the read has no observable
+   * effect otherwise, so worlds without subscribers stay timer-free). Reads stay on the boot-aligned 60 s grid.
+   */
+  private scheduleReadLoop(): void {
+    if (this.readLoop || this.profile.subscribeRequests === false) return;
+    const now = this.rtc.now();
+    if (!this.hasActiveSubscription(now)) return;
+    const interval = SENSOR_DEFAULTS.readIntervalSecs;
+    if (now >= this.lastReadTime + interval) {
+      this.lastReadTime += Math.floor((now - this.lastReadTime) / interval) * interval;
+    }
+    const delay = Math.max(0, Math.ceil((this.lastReadTime + interval) * 1000 - this.rtc.nowMs()));
+    this.readLoop = this.world.timers.setTimeout(() => {
+      this.readLoop = undefined;
+      this.readTick();
+      this.scheduleReadLoop();
+    }, delay);
+  }
+
+  /**
+   * One read of the `loop()` block (fw: :1031-1073; fw-1.19: :1126-1174): telemetry with all permissions, then per client
+   * in table order with a live subscription in a known region whose values changed (`telemHasChanged`; fw-1.19 GPS
+   * movement with profile `gpsMovementDeltas`): RESPONSE datagram push_tag u32 + `getCurrentTimeUnique()` u32 + LPP —
+   * without LPP_GPS records for a shared login (fw-1.19: :1152-1157) — direct along the out-path, else
+   * `sendFloodScoped(region key, …, path_hash_mode + 1)`, no delay.
+   */
+  private readTick(): void {
+    const curr = this.rtc.now(); // fw-1.19: :1126
+    if (curr < this.lastReadTime + SENSOR_DEFAULTS.readIntervalSecs) return; // :1127
+    if (!this.isOnline) return; // powered off: no loop()
+    const telemetry = this.telemetry(0xff); // :1128-1136 querySensors(0xFF, …)
+    const gpsMovement = this.profile.gpsMovementDeltas !== false;
+    for (const c of this.acl.clients) {
+      const sub = c.sensor;
+      if (c.permissions === 0 || !sub || sub.scopeRegionId === 0 || sub.minDeltas.length === 0) continue; // :1141
+      const name = this.defaultRegion; // :1142-1143 findById: only the default region is modelled
+      if (name === undefined || sub.scopeRegionId !== SENSOR_DEFAULTS.defaultRegionId) continue;
+      if (curr > sub.expiryTimestamp) continue; // :1144 subscription expired
+      if (!telemHasChanged(sub, telemetry, { gpsMovement })) continue; // :1145
+      const key = regionKey(name); // :1146-1147 getTransportKeysFor
+      const lpp = c.sharedLogin ? copyTelemWithoutGps(telemetry) : telemetry; // :1152-1157
+      const data = new ByteWriter(8 + lpp.length)
+        .u32(sub.pushTag) // :1149
+        .u32(this.rtc.nowUnique()) // :1150-1151
+        .bytes(lpp)
+        .finish();
+      const reply = createDatagram(PAYLOAD_TYPE.RESPONSE, this.identity, c.publicKey, c.sharedSecret, data); // :1159
+      if (!reply) continue;
+      if (c.outPathLen !== OUT_PATH_UNKNOWN) {
+        this.mesh.sendDirect(reply, c.outPath, c.outPathLen, { delayMs: 0 }); // :1161-1162
+      } else {
+        const codes: [number, number] = [calcTransportCode(key, reply.payloadType, reply.payload), 0]; // fw: :914-915
+        this.mesh.sendFlood(reply, { delayMs: 0, pathHashSize: this.floodPathHashSize(), transportCodes: codes }); // :1164
+      }
+    }
+    this.lastReadTime = curr; // :1173
   }
 
   private readContext(): SensorReadContext {

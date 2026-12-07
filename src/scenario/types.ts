@@ -225,6 +225,8 @@ export interface ScenarioRepeater extends ScenarioNodeBase {
 export interface ScenarioSensor extends ScenarioNodeBase {
   type: 'sensor';
   password?: string;
+  guestPassword?: string;
+  roPassword?: string;
   acl?: ScenarioAclEntry[];
   battMv?: number;
   mcuTemperature?: number;

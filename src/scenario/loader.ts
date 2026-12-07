@@ -288,6 +288,8 @@ function createNode(
       const o: SensorOptions = defined({
         ...base,
         password: n.password,
+        guestPassword: n.guestPassword,
+        roPassword: n.roPassword,
         acl: acl(n.acl),
         battMv: n.battMv,
         mcuTemperature: n.mcuTemperature,

@@ -94,6 +94,15 @@ export const FW_1_18_SENSOR: SensorProfile = Object.freeze({
   subscribeRequests: true, // fw: simple_sensor-SensorMesh.cpp:213-252
   mcuTemperatureTelemetry: true, // fw: simple_sensor-SensorMesh.cpp:155-158
   scopedFloodReplies: true, // fw: simple_sensor-SensorMesh.cpp:920-939 sendFloodReply
+  // ---- fw-1.19 switches set to the 1.18 behaviour (see `SensorProfile` for both cites) ----
+  sharedPasswordLogins: false, // fw: simple_sensor-SensorMesh.cpp:377-397 vs fw-1.19: simple_sensor-SensorMesh.cpp:446-482
+  aclKeepsAdmins: false, // fw: helpers-ClientACL.cpp:99, :112 vs fw-1.19: helpers-ClientACL.cpp:118-119
+  telemetryPermsByRole: false, // fw: simple_sensor-SensorMesh.cpp:149-154 vs fw-1.19: simple_sensor-SensorMesh.cpp:216-221
+  gpsMovementDeltas: false, // fw: simple_sensor-SensorMesh.cpp:110-131 vs fw-1.19: simple_sensor-SensorMesh.cpp:152-194
+  textPayloadValidation: false, // fw: simple_sensor-SensorMesh.cpp:647 vs fw-1.19: simple_sensor-SensorMesh.cpp:736-738
+  replyEchoGuard: false, // fw: simple_sensor-SensorMesh.cpp:647 vs fw-1.19: simple_sensor-SensorMesh.cpp:739-740
+  cliReplyMaxBytes: 160, // fw: simple_sensor-SensorMesh.cpp:670 temp[166] vs fw-1.19: simple_sensor-SensorMesh.cpp:765 temp[169]
+  strictIoCommand: false, // fw: simple_sensor-SensorMesh.cpp:499-517 vs fw-1.19: simple_sensor-SensorMesh.cpp:583-603
 });
 
 /**

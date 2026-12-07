@@ -342,6 +342,69 @@ export interface SensorProfile {
    * Undefined = true (fw-1.18).
    */
   readonly scopedFloodReplies?: boolean;
+
+  // ---- fw-1.19 additions (optional; undefined = the fw-1.19 behaviour, fw-1.18 / fw-1.17 set false) ----
+
+  /**
+   * Shared-password logins: besides the admin password, a non-blank `ro.password` logs in as PERM_ACL_READ_ONLY and a
+   * non-blank `guest.password` as PERM_ACL_GUEST (fw-1.19: simple_sensor-SensorMesh.cpp:446-458). They are
+   * `shared_login` ACL entries put with no alert bits (fw-1.19: :460-461) — RAM only, evicted first, never evicting a
+   * saved entry (fw-1.19: helpers-ClientACL.cpp:64, :97-124) — and never change a saved entry (fw-1.19: :470, :476-479);
+   * an admin login adds the alert defaults only to an unsaved entry (fw-1.19: :471-475); `last_activity` is updated on
+   * every successful login, blank-password ones included (fw-1.19: :482). fw-1.18: false — admin password only, the
+   * entry is put with both alert bits and only gains ADMIN, `last_activity` only on a password login
+   * (fw: simple_sensor-SensorMesh.cpp:377-397). Same in fw-1.17 (upstream repeater-v1.17.1
+   * examples/simple_sensor/SensorMesh.cpp:333-361).
+   */
+  readonly sharedPasswordLogins?: boolean;
+  /**
+   * A full ACL whose entries are all admins (or, for a shared-password login, all saved) is not overwritten:
+   * `putClient` returns NULL and the login gets no reply (fw-1.19: helpers-ClientACL.cpp:118-119;
+   * simple_sensor-SensorMesh.cpp:462). fw-1.18: false — the last slot is overwritten even when it is an admin
+   * (fw: helpers-ClientACL.cpp:99, :112).
+   */
+  readonly aclKeepsAdmins?: boolean;
+  /**
+   * GET_TELEMETRY_DATA filters by the requester: a guest role gets base telemetry only (`perm_mask = 0`), a shared
+   * (read-only password) login loses TELEM_PERM_LOCATION (fw-1.19: simple_sensor-SensorMesh.cpp:216-221). fw-1.18:
+   * false — every requester gets `0xFF & ~payload[0]` (fw: simple_sensor-SensorMesh.cpp:149-154).
+   */
+  readonly telemetryPermsByRole?: boolean;
+  /**
+   * GPS movement deltas (#3936): a subscribed LPP_GPS entry is a movement threshold — its min delta is read as an
+   * LPP_DISTANCE (4 bytes, unsigned, metres × 1000), the change is `GPSLocHelper::calcGreatArcMeters(prev, curr)`, and
+   * the snapshot keeps the raw 9-byte GPS value (fw-1.19: simple_sensor-SensorMesh.cpp:152-167, :188-194,
+   * helpers-GPSLocHelper.h). fw-1.18: false — GPS compared like any value with its 9-byte size
+   * (fw: simple_sensor-SensorMesh.cpp:110-131). (The shared-login GPS rules — SUBSCRIBE with a GPS delta refused,
+   * pushes without GPS records, fw-1.19: :293-294, :1152-1157 — need a shared login, so they follow
+   * `sharedPasswordLogins`.)
+   */
+  readonly gpsMovementDeltas?: boolean;
+  /**
+   * An admin CLI text whose bytes after the header are not valid UTF-8 text plus zero padding is dropped and sets
+   * ERR_EVENT_DIAG1 in `_err_flags` (fw-1.19: simple_sensor-SensorMesh.cpp:736-738, helpers-UTF8Helpers.h:56-100).
+   * fw-1.18: false (fw: simple_sensor-SensorMesh.cpp:647).
+   */
+  readonly textPayloadValidation?: boolean;
+  /**
+   * `ReplyEchoGuard`: an admin text equal to one of the last 16 CLI replies this node sent is dropped
+   * (fw-1.19: simple_sensor-SensorMesh.cpp:739-740, :779; helpers-ReplyEchoGuard.h). fw-1.18: false.
+   */
+  readonly replyEchoGuard?: boolean;
+  /**
+   * Longest CLI reply (incl. a reflected `XX|` prefix) the reply buffer holds: `temp[169]` = header 5 + prefix 3 +
+   * 160 + NUL (fw-1.19: simple_sensor-SensorMesh.cpp:764-765) = 163 (only 162 fit a datagram, Mesh.cpp:490).
+   * fw-1.18: 160 (`temp[166]`, fw: simple_sensor-SensorMesh.cpp:670). Longer replies are cut with a warning (mock).
+   * Undefined = 163.
+   */
+  readonly cliReplyMaxBytes?: number;
+  /**
+   * The `io` command matches only `io` or `io …` and a write whose value is not hex answers "Err - bad params"
+   * (#3974; fw-1.19: simple_sensor-SensorMesh.cpp:583-603). fw-1.18: false — `memcmp(command, "io ", 2)` matches any
+   * command starting with "io", and an unparsable value writes an uninitialised `val` (fw:
+   * simple_sensor-SensorMesh.cpp:499-517; same in upstream repeater-v1.17.1 examples/simple_sensor/SensorMesh.cpp:430).
+   */
+  readonly strictIoCommand?: boolean;
 }
 
 // ---------------------------------------------------------------------------------------------
