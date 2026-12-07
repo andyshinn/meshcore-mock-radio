@@ -105,14 +105,66 @@ export function findTelemValue(buf: Uint8Array, channel: number, type: number, d
 }
 
 /**
+ * `findTelemValueRaw(buf, size, channel, type)` (fw-1.19: simple_sensor-SensorMesh.cpp:86-97): the data bytes of the
+ * first (channel, type) entry (`getDataSize(type)` bytes, zero-filled past the buffer end), undefined when absent.
+ */
+export function findTelemValueRaw(buf: Uint8Array, channel: number, type: number): Uint8Array | undefined {
+  let i = 0;
+  while (i + 2 < buf.length) {
+    const ch = buf[i++] as number;
+    const t = buf[i++] as number;
+    const sz = lppDataSize(t);
+    if (ch === channel && t === type) {
+      const out = new Uint8Array(sz);
+      out.set(buf.subarray(i, i + sz));
+      return out;
+    }
+    i += sz;
+  }
+  return undefined;
+}
+
+/** `LPPData::readGPS` (fw-1.19: helpers-sensors-LPPDataHelpers.h:165-170): float32 lat / lon (× 10000, signed). */
+function readGps(b: Uint8Array): { lat: number; lon: number } {
+  return {
+    lat: f32(lppGetFloat(b.subarray(0, 3), 3, 10000, true)),
+    lon: f32(lppGetFloat(b.subarray(3, 6), 3, 10000, true)),
+  };
+}
+
+/** `GPSLocHelper::calcGreatArcMeters` (fw-1.19: helpers-GPSLocHelper.h:11-24): haversine on float32 inputs → float32. */
+export function calcGreatArcMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const toRadians = (deg: number) => (deg * Math.PI) / 180; // :7-9 (float promoted to double)
+  const diffLati = toRadians(f32(lat1 - lat2)); // :12 float subtraction
+  const diffLong = toRadians(f32(lon1 - lon2)); // :13
+  const sinLati = Math.sin(diffLati / 2);
+  const sinLong = Math.sin(diffLong / 2);
+  const a = sinLati * sinLati + sinLong * sinLong * Math.cos(toRadians(lat2)) * Math.cos(toRadians(lat1)); // :20
+  return f32(6371e3 * 2 * Math.asin(Math.sqrt(a))); // :21-23
+}
+
+/** Options for `telemHasChanged`. */
+export interface TelemHasChangedOptions {
+  /**
+   * fw-1.19 simple_sensor GPS movement detection (#3936; `SensorProfile.gpsMovementDeltas`): an LPP_GPS entry's min
+   * delta is an LPP_DISTANCE (4 bytes unsigned, ÷1000 → metres) compared with the great-arc distance between the
+   * previous and current fix, and the snapshot copies the raw 9 GPS bytes (fw-1.19: simple_sensor-SensorMesh.cpp:152-167,
+   * :188-194). The entry still advances by the GPS size (2 + 9). The repeater's `telemHasChanged` has no such case.
+   */
+  readonly gpsMovement?: boolean;
+}
+
+/**
  * `telemHasChanged(c)` (fw-1.19: simple_repeater-MyMesh.cpp:253-290): true when any monitored (channel, type) of
  * `sub.minDeltas` moved by more than its min delta from `sub.prevTelem` (float32 `abs(v - pv) > min_delta`; a value
  * missing from `telemetry` reads 0). On a change every monitored value is snapshotted into `prevTelem` (mutated).
- * LPP sizes over 4 bytes (GPS) are decoded in double precision rather than firmware's uint32 overflow.
+ * LPP sizes over 4 bytes (GPS) are decoded in double precision rather than firmware's uint32 overflow, unless
+ * `opts.gpsMovement` (the fw-1.19 sensor) handles GPS entries as movement thresholds.
  */
-export function telemHasChanged(sub: SensorSubscription, telemetry: Uint8Array): boolean {
+export function telemHasChanged(sub: SensorSubscription, telemetry: Uint8Array, opts: TelemHasChangedOptions = {}): boolean {
   const deltas = sub.minDeltas;
   const len = deltas.length;
+  const gps = opts.gpsMovement === true;
   const at = (b: Uint8Array, from: number, size: number) => {
     const out = new Uint8Array(size);
     out.set(b.subarray(from, from + size));
@@ -124,16 +176,29 @@ export function telemHasChanged(sub: SensorSubscription, telemetry: Uint8Array):
     const ch = deltas[i] as number; // :260
     const t = deltas[i + 1] as number; // :261
     const sz = lppDataSize(t); // :262
-    const minDelta = getFloat32(at(deltas, i + 2, sz), t); // :264
-    const pv = getFloat32(at(sub.prevTelem, i + 2, sz), t); // :265
-    const v = findTelemValue(telemetry, ch, t, 0); // :267
-    if (Math.abs(f32(v - pv)) > minDelta) changed = true; // :268 (float abs)
+    if (gps && t === LPP.GPS) {
+      // fw-1.19: simple_sensor-SensorMesh.cpp:152-167 movement: min delta is an LPP_DISTANCE value
+      const minDistance = f32(
+        lppGetFloat(at(deltas, i + 2, 4), lppDataSize(LPP.DISTANCE), lppMultiplier(LPP.DISTANCE), false),
+      );
+      const prev = readGps(at(sub.prevTelem, i + 2, 9)); // :156
+      const raw = findTelemValueRaw(telemetry, ch, t); // :159
+      const curr = raw ? readGps(raw) : { lat: 0, lon: 0 }; // :160-164
+      const dist = calcGreatArcMeters(prev.lat, prev.lon, curr.lat, curr.lon); // :166
+      if (dist > minDistance) changed = true; // :167
+    } else {
+      const minDelta = getFloat32(at(deltas, i + 2, sz), t); // :264
+      const pv = getFloat32(at(sub.prevTelem, i + 2, sz), t); // :265
+      const v = findTelemValue(telemetry, ch, t, 0); // :267
+      if (Math.abs(f32(v - pv)) > minDelta) changed = true; // :268 (float abs)
+    }
     i += 2 + sz; // :270
   }
   if (changed) {
     // :272-287 snapshot all monitored values for the next cycle
     const prev = new Uint8Array(Math.max(MAX_MIN_DELTAS, sub.prevTelem.length));
     prev.set(sub.prevTelem);
+    const put = (bytes: Uint8Array, from: number) => prev.set(bytes.subarray(0, Math.max(0, prev.length - from)), from);
     i = 0;
     while (i + 2 < len) {
       const ch = deltas[i] as number;
@@ -141,9 +206,14 @@ export function telemHasChanged(sub: SensorSubscription, telemetry: Uint8Array):
       const sz = lppDataSize(t);
       prev[i] = ch; // :280
       prev[i + 1] = t; // :281
-      const v = findTelemValue(telemetry, ch, t, 0); // :283
-      // :284 (a write past prev_telem[14] is cut here; firmware would run into the next field)
-      prev.set(lppPutFloat(v, sz, lppMultiplier(t), lppIsSigned(t)).subarray(0, Math.max(0, prev.length - i - 2)), i + 2);
+      if (gps && t === LPP.GPS) {
+        // fw-1.19: simple_sensor-SensorMesh.cpp:188-194 raw 9-byte copy (zeros when absent)
+        put(findTelemValueRaw(telemetry, ch, t) ?? new Uint8Array(9), i + 2);
+      } else {
+        const v = findTelemValue(telemetry, ch, t, 0); // :283
+        // :284 (a write past prev_telem[14] is cut here; firmware would run into the next field)
+        put(lppPutFloat(v, sz, lppMultiplier(t), lppIsSigned(t)), i + 2);
+      }
       i += 2 + sz;
     }
     sub.prevTelem = prev.subarray(0, MAX_MIN_DELTAS);

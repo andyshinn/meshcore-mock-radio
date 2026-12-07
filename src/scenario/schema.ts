@@ -448,6 +448,14 @@ export const SCENARIO_SCHEMA = {
         type: { type: 'string', const: 'sensor' },
         ...NODE_BASE_PROPERTIES,
         password: { type: 'string', description: "Admin password. Default 'password'." },
+        guestPassword: {
+          type: 'string',
+          description: 'fw-1.19 guest password: base telemetry only, never saved. Default "" (disabled).',
+        },
+        roPassword: {
+          type: 'string',
+          description: 'fw-1.19 read-only password: no location telemetry, never saved. Default "" (disabled).',
+        },
         acl: { type: 'array', items: ref('aclEntry') },
         battMv: { type: 'integer', minimum: 0, maximum: 65535 },
         mcuTemperature: { type: 'number' },

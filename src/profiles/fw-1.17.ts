@@ -136,6 +136,16 @@ export const FW_1_17_SENSOR: SensorProfile = Object.freeze({
   // upstream repeater-v1.17.1 examples/simple_sensor/SensorMesh.cpp:475, :478, :544, :551, :574, :604, :827 (plain sendFlood)
   // vs fw: simple_sensor-SensorMesh.cpp:555-563, :625-636, :658, :688 (sendFloodReply, :920-939)
   scopedFloodReplies: false,
+  // ---- fw-1.19 switches: 1.17 behaves like 1.18 (see `SensorProfile`) ----
+  // upstream repeater-v1.17.1 examples/simple_sensor/SensorMesh.cpp:333-361 (admin password only)
+  sharedPasswordLogins: false,
+  aclKeepsAdmins: false, // upstream repeater-v1.17.1 src/helpers/ClientACL.cpp:99, :112 (last slot overwritten)
+  telemetryPermsByRole: false, // allow all, as fw: simple_sensor-SensorMesh.cpp:149-154
+  gpsMovementDeltas: false, // no subscriptions at all (subscribeRequests false)
+  textPayloadValidation: false,
+  replyEchoGuard: false,
+  cliReplyMaxBytes: 160, // upstream repeater-v1.17.1 examples/simple_sensor/SensorMesh.cpp:586 temp[166]
+  strictIoCommand: false, // upstream repeater-v1.17.1 examples/simple_sensor/SensorMesh.cpp:430 memcmp(command, "io ", 2)
 });
 
 /**

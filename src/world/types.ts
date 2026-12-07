@@ -500,8 +500,21 @@ export interface MinMaxAvg {
 
 /** SensorNode options (DESIGN §4.6, docs/M3-CONTRACTS.md §3). */
 export interface SensorOptions extends NodeOptions {
-  /** Admin password (fw default "password"); sensors have no guest password (fw: simple_sensor-SensorMesh.cpp:367-413). */
+  /** Admin password (fw default "password", fw: simple_sensor-SensorMesh.cpp:33-35). */
   password?: string;
+  /**
+   * fw-1.19 guest password (`set guest.password`): logins with it get the guest role (base telemetry only) and are never
+   * saved. Default "" (disabled). Ignored by the fw-1.18 / fw-1.17 profiles (admin password only,
+   * fw: simple_sensor-SensorMesh.cpp:378).
+   */
+  guestPassword?: string;
+  /**
+   * fw-1.19 read-only password (`set ro.password`): logins with it get the read-only role, no location telemetry, and are
+   * never saved. Default "" (disabled). Ignored by the fw-1.18 / fw-1.17 profiles.
+   */
+  roPassword?: string;
+  /** Initial board GPIO register for the `io` CLI command. Default 0. */
+  gpio?: number;
   /** Pre-seeded ACL entries. */
   acl?: readonly AclSeed[];
   /** Battery reading (telemetry channel 1 voltage). Default 4100 mV. */

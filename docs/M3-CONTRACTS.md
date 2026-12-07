@@ -352,6 +352,11 @@ zero-hop. Flood replies use `sendFloodReply` / `chooseReplyScope` (snr:920-939).
 `defaultRegion` (it has no `region` CLI, so that property is its `default_scope`). `SENSOR_PERM = { RECV_ALERTS_LO: 0x40, RECV_ALERTS_HI:
 0x80 }` (snr.h:33-34).
 
+fw-1.19 (default profile; `SensorProfile` switches, fw-1.18 / fw-1.17 keep the text above): `guestPassword` /
+`roPassword` shared logins, the keep-admins ACL, GET_TELEMETRY_DATA filtered by role, GPS movement deltas, the
+UTF-8 / reply-echo text guards, the 163-byte CLI reply buffer and a strict `io` command. Subscriptions are now pushed
+(60 s read loop, all profiles with SUBSCRIBE); alerts are still not modelled.
+
 `src/world/lpp.ts`:
 ```ts
 const LPP = { DIGITAL_INPUT: 0, …, VOLTAGE: 116, …, GPS: 136, SWITCH: 142, POLYLINE: 240 } as const;  // I
