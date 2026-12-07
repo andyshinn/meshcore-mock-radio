@@ -208,6 +208,15 @@ describe('fw-1.18 (vendored v1.18.0)', () => {
       subscribeRequests: true, // fw: simple_sensor-SensorMesh.cpp:213-252
       mcuTemperatureTelemetry: true, // fw: simple_sensor-SensorMesh.cpp:155-158
       scopedFloodReplies: true, // fw: simple_sensor-SensorMesh.cpp:920-939
+      // fw-1.19 switches set to the 1.18 behaviour
+      sharedPasswordLogins: false, // fw: simple_sensor-SensorMesh.cpp:377-397
+      aclKeepsAdmins: false, // fw: helpers-ClientACL.cpp:99, :112
+      telemetryPermsByRole: false, // fw: simple_sensor-SensorMesh.cpp:149-154
+      gpsMovementDeltas: false, // fw: simple_sensor-SensorMesh.cpp:110-131
+      textPayloadValidation: false, // fw: simple_sensor-SensorMesh.cpp:647
+      replyEchoGuard: false,
+      cliReplyMaxBytes: 160, // fw: simple_sensor-SensorMesh.cpp:670 temp[166]
+      strictIoCommand: false, // fw: simple_sensor-SensorMesh.cpp:499
     });
   });
 });
@@ -316,6 +325,16 @@ describe('fw-1.19 (vendored v1.19.0, docs/firmware/v1.19.0/)', () => {
     expect(FW_1_19_PROFILE).toMatchObject({ id: 'fw-1.19', fwVerCode: 14, fwVersion: 'v1.19.0', buildDate: '3 Dec 2026' }); // fw-1.19: companion_radio-MyMesh.h:7, :10, :14
     expect(FW_1_19_REPEATER).toMatchObject({ fwVersion: 'v1.19.0', buildDate: '3 Dec 2026', fwLevel: 2 }); // fw-1.19: simple_repeater-MyMesh.h:70-76
     expect(FW_1_19_SENSOR).toMatchObject({ fwVersion: 'v1.19.0', buildDate: '3 Dec 2026', fwLevel: 1 }); // fw-1.19: simple_sensor-SensorMesh.h:37-43
+    expect(FW_1_19_SENSOR).toMatchObject({
+      sharedPasswordLogins: true, // fw-1.19: simple_sensor-SensorMesh.cpp:446-482
+      aclKeepsAdmins: true, // fw-1.19: helpers-ClientACL.cpp:118-119
+      telemetryPermsByRole: true, // fw-1.19: simple_sensor-SensorMesh.cpp:216-221
+      gpsMovementDeltas: true, // fw-1.19: simple_sensor-SensorMesh.cpp:152-194
+      textPayloadValidation: true, // fw-1.19: simple_sensor-SensorMesh.cpp:736-738
+      replyEchoGuard: true, // fw-1.19: simple_sensor-SensorMesh.cpp:739-740
+      cliReplyMaxBytes: 163, // fw-1.19: simple_sensor-SensorMesh.cpp:765 temp[169]
+      strictIoCommand: true, // fw-1.19: simple_sensor-SensorMesh.cpp:583
+    });
     expect(FW_1_19_PROFILE.commands).toBeUndefined();
     expect(pathHashModes(FW_1_19_PROFILE)).toEqual([0, 1, 2]);
   });
