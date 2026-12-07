@@ -618,3 +618,54 @@ describe('scopeZeroUnscoped (fw-1.19: helpers-RegionMap.cpp:191, helpers-Routing
     expect(isFloodHopLimitExceeded({ ...pkt, transportCodes: [5, 0] }, 64, 3, 8, true)).toBe(false);
   });
 });
+
+describe('byte-exact CLI strings: StrHelper::strncpy / snprintf cut bytes, not characters', () => {
+  const enc = new TextEncoder();
+  const admin = 'a'.repeat(14);
+  /** The raw reply text bytes (up to the NUL) of every CLI_DATA reply the client got. */
+  const replyBytes = (c: TestClient) =>
+    c
+      .opened()
+      .flatMap((o) =>
+        o.kind === 'txt' ? [o.data.subarray(5, o.data.indexOf(0, 5) < 0 ? undefined : o.data.indexOf(0, 5))] : [],
+      );
+  async function adminSession(profile: RepeaterTestProfile, opts: RepeaterOptions = {}) {
+    const h = setupRepeater({ password: admin, ...opts }, profile);
+    const c = new TestClient(h);
+    c.login(admin);
+    await h.advance(1000);
+    h.sent.length = 0;
+    return { h, c };
+  }
+
+  it('fw-1.19: `set ro.password` keeps the lead byte of a cut "é", so it differs from the 14-byte admin password (helpers-CommonCLI.cpp:502-510)', async () => {
+    const { h } = await adminSession(FW119);
+    expect(h.rpt.cli(`set ro.password ${admin}é`)).toBe('OK');
+    // the stored password is the 15 bytes `admin + 0xC3`: a login with exactly those bytes is read-only
+    const ro = new TestClient(h, 8);
+    ro.anonRaw([...enc.encode(admin), 0xc3]);
+    await h.advance(1000);
+    expect(loginPerms(ro)).toEqual([PERM_ACL.READ_ONLY]);
+  });
+
+  it('`password` stores and echoes 15 raw bytes (helpers-CommonCLI.cpp:267-272, upstream TxtDataHelpers.cpp:3-9)', async () => {
+    for (const profile of [FW119, FW118]) {
+      const { h, c } = await adminSession(profile);
+      c.text(`password ${'b'.repeat(14)}é`);
+      await h.advance(2000);
+      expect(replyBytes(c), profile).toEqual([Uint8Array.from([...enc.encode(`password now: ${'b'.repeat(14)}`), 0xc3])]);
+      // the console shows the cut byte as U+FFFD
+      expect(h.rpt.cli('password x')).toBe('password now: x');
+      expect(h.rpt.cli(`password ${'b'.repeat(14)}é`)).toBe(`password now: ${'b'.repeat(14)}�`);
+    }
+  });
+
+  it('fw-1.19 `sensor list`: one oversized entry is cut by snprintf mid-character — 143 bytes ending in 0xC3 (helpers-CommonCLI.cpp:347-357)', async () => {
+    const { h, c } = await adminSession(FW119, { sensorSettings: { k: `${'x'.repeat(133)}é` } });
+    c.text('sensor list');
+    await h.advance(2000);
+    const [bytes] = replyBytes(c);
+    expect(bytes).toEqual(Uint8Array.from([...enc.encode(`1 vars\nk=${'x'.repeat(133)}`), 0xc3]));
+    expect(bytes).toHaveLength(143);
+  });
+});

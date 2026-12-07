@@ -32,6 +32,7 @@ import {
   fwAtoi,
   fwFromHex,
   fwStrncpy,
+  fwStrncpyBytes,
   fwToHex,
   i16,
   parseTextParts,
@@ -253,7 +254,7 @@ const TOP_COMMANDS: CliCommand[] = [
     'helpers-CommonCLI.cpp:267-272',
     starts('password '),
     (c, ctx) => {
-      const pw = fwStrncpy(c.slice(9), 16); // :269 sizeof(password)
+      const pw = fwStrncpyBytes(c.slice(9), 16); // :269 sizeof(password), a byte cut
       const { prefs, profile } = ctx.state;
       // fw-1.19: helpers-CommonCLI.cpp:273-275 must differ from the guest and (set) read-only passwords
       if (
@@ -385,7 +386,7 @@ const SET_COMMANDS: CliCommand[] = [
     (c, ctx) => setAdvertLoc(ctx, c.slice(15)),
   ),
   set('guest.password', '513-516', (ctx, v) => {
-    const pw = fwStrncpy(v, 16);
+    const pw = fwStrncpyBytes(v, 16);
     const { prefs, profile } = ctx.state;
     // fw-1.19: helpers-CommonCLI.cpp:495-497 a non-blank guest password must differ from the admin and ro passwords
     if (profile.readOnlyPassword !== false && pw !== '' && (pw === prefs.password || pw === prefs.roPassword)) {
@@ -402,7 +403,7 @@ const SET_COMMANDS: CliCommand[] = [
     (c, ctx) =>
       ctx.state.profile.readOnlyPassword !== false && (c === 'set ro.password' || c.startsWith('set ro.password ')),
     (c, ctx) => {
-      const pw = fwStrncpy(c.slice(16), 16); // :504
+      const pw = fwStrncpyBytes(c.slice(16), 16); // :504
       const { prefs } = ctx.state;
       if (pw !== '' && (pw === prefs.password || pw === prefs.guestPassword)) {
         return 'Error, must differ from admin and guest passwords'; // :505-506
@@ -498,7 +499,7 @@ const SET_COMMANDS: CliCommand[] = [
     'set',
     'helpers-CommonCLI.cpp:278-279, :695-698',
     starts('set '),
-    (c) => `unknown config: ${fwStrncpy(c.slice(4), 160 - 17)}`, // :696-697
+    (c) => `unknown config: ${fwStrncpyBytes(c.slice(4), 160 - 17)}`, // :696-697
   ),
 ];
 
@@ -534,13 +535,13 @@ function sensorList(c: string, ctx: CliContext): string {
     const room = replyMax - nextReserve - byteLength(out); // :347
     const need = byteLength(line); // :348
     if (need >= room && i > start) break; // :349 continue on the next page
-    out += fwStrncpy(line, room); // :350 snprintf(dp, room, …): a single oversized entry is truncated
+    out += fwStrncpyBytes(line, room); // :350 snprintf(dp, room, …): a single oversized entry is truncated
     if (need >= room) {
       i++; // :352
       break;
     }
   }
-  if (i < end) return out + fwStrncpy(`... next:${i}`, replyMax - byteLength(out)); // :354-355
+  if (i < end) return out + fwStrncpyBytes(`... next:${i}`, replyMax - byteLength(out)); // :354-355
   return out.endsWith('\n') ? out.slice(0, -1) : out; // :356-357
 }
 

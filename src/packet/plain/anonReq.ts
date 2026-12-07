@@ -2,7 +2,7 @@ import { ANON_REQ_TYPE, type AnonReqTypeName } from '../../constants/packet.js';
 import { ByteReader, ByteWriter } from '../../util/bytes.js';
 import { check } from '../errors.js';
 import { decodePathLen, isValidPathLen, type PathHashSize, pathLenFor } from '../path.js';
-import { cString, utf8 } from '../text.js';
+import { cStringBytes, decodeRaw, encodeRaw } from '../text.js';
 
 /** Max password bytes a chat node sends. fw: helpers-BaseChatMesh.cpp:612, 616 */
 export const MAX_LOGIN_PASSWORD_LEN = 15;
@@ -34,7 +34,7 @@ export function encodeAnonReqPlain(p: AnonReqPlain): Uint8Array {
   switch (p.type) {
     case 'LOGIN': {
       if (p.syncSince !== undefined) w.u32(p.syncSince); // fw: helpers-BaseChatMesh.cpp:611
-      const pw = utf8(p.password);
+      const pw = encodeRaw(p.password); // a `decodeRaw` escape is its raw byte
       check(pw.indexOf(0) < 0, 'password must not contain NUL');
       w.bytes(pw.subarray(0, MAX_LOGIN_PASSWORD_LEN)); // fw: helpers-BaseChatMesh.cpp:612-613, 616-617
       break;
@@ -55,7 +55,10 @@ export interface DecodeAnonReqOptions {
   roomServer?: boolean;
 }
 
-/** Decode decrypted ANON_REQ plaintext (password stops at the first NUL / padding). */
+/**
+ * Decode decrypted ANON_REQ plaintext (password stops at the first NUL / padding). The password is `decodeRaw`ed:
+ * firmware `strcmp`s raw bytes, so bytes that are not UTF-8 stay distinct (as U+DC80..U+DCFF escapes).
+ */
 export function decodeAnonReqPlain(data: Uint8Array, opts: DecodeAnonReqOptions = {}): AnonReqPlain {
   check(data.length >= 4, `ANON_REQ plaintext too short (${data.length})`);
   const r = new ByteReader(data);
@@ -63,11 +66,11 @@ export function decodeAnonReqPlain(data: Uint8Array, opts: DecodeAnonReqOptions 
   if (opts.roomServer) {
     check(data.length >= 8, 'room login plaintext too short');
     const syncSince = r.u32(); // fw: simple_room_server-MyMesh.cpp:330
-    return { type: 'LOGIN', timestamp, syncSince, password: cString(r.rest()) }; // fw: simple_room_server-MyMesh.cpp:345
+    return { type: 'LOGIN', timestamp, syncSince, password: decodeRaw(cStringBytes(r.rest())) }; // fw: simple_room_server-MyMesh.cpp:345
   }
   const b4 = data[4] ?? 0; // data[len] = 0 makes a missing byte read as NUL (fw: simple_repeater-MyMesh.cpp:578)
   if (b4 === 0 || b4 >= 0x20) {
-    return { type: 'LOGIN', timestamp, password: cString(data.subarray(4)) }; // fw: simple_repeater-MyMesh.cpp:582-583
+    return { type: 'LOGIN', timestamp, password: decodeRaw(cStringBytes(data.subarray(4))) }; // fw: simple_repeater-MyMesh.cpp:582-583
   }
   const name = (Object.keys(ANON_REQ_TYPE) as AnonReqTypeName[]).find((k) => ANON_REQ_TYPE[k] === b4);
   const pathLen = data[5];
