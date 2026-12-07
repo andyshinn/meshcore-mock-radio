@@ -12,14 +12,13 @@ import { OUT_PATH_UNKNOWN, PAYLOAD_TYPE, TXT_TYPE } from '../../constants/packet
 import { createDatagram, createPathReturn, plainTextAck, signedTextAck } from '../../mesh/index.js';
 import type { InboundPacket } from '../../mesh/types.js';
 import { isRouteFlood, packetPathLen } from '../../packet/packet.js';
-import { cString, cStringBytes } from '../../packet/text.js';
+import { cString, cStringBytes, isValidUtf8TextAndPadding } from '../../packet/text.js';
 import { companionFeatures } from '../../profiles/index.js';
 import { concatBytes } from '../../util/bytes.js';
 import { runCompanionCli } from '../cli.js';
 import type { RadioCoreContext } from '../context.js';
 import type { ContactEntry, RadioReceivers } from '../types.js';
 import { CLI_REPLY_DELAY_MILLIS, markConnectionActive, readU32, sendAckTo, TXT_ACK_DELAY } from './shared.js';
-import { isValidUtf8TextAndPadding } from './utf8.js';
 
 /**
  * `MyMesh::queueMessage` (fw: companion_radio-MyMesh.cpp:440-479): CONTACT_MSG_RECV_V3 when the client announced

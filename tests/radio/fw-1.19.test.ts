@@ -21,10 +21,9 @@ import { handlers as contactHandlers } from '../../src/radio/handlers/contacts.j
 import { handlers as messagingHandlers } from '../../src/radio/handlers/messaging.js';
 import { processAdvert } from '../../src/radio/receive/advert.js';
 import { receivers } from '../../src/radio/receive/index.js';
-import { isValidUtf8TextAndPadding } from '../../src/radio/receive/utf8.js';
 import { RadioState } from '../../src/radio/state.js';
 import type { ContactEntry } from '../../src/radio/types.js';
-import { ByteWriter, concatBytes, fromHex } from '../../src/util/bytes.js';
+import { ByteWriter, concatBytes } from '../../src/util/bytes.js';
 import { createPrng } from '../../src/util/prng.js';
 import { makeTestContext, type TestHarness } from './helpers/context.js';
 
@@ -75,53 +74,6 @@ function plain(ts: number, txtType: number, body: Uint8Array, attempt = 0): Uint
   out.set(raw);
   return out;
 }
-
-// ---------------------------------------------------------------------------------------------
-// isValidUtf8TextAndPadding (fw-1.19: helpers-UTF8Helpers.h:56-100)
-// ---------------------------------------------------------------------------------------------
-
-describe('isValidUtf8TextAndPadding (fw-1.19: helpers-UTF8Helpers.h:56-100)', () => {
-  const ok = (hex: string) => expect(isValidUtf8TextAndPadding(fromHex(hex)), hex).toBe(true);
-  const bad = (hex: string) => expect(isValidUtf8TextAndPadding(fromHex(hex)), hex).toBe(false);
-
-  it('text, then a NUL and zero padding; an empty text and a text with no NUL at all pass', () => {
-    ok('');
-    ok('000000');
-    ok('68690000000000');
-    ok('6869'); // fills the block exactly: no NUL
-    ok('7f'); // DEL is <= 0x7F (:79-80)
-  });
-
-  it('control characters: only TAB, LF, CR pass (:77-78)', () => {
-    ok('090a0d00');
-    for (const c of ['01', '08', '0b', '0c', '1b', '1f']) bad(`41${c}4100`);
-  });
-
-  it('lead bytes C2-DF / E0-EF / F0-F4 with continuation bytes; anything else fails (:79-92)', () => {
-    ok('c3a900'); // é
-    ok('e282ac00'); // €
-    ok('f09f988000'); // 😀
-    ok('e0808000'); // overlong 3-byte: only the lead and continuations are checked
-    ok('eda08000'); // a surrogate: likewise
-    ok('f4bfbfbf00'); // > U+10FFFF after F4: likewise
-    for (const lead of ['80', 'bf', 'c0', 'c1', 'f5', 'f8', 'ff']) bad(`${lead}8000`);
-    bad('c34100'); // continuation missing
-    bad('e282'); // truncated at the end of the block (:93)
-    bad('f09f98');
-  });
-
-  it('after the NUL: zero padding, except one "extended attempt" byte (>= 4, != 0xFF) right after it (:62-71)', () => {
-    ok('41000400');
-    ok('410009');
-    ok('4100fe00');
-    bad('41000300'); // < 4
-    bad('4100ff00'); // 0xFF
-    bad('4100000400'); // not right after the NUL
-    bad('41000404'); // a second non-zero byte
-    ok('41004100'); // a printable byte right after the NUL passes as the attempt byte
-    bad('4100414100'); // …but not a second one
-  });
-});
 
 // ---------------------------------------------------------------------------------------------
 // txtMsgUtf8Validation (fw-1.19: helpers-BaseChatMesh.cpp:246-249)
