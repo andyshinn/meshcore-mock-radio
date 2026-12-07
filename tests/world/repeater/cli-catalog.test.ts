@@ -1,15 +1,18 @@
 /**
  * Repeater CLI catalog cross-check (DESIGN §5.3, docs/M3-CONTRACTS.md §2.8): every command keyword of the
- * v1.18.0 and v1.19.0 grammars is extracted from the vendored firmware (helpers-CommonCLI.cpp `handleCommand` / `handleGetCmd` /
+ * v1.18.0 and v1.19.0 grammars, as extracted from the firmware (helpers-CommonCLI.cpp `handleCommand` / `handleGetCmd` /
  * `handleSetCmd` / `handleRegionCmd`, simple_repeater-MyMesh.cpp `handleCommand`) plus the CommonRadioPrefs table
- * (upstream, not vendored — fixture below), and each must dispatch to a `CLI_COMMANDS` entry that is implemented
+ * (not in the fetched v1.18.0 set — fixture below), must dispatch to a `CLI_COMMANDS` entry that is implemented
  * or replies `mock: not implemented: <cmd>` with a warning. Build-flag branches the mock board does not have
  * (`WITH_*_BRIDGE`, `USE_LR2021`, fw-1.19 `GPS_GUARD`) must fall through exactly like such a build. The v1.19.0 grammar
- * adds `CommonGpsPrefs::handleCommand` (fw-1.19: helpers-CommonGpsPrefs.cpp:81-319) and its CommonRadioPrefs is vendored.
+ * adds `CommonGpsPrefs::handleCommand` (fw-1.19: helpers-CommonGpsPrefs.cpp:81-319) and its CommonRadioPrefs is fetched.
+ *
+ * The keywords come from tests/fixtures/firmware/cli-keywords.json, extracted from the fetched firmware by
+ * scripts/gen-firmware-fixtures.ts (`pnpm firmware:fixtures`; tests/meta/firmware-fixtures.test.ts keeps it current).
  */
 import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import type { CliKeywords, FwKeyword, CliKind as Kind } from '../../../scripts/gen-firmware-fixtures.js';
 import { FW_1_18_PROFILE, FW_1_19_PROFILE, type RadioProfile } from '../../../src/profiles/index.js';
 import {
   CLI_COMMANDS,
@@ -21,119 +24,18 @@ import {
 } from '../../../src/world/repeater/cli/index.js';
 import { makeWorld } from '../helpers.js';
 
-/** `dir` '' = the v1.18.0 copy (docs/firmware/), 'v1.19.0/' = docs/firmware/v1.19.0/. */
-function firmwareLines(file: string, dir = ''): string[] {
-  return readFileSync(fileURLToPath(new URL(`../../../docs/firmware/${dir}${file}`, import.meta.url)), 'utf8').split('\n');
-}
-
-type Kind = 'top' | 'get' | 'set' | 'region' | 'repeater' | 'radio';
-type Build = 'base' | 'gps' | 'bridge' | 'lr2021' | 'guard';
-
-interface FwKeyword {
-  kind: Kind;
-  /** The literal as firmware compares it (may end with a space). */
-  literal: string;
-  file: string;
-  /** 1-based line of the comparison. */
-  line: number;
-  build: Build;
-  /** `sender_timestamp == 0 &&` guard on the branch. */
-  serial: boolean;
-}
-
-/** 1-based [start, end] of a top-level function body, by its signature prefix. */
-function functionRange(lines: string[], signature: string): [number, number] {
-  const start = lines.findIndex((l) => l.startsWith(signature));
-  if (start < 0) throw new Error(`firmware function not found: ${signature}`);
-  const end = lines.findIndex((l, i) => i > start && l === '}');
-  return [start + 1, end + 1];
-}
-
-/** Which build-flag branch line `n` (1-based) sits in. */
-function buildAt(lines: string[], n: number): Build {
-  const stack: string[] = [];
-  for (let i = 0; i < n - 1; i++) {
-    const l = (lines[i] as string).trim();
-    if (/^#if/.test(l)) stack.push(l);
-    else if (/^#el/.test(l)) stack[stack.length - 1] = `${stack[stack.length - 1]} ${l}`;
-    else if (/^#endif/.test(l)) stack.pop();
-  }
-  const active = stack.join(' ');
-  if (active.includes('GPS_GUARD')) return 'guard';
-  if (active.includes('ENV_INCLUDE_GPS')) return 'gps';
-  if (active.includes('BRIDGE')) return 'bridge';
-  if (active.includes('USE_LR2021')) return 'lr2021';
-  return 'base';
-}
-
-function extract(file: string, signature: string, kind: Kind, re: RegExp, dir = ''): FwKeyword[] {
-  const lines = firmwareLines(file, dir);
-  const [start, end] = functionRange(lines, signature);
-  const out: FwKeyword[] = [];
-  for (let n = start; n <= end; n++) {
-    const text = lines[n - 1] as string;
-    for (const m of text.matchAll(re)) {
-      out.push({
-        kind,
-        literal: m[1] as string,
-        file,
-        line: n,
-        build: buildAt(lines, n),
-        serial: text.includes('sender_timestamp == 0'),
-      });
-    }
-  }
-  return out;
-}
+const FIXTURE: CliKeywords = JSON.parse(
+  readFileSync(new URL('../../fixtures/firmware/cli-keywords.json', import.meta.url), 'utf8'),
+);
 
 const CLI = 'helpers-CommonCLI.cpp';
 const RPT = 'simple_repeater-MyMesh.cpp';
 
-/** Every keyword of the firmware grammar, in firmware order. */
-const FIRMWARE_KEYWORDS: FwKeyword[] = [
-  // fw: simple_repeater-MyMesh.cpp:1198-1287
-  ...extract(RPT, 'void MyMesh::handleCommand(', 'repeater', /(?:memcmp|strcmp)\(command, "([^"]+)"/g),
-  // fw: helpers-CommonCLI.cpp:183-484 (`get ` / `set ` dispatch to the tables below)
-  ...extract(CLI, 'void CommonCLI::handleCommand(', 'top', /(?:memcmp|strcmp)\(command, "([^"]+)"/g).filter(
-    (k) => k.literal !== 'get ' && k.literal !== 'set ',
-  ),
-  // fw: helpers-CommonCLI.cpp:701-835
-  ...extract(CLI, 'void CommonCLI::handleGetCmd(', 'get', /memcmp\(config, "([^"]+)"/g),
-  // fw: helpers-CommonCLI.cpp:486-699 — keys end with a space; `loop.detect` values ("off", …) don't
-  ...extract(CLI, 'void CommonCLI::handleSetCmd(', 'set', /memcmp\(config, "([^"]+ )"/g),
-  // fw: helpers-CommonCLI.cpp:889-1027
-  ...extract(CLI, 'void CommonCLI::handleRegionCmd(', 'region', /strncmp\(cmd, "region (def)"/g),
-  ...extract(CLI, 'void CommonCLI::handleRegionCmd(', 'region', /strcmp\(parts\[1\], "([^"]+)"\)/g),
-];
+/** Every keyword of the v1.18.0 grammar, in firmware order (fw: simple_repeater-MyMesh.cpp:1198-1287, helpers-CommonCLI.cpp:183-1027). */
+const FIRMWARE_KEYWORDS: FwKeyword[] = FIXTURE['fw-1.18'].keywords;
 
-const V119 = 'v1.19.0/';
-
-/** The v1.19.0 grammar (fw-1.19: same functions; plus CommonGpsPrefs and the vendored CommonRadioPrefs). */
-const FIRMWARE_KEYWORDS_119: FwKeyword[] = [
-  ...extract(RPT, 'void MyMesh::handleCommand(', 'repeater', /(?:memcmp|strcmp)\(command, "([^"]+)"/g, V119),
-  ...extract(CLI, 'void CommonCLI::handleCommand(', 'top', /(?:memcmp|strcmp)\(command, "([^"]+)"/g, V119).filter(
-    (k) => k.literal !== 'get ' && k.literal !== 'set ',
-  ),
-  ...extract(
-    'helpers-CommonGpsPrefs.cpp',
-    'bool CommonGpsPrefs::handleCommand(',
-    'top',
-    /(?:memcmp|strcmp)\(command, "([^"]+)"/g,
-    V119,
-  ),
-  ...extract(CLI, 'void CommonCLI::handleGetCmd(', 'get', /memcmp\(config, "([^"]+)"/g, V119),
-  // `set ro.password` is matched without the trailing space (fw-1.19: helpers-CommonCLI.cpp:502)
-  ...extract(CLI, 'void CommonCLI::handleSetCmd(', 'set', /memcmp\(config, "([^"]+ |ro\.password)"/g, V119),
-  ...extract(CLI, 'void CommonCLI::handleRegionCmd(', 'region', /strncmp\(cmd, "region (def)"/g, V119),
-  ...extract(CLI, 'void CommonCLI::handleRegionCmd(', 'region', /strcmp\(parts\[1\], "([^"]+)"\)/g, V119),
-  ...extract(
-    'helpers-CommonRadioPrefs.cpp',
-    'bool CommonRadioPrefs::handleCommand(',
-    'radio',
-    /(?:memcmp|strcmp)\(command, "([^"]+)"/g,
-    V119,
-  ),
-];
+/** The v1.19.0 grammar (fw-1.19: same functions; plus CommonGpsPrefs and CommonRadioPrefs). */
+const FIRMWARE_KEYWORDS_119: FwKeyword[] = FIXTURE['fw-1.19'].keywords;
 
 /** Commands the mock answers `mock: not implemented: <cmd>` per release (the GPS ones: no LocationProvider model). */
 const NOT_IMPLEMENTED_118 = [
@@ -150,7 +52,7 @@ const NOT_IMPLEMENTED_118 = [
 const NOT_IMPLEMENTED_119 = ['start ota', 'erase', 'gps setloc'];
 
 /**
- * `CommonRadioPrefs::handleCommand` (upstream src/helpers/CommonRadioPrefs.cpp @ repeater-v1.18.0, not vendored):
+ * `CommonRadioPrefs::handleCommand` (upstream src/helpers/CommonRadioPrefs.cpp @ repeater-v1.18.0, not in the fetched set):
  * literal and line of each branch.
  */
 const RADIO_PREFS_FIXTURE: [string, number][] = [
@@ -408,8 +310,14 @@ describe('fw-1.19: every v1.19.0 command dispatches to an implementation or an e
 });
 
 describe('fw cites', () => {
-  const cli = firmwareLines(CLI);
-  const rpt = firmwareLines(RPT);
+  /**
+   * Does `file:line` of a release compare a string literal that contains `lit`? The fixture keeps the string
+   * literals of every comparison line in the scanned CLI functions, so this matches `line.includes(lit)` on the source.
+   */
+  function citedLineHas(release: keyof CliKeywords, file: string, line: number, lit: string): boolean {
+    const literals = FIXTURE[release].literals[file]?.[String(line)] ?? [];
+    return literals.some((l) => `"${l}"`.includes(lit));
+  }
 
   /** The string literal the cited line must contain. */
   function literalFor(name: string): string {
@@ -421,23 +329,25 @@ describe('fw cites', () => {
     return `"${name}`;
   }
 
-  const vendored = CLI_COMMANDS.filter((c) => /^(helpers-CommonCLI|simple_repeater-MyMesh)\.cpp:\d+/.test(c.fw ?? ''));
-  const vendored119 = CLI_COMMANDS.filter((c) => /fw-1\.19: [\w-]+\.cpp:\d+/.test(c.fw ?? ''));
+  const cited118 = CLI_COMMANDS.filter((c) => /^(helpers-CommonCLI|simple_repeater-MyMesh)\.cpp:\d+/.test(c.fw ?? ''));
+  const cited119 = CLI_COMMANDS.filter((c) => /fw-1\.19: [\w-]+\.cpp:\d+/.test(c.fw ?? ''));
 
-  it.each(vendored119.map((c) => [c.name, c.fw] as const))('fw-1.19: %s → %s', (name, fw) => {
+  it.each(cited119.map((c) => [c.name, c.fw] as const))('fw-1.19: %s → %s', (name, fw) => {
     const m = /fw-1\.19: ([\w-]+\.cpp):(\d+)/.exec(fw ?? '');
-    const lines = firmwareLines(m?.[1] as string, V119);
     const lit = name === 'set ro.password' ? '"ro.password"' : literalFor(name);
-    expect(lines[Number(m?.[2]) - 1]).toContain(lit);
+    expect(citedLineHas('fw-1.19', m?.[1] as string, Number(m?.[2]), lit), `${fw} has ${lit}`).toBe(true);
   });
 
-  it('cover every vendored-firmware entry', () => {
-    expect(vendored.length).toBeGreaterThan(80);
+  it('cover every fw-cited entry', () => {
+    expect(cited118.length).toBeGreaterThan(80);
   });
 
-  it.each(vendored.map((c) => [c.name, c.fw] as const))('%s → %s', (name, fw) => {
+  it.each(cited118.map((c) => [c.name, c.fw] as const))('%s → %s', (name, fw) => {
     const m = /^([\w-]+\.cpp):(\d+)/.exec(fw ?? '');
-    const lines = m?.[1] === CLI ? cli : rpt;
-    expect(lines[Number(m?.[2]) - 1]).toContain(literalFor(name));
+    expect(m?.[1] === CLI || m?.[1] === RPT).toBe(true);
+    expect(
+      citedLineHas('fw-1.18', m?.[1] as string, Number(m?.[2]), literalFor(name)),
+      `${fw} has ${literalFor(name)}`,
+    ).toBe(true);
   });
 });

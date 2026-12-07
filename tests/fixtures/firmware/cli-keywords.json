@@ -1,0 +1,3063 @@
+{
+  "fw-1.18": {
+    "keywords": [
+      {
+        "kind": "repeater",
+        "literal": "setperm ",
+        "file": "simple_repeater-MyMesh.cpp",
+        "line": 1242,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "repeater",
+        "literal": "get acl",
+        "file": "simple_repeater-MyMesh.cpp",
+        "line": 1264,
+        "build": "base",
+        "serial": true
+      },
+      {
+        "kind": "repeater",
+        "literal": "discover.neighbors",
+        "file": "simple_repeater-MyMesh.cpp",
+        "line": 1275,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "poweroff",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 194,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "shutdown",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 194,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "reboot",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 196,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "clkreboot",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 198,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "advert.zerohop",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 202,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "advert",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 206,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "clock sync",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 210,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "start ota",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 220,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "clock",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 224,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "time ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 228,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "neighbors",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 239,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "neighbor.remove ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 241,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "tempradio ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 252,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "password ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 267,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "clear stats",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 273,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "erase",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 280,
+        "build": "base",
+        "serial": true
+      },
+      {
+        "kind": "top",
+        "literal": "ver",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 283,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "board",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 285,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "power",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 287,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "sensor get ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 300,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "sensor set ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 308,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "sensor list",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 319,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "region",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 344,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "gps on",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 347,
+        "build": "gps",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "gps off",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 355,
+        "build": "gps",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "gps sync",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 363,
+        "build": "gps",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "gps diag",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 371,
+        "build": "gps",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "gps setloc",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 385,
+        "build": "gps",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "gps advert",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 390,
+        "build": "gps",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "gps",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 420,
+        "build": "gps",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "powersaving on",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 439,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "powersaving off",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 453,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "powersaving",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 457,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "log start",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 463,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "log stop",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 466,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "log erase",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 469,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "log",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 472,
+        "build": "base",
+        "serial": true
+      },
+      {
+        "kind": "top",
+        "literal": "stats-packets",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 475,
+        "build": "base",
+        "serial": true
+      },
+      {
+        "kind": "top",
+        "literal": "stats-radio",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 477,
+        "build": "base",
+        "serial": true
+      },
+      {
+        "kind": "top",
+        "literal": "stats-core",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 479,
+        "build": "base",
+        "serial": true
+      },
+      {
+        "kind": "get",
+        "literal": "allow.read.only",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 703,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "flood.advert.interval",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 705,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "advert.interval",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 707,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "guest.password",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 709,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "prv.key",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 711,
+        "build": "base",
+        "serial": true
+      },
+      {
+        "kind": "get",
+        "literal": "name",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 716,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "repeat",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 718,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "lat",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 720,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "lon",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 722,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "flood.max.advert",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 724,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "flood.max.unscoped",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 726,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "flood.max",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 728,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "owner.info",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 730,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "loop.detect",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 740,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "public.key",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 750,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "role",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 753,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "bridge.type",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 755,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "bridge.enabled",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 766,
+        "build": "bridge",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "bridge.delay",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 768,
+        "build": "bridge",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "bridge.source",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 770,
+        "build": "bridge",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "bridge.baud",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 774,
+        "build": "bridge",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "bridge.channel",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 778,
+        "build": "bridge",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "bridge.secret",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 780,
+        "build": "bridge",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "bootloader.ver",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 783,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "adc.multiplier",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 794,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "pwrmgt.support",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 802,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "pwrmgt.source",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 808,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "pwrmgt.bootreason",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 814,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "pwrmgt.bootmv",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 818,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "extra.sf",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 824,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "allow.read.only ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 489,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "flood.advert.interval ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 493,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "advert.interval ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 503,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "guest.password ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 513,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "prv.key ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 517,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "name ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 530,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "repeat ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 538,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "lat ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 542,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "lon ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 546,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "flood.max.unscoped ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 550,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "flood.max.advert ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 559,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "flood.max ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 568,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "owner.info ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 577,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "loop.detect ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 587,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "freq ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 607,
+        "build": "base",
+        "serial": true
+      },
+      {
+        "kind": "set",
+        "literal": "bridge.enabled ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 612,
+        "build": "bridge",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "bridge.delay ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 617,
+        "build": "bridge",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "bridge.source ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 626,
+        "build": "bridge",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "bridge.baud ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 632,
+        "build": "bridge",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "bridge.channel ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 644,
+        "build": "bridge",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "bridge.secret ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 654,
+        "build": "bridge",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "adc.multiplier ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 660,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "extra.sf ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 674,
+        "build": "lr2021",
+        "serial": false
+      },
+      {
+        "kind": "region",
+        "literal": "def",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 894,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "region",
+        "literal": "load",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 911,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "region",
+        "literal": "save",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 913,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "region",
+        "literal": "allowf",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 918,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "region",
+        "literal": "denyf",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 926,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "region",
+        "literal": "get",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 934,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "region",
+        "literal": "home",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 946,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "region",
+        "literal": "home",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 954,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "region",
+        "literal": "default",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 957,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "region",
+        "literal": "default",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 978,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "region",
+        "literal": "put",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 981,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "region",
+        "literal": "remove",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 994,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "region",
+        "literal": "list",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 1005,
+        "build": "base",
+        "serial": false
+      }
+    ],
+    "literals": {
+      "simple_repeater-MyMesh.cpp": {
+        "1242": [
+          "setperm "
+        ],
+        "1264": [
+          "get acl"
+        ],
+        "1275": [
+          "discover.neighbors"
+        ]
+      },
+      "helpers-CommonCLI.cpp": {
+        "194": [
+          "poweroff",
+          "shutdown"
+        ],
+        "196": [
+          "reboot"
+        ],
+        "198": [
+          "clkreboot"
+        ],
+        "202": [
+          "advert.zerohop"
+        ],
+        "206": [
+          "advert"
+        ],
+        "210": [
+          "clock sync"
+        ],
+        "220": [
+          "start ota"
+        ],
+        "224": [
+          "clock"
+        ],
+        "228": [
+          "time "
+        ],
+        "239": [
+          "neighbors"
+        ],
+        "241": [
+          "neighbor.remove "
+        ],
+        "252": [
+          "tempradio "
+        ],
+        "267": [
+          "password "
+        ],
+        "273": [
+          "clear stats"
+        ],
+        "276": [
+          "get "
+        ],
+        "278": [
+          "set "
+        ],
+        "280": [
+          "erase"
+        ],
+        "283": [
+          "ver"
+        ],
+        "285": [
+          "board"
+        ],
+        "287": [
+          "power"
+        ],
+        "300": [
+          "sensor get "
+        ],
+        "308": [
+          "sensor set "
+        ],
+        "319": [
+          "sensor list"
+        ],
+        "344": [
+          "region"
+        ],
+        "347": [
+          "gps on"
+        ],
+        "355": [
+          "gps off"
+        ],
+        "363": [
+          "gps sync"
+        ],
+        "371": [
+          "gps diag"
+        ],
+        "375": [
+          "1"
+        ],
+        "385": [
+          "gps setloc"
+        ],
+        "390": [
+          "gps advert"
+        ],
+        "405": [
+          "none"
+        ],
+        "409": [
+          "share"
+        ],
+        "413": [
+          "prefs"
+        ],
+        "420": [
+          "gps"
+        ],
+        "426": [
+          "gps",
+          "1"
+        ],
+        "439": [
+          "powersaving on"
+        ],
+        "453": [
+          "powersaving off"
+        ],
+        "457": [
+          "powersaving"
+        ],
+        "463": [
+          "log start"
+        ],
+        "466": [
+          "log stop"
+        ],
+        "469": [
+          "log erase"
+        ],
+        "472": [
+          "log"
+        ],
+        "475": [
+          "stats-packets"
+        ],
+        "477": [
+          "stats-radio"
+        ],
+        "479": [
+          "stats-core"
+        ],
+        "489": [
+          "allow.read.only "
+        ],
+        "490": [
+          "on"
+        ],
+        "493": [
+          "flood.advert.interval "
+        ],
+        "503": [
+          "advert.interval "
+        ],
+        "513": [
+          "guest.password "
+        ],
+        "517": [
+          "prv.key "
+        ],
+        "530": [
+          "name "
+        ],
+        "538": [
+          "repeat "
+        ],
+        "539": [
+          "off"
+        ],
+        "542": [
+          "lat "
+        ],
+        "546": [
+          "lon "
+        ],
+        "550": [
+          "flood.max.unscoped "
+        ],
+        "559": [
+          "flood.max.advert "
+        ],
+        "568": [
+          "flood.max "
+        ],
+        "577": [
+          "owner.info "
+        ],
+        "587": [
+          "loop.detect "
+        ],
+        "590": [
+          "off"
+        ],
+        "592": [
+          "minimal"
+        ],
+        "594": [
+          "moderate"
+        ],
+        "596": [
+          "strict"
+        ],
+        "607": [
+          "freq "
+        ],
+        "612": [
+          "bridge.enabled "
+        ],
+        "613": [
+          "on"
+        ],
+        "617": [
+          "bridge.delay "
+        ],
+        "626": [
+          "bridge.source "
+        ],
+        "627": [
+          "rx"
+        ],
+        "632": [
+          "bridge.baud "
+        ],
+        "644": [
+          "bridge.channel "
+        ],
+        "654": [
+          "bridge.secret "
+        ],
+        "660": [
+          "adc.multiplier "
+        ],
+        "674": [
+          "extra.sf "
+        ],
+        "703": [
+          "allow.read.only"
+        ],
+        "705": [
+          "flood.advert.interval"
+        ],
+        "707": [
+          "advert.interval"
+        ],
+        "709": [
+          "guest.password"
+        ],
+        "711": [
+          "prv.key"
+        ],
+        "716": [
+          "name"
+        ],
+        "718": [
+          "repeat"
+        ],
+        "720": [
+          "lat"
+        ],
+        "722": [
+          "lon"
+        ],
+        "724": [
+          "flood.max.advert"
+        ],
+        "726": [
+          "flood.max.unscoped"
+        ],
+        "728": [
+          "flood.max"
+        ],
+        "730": [
+          "owner.info"
+        ],
+        "740": [
+          "loop.detect"
+        ],
+        "750": [
+          "public.key"
+        ],
+        "753": [
+          "role"
+        ],
+        "755": [
+          "bridge.type"
+        ],
+        "766": [
+          "bridge.enabled"
+        ],
+        "768": [
+          "bridge.delay"
+        ],
+        "770": [
+          "bridge.source"
+        ],
+        "774": [
+          "bridge.baud"
+        ],
+        "778": [
+          "bridge.channel"
+        ],
+        "780": [
+          "bridge.secret"
+        ],
+        "783": [
+          "bootloader.ver"
+        ],
+        "794": [
+          "adc.multiplier"
+        ],
+        "802": [
+          "pwrmgt.support"
+        ],
+        "808": [
+          "pwrmgt.source"
+        ],
+        "814": [
+          "pwrmgt.bootreason"
+        ],
+        "818": [
+          "pwrmgt.bootmv"
+        ],
+        "824": [
+          "extra.sf"
+        ],
+        "894": [
+          "region def"
+        ],
+        "911": [
+          "load"
+        ],
+        "913": [
+          "save"
+        ],
+        "918": [
+          "allowf"
+        ],
+        "926": [
+          "denyf"
+        ],
+        "934": [
+          "get"
+        ],
+        "946": [
+          "home"
+        ],
+        "954": [
+          "home"
+        ],
+        "957": [
+          "default"
+        ],
+        "958": [
+          "<null>"
+        ],
+        "978": [
+          "default"
+        ],
+        "981": [
+          "put"
+        ],
+        "994": [
+          "remove"
+        ],
+        "1005": [
+          "list"
+        ],
+        "1009": [
+          "allowed"
+        ],
+        "1012": [
+          "denied"
+        ]
+      }
+    }
+  },
+  "fw-1.19": {
+    "keywords": [
+      {
+        "kind": "repeater",
+        "literal": "setperm ",
+        "file": "simple_repeater-MyMesh.cpp",
+        "line": 1378,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "repeater",
+        "literal": "get acl",
+        "file": "simple_repeater-MyMesh.cpp",
+        "line": 1400,
+        "build": "base",
+        "serial": true
+      },
+      {
+        "kind": "repeater",
+        "literal": "discover.neighbors",
+        "file": "simple_repeater-MyMesh.cpp",
+        "line": 1411,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "poweroff",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 194,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "shutdown",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 194,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "reboot",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 196,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "clkreboot",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 198,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "advert.zerohop",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 202,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "advert",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 206,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "clock sync",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 210,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "start ota",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 221,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "clock",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 225,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "time ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 229,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "neighbors",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 241,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "neighbor.remove ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 243,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "tempradio ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 254,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "password ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 269,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "clear stats",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 281,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "erase",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 288,
+        "build": "base",
+        "serial": true
+      },
+      {
+        "kind": "top",
+        "literal": "ver",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 291,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "board",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 293,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "power",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 295,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "sensor get ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 308,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "sensor set ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 316,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "sensor list",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 327,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "region",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 362,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "gps setloc",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 365,
+        "build": "gps",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "gps advert",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 371,
+        "build": "gps",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "powersaving on",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 402,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "powersaving off",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 416,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "powersaving",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 420,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "log start",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 426,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "log stop",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 429,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "log erase",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 432,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "log",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 435,
+        "build": "base",
+        "serial": true
+      },
+      {
+        "kind": "top",
+        "literal": "stats-packets",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 438,
+        "build": "base",
+        "serial": true
+      },
+      {
+        "kind": "top",
+        "literal": "stats-radio",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 440,
+        "build": "base",
+        "serial": true
+      },
+      {
+        "kind": "top",
+        "literal": "stats-core",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 442,
+        "build": "base",
+        "serial": true
+      },
+      {
+        "kind": "top",
+        "literal": "gps",
+        "file": "helpers-CommonGpsPrefs.cpp",
+        "line": 82,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "gps fix",
+        "file": "helpers-CommonGpsPrefs.cpp",
+        "line": 118,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "gps once",
+        "file": "helpers-CommonGpsPrefs.cpp",
+        "line": 147,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "gps on",
+        "file": "helpers-CommonGpsPrefs.cpp",
+        "line": 174,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "gps off",
+        "file": "helpers-CommonGpsPrefs.cpp",
+        "line": 182,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "gps period",
+        "file": "helpers-CommonGpsPrefs.cpp",
+        "line": 190,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "gps period ",
+        "file": "helpers-CommonGpsPrefs.cpp",
+        "line": 198,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "gps firstfix",
+        "file": "helpers-CommonGpsPrefs.cpp",
+        "line": 210,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "gps firstfix ",
+        "file": "helpers-CommonGpsPrefs.cpp",
+        "line": 221,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "gps sync",
+        "file": "helpers-CommonGpsPrefs.cpp",
+        "line": 235,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "gps fix_stats",
+        "file": "helpers-CommonGpsPrefs.cpp",
+        "line": 245,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "gps guard",
+        "file": "helpers-CommonGpsPrefs.cpp",
+        "line": 262,
+        "build": "guard",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "gps fence",
+        "file": "helpers-CommonGpsPrefs.cpp",
+        "line": 262,
+        "build": "guard",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "gps ref",
+        "file": "helpers-CommonGpsPrefs.cpp",
+        "line": 263,
+        "build": "guard",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "gps guard",
+        "file": "helpers-CommonGpsPrefs.cpp",
+        "line": 268,
+        "build": "guard",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "gps guard on",
+        "file": "helpers-CommonGpsPrefs.cpp",
+        "line": 271,
+        "build": "guard",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "gps guard off",
+        "file": "helpers-CommonGpsPrefs.cpp",
+        "line": 271,
+        "build": "guard",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "gps guard accept",
+        "file": "helpers-CommonGpsPrefs.cpp",
+        "line": 276,
+        "build": "guard",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "gps fence",
+        "file": "helpers-CommonGpsPrefs.cpp",
+        "line": 288,
+        "build": "guard",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "gps fence ",
+        "file": "helpers-CommonGpsPrefs.cpp",
+        "line": 290,
+        "build": "guard",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "gps ref",
+        "file": "helpers-CommonGpsPrefs.cpp",
+        "line": 300,
+        "build": "guard",
+        "serial": false
+      },
+      {
+        "kind": "top",
+        "literal": "gps diag",
+        "file": "helpers-CommonGpsPrefs.cpp",
+        "line": 308,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "allow.read.only",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 700,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "flood.advert.interval",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 702,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "advert.interval",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 704,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "advert.loc",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 706,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "guest.password",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 720,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "ro.password",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 722,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "prv.key",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 724,
+        "build": "base",
+        "serial": true
+      },
+      {
+        "kind": "get",
+        "literal": "name",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 729,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "repeat",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 731,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "lat",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 733,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "lon",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 735,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "flood.max.advert",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 737,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "flood.max.unscoped",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 739,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "flood.max",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 741,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "owner.info",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 743,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "loop.detect",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 753,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "public.key",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 763,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "role",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 766,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "bridge.type",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 768,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "bridge.enabled",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 779,
+        "build": "bridge",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "bridge.delay",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 781,
+        "build": "bridge",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "bridge.source",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 783,
+        "build": "bridge",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "bridge.baud",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 787,
+        "build": "bridge",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "bridge.channel",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 791,
+        "build": "bridge",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "bridge.secret",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 793,
+        "build": "bridge",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "bootloader.ver",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 796,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "adc.multiplier",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 807,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "pwrmgt.support",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 815,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "pwrmgt.source",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 821,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "pwrmgt.bootreason",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 827,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "pwrmgt.bootmv",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 831,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "get",
+        "literal": "extra.sf",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 837,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "allow.read.only ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 452,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "flood.advert.interval ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 456,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "advert.interval ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 466,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "advert.loc ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 476,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "guest.password ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 492,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "ro.password",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 502,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "prv.key ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 512,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "name ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 525,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "repeat ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 533,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "lat ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 537,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "lon ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 542,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "flood.max.unscoped ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 547,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "flood.max.advert ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 556,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "flood.max ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 565,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "owner.info ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 574,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "loop.detect ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 584,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "freq ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 604,
+        "build": "base",
+        "serial": true
+      },
+      {
+        "kind": "set",
+        "literal": "bridge.enabled ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 609,
+        "build": "bridge",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "bridge.delay ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 614,
+        "build": "bridge",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "bridge.source ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 623,
+        "build": "bridge",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "bridge.baud ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 629,
+        "build": "bridge",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "bridge.channel ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 641,
+        "build": "bridge",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "bridge.secret ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 651,
+        "build": "bridge",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "adc.multiplier ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 657,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "set",
+        "literal": "extra.sf ",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 671,
+        "build": "lr2021",
+        "serial": false
+      },
+      {
+        "kind": "region",
+        "literal": "def",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 907,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "region",
+        "literal": "load",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 924,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "region",
+        "literal": "save",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 926,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "region",
+        "literal": "allowf",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 931,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "region",
+        "literal": "denyf",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 939,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "region",
+        "literal": "get",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 947,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "region",
+        "literal": "home",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 959,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "region",
+        "literal": "home",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 967,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "region",
+        "literal": "default",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 970,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "region",
+        "literal": "default",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 991,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "region",
+        "literal": "put",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 994,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "region",
+        "literal": "remove",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 1007,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "region",
+        "literal": "list",
+        "file": "helpers-CommonCLI.cpp",
+        "line": 1018,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "radio",
+        "literal": "get radio",
+        "file": "helpers-CommonRadioPrefs.cpp",
+        "line": 48,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "radio",
+        "literal": "set radio ",
+        "file": "helpers-CommonRadioPrefs.cpp",
+        "line": 55,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "radio",
+        "literal": "get freq",
+        "file": "helpers-CommonRadioPrefs.cpp",
+        "line": 76,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "radio",
+        "literal": "get af",
+        "file": "helpers-CommonRadioPrefs.cpp",
+        "line": 81,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "radio",
+        "literal": "set af ",
+        "file": "helpers-CommonRadioPrefs.cpp",
+        "line": 85,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "radio",
+        "literal": "get dutycycle",
+        "file": "helpers-CommonRadioPrefs.cpp",
+        "line": 97,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "radio",
+        "literal": "set dutycycle ",
+        "file": "helpers-CommonRadioPrefs.cpp",
+        "line": 104,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "radio",
+        "literal": "get int.thresh",
+        "file": "helpers-CommonRadioPrefs.cpp",
+        "line": 118,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "radio",
+        "literal": "set int.thresh ",
+        "file": "helpers-CommonRadioPrefs.cpp",
+        "line": 122,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "radio",
+        "literal": "get cad",
+        "file": "helpers-CommonRadioPrefs.cpp",
+        "line": 128,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "radio",
+        "literal": "set cad ",
+        "file": "helpers-CommonRadioPrefs.cpp",
+        "line": 132,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "radio",
+        "literal": "get radio.rxgain",
+        "file": "helpers-CommonRadioPrefs.cpp",
+        "line": 138,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "radio",
+        "literal": "set radio.rxgain ",
+        "file": "helpers-CommonRadioPrefs.cpp",
+        "line": 142,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "radio",
+        "literal": "get tx",
+        "file": "helpers-CommonRadioPrefs.cpp",
+        "line": 153,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "radio",
+        "literal": "set tx ",
+        "file": "helpers-CommonRadioPrefs.cpp",
+        "line": 157,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "radio",
+        "literal": "get rxdelay",
+        "file": "helpers-CommonRadioPrefs.cpp",
+        "line": 164,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "radio",
+        "literal": "set rxdelay ",
+        "file": "helpers-CommonRadioPrefs.cpp",
+        "line": 168,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "radio",
+        "literal": "get agc.reset.interval",
+        "file": "helpers-CommonRadioPrefs.cpp",
+        "line": 179,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "radio",
+        "literal": "set agc.reset.interval ",
+        "file": "helpers-CommonRadioPrefs.cpp",
+        "line": 183,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "radio",
+        "literal": "get path.hash.mode",
+        "file": "helpers-CommonRadioPrefs.cpp",
+        "line": 191,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "radio",
+        "literal": "set path.hash.mode ",
+        "file": "helpers-CommonRadioPrefs.cpp",
+        "line": 195,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "radio",
+        "literal": "get multi.acks",
+        "file": "helpers-CommonRadioPrefs.cpp",
+        "line": 207,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "radio",
+        "literal": "set multi.acks ",
+        "file": "helpers-CommonRadioPrefs.cpp",
+        "line": 211,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "radio",
+        "literal": "get txdelay",
+        "file": "helpers-CommonRadioPrefs.cpp",
+        "line": 217,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "radio",
+        "literal": "set txdelay ",
+        "file": "helpers-CommonRadioPrefs.cpp",
+        "line": 221,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "radio",
+        "literal": "get direct.txdelay",
+        "file": "helpers-CommonRadioPrefs.cpp",
+        "line": 232,
+        "build": "base",
+        "serial": false
+      },
+      {
+        "kind": "radio",
+        "literal": "set direct.txdelay ",
+        "file": "helpers-CommonRadioPrefs.cpp",
+        "line": 236,
+        "build": "base",
+        "serial": false
+      }
+    ],
+    "literals": {
+      "simple_repeater-MyMesh.cpp": {
+        "1378": [
+          "setperm "
+        ],
+        "1400": [
+          "get acl"
+        ],
+        "1411": [
+          "discover.neighbors"
+        ]
+      },
+      "helpers-CommonCLI.cpp": {
+        "194": [
+          "poweroff",
+          "shutdown"
+        ],
+        "196": [
+          "reboot"
+        ],
+        "198": [
+          "clkreboot"
+        ],
+        "202": [
+          "advert.zerohop"
+        ],
+        "206": [
+          "advert"
+        ],
+        "210": [
+          "clock sync"
+        ],
+        "221": [
+          "start ota"
+        ],
+        "225": [
+          "clock"
+        ],
+        "229": [
+          "time "
+        ],
+        "241": [
+          "neighbors"
+        ],
+        "243": [
+          "neighbor.remove "
+        ],
+        "254": [
+          "tempradio "
+        ],
+        "269": [
+          "password "
+        ],
+        "281": [
+          "clear stats"
+        ],
+        "284": [
+          "get "
+        ],
+        "286": [
+          "set "
+        ],
+        "288": [
+          "erase"
+        ],
+        "291": [
+          "ver"
+        ],
+        "293": [
+          "board"
+        ],
+        "295": [
+          "power"
+        ],
+        "308": [
+          "sensor get "
+        ],
+        "316": [
+          "sensor set "
+        ],
+        "327": [
+          "sensor list"
+        ],
+        "362": [
+          "region"
+        ],
+        "365": [
+          "gps setloc"
+        ],
+        "371": [
+          "gps advert"
+        ],
+        "386": [
+          "none"
+        ],
+        "390": [
+          "share"
+        ],
+        "394": [
+          "prefs"
+        ],
+        "402": [
+          "powersaving on"
+        ],
+        "416": [
+          "powersaving off"
+        ],
+        "420": [
+          "powersaving"
+        ],
+        "426": [
+          "log start"
+        ],
+        "429": [
+          "log stop"
+        ],
+        "432": [
+          "log erase"
+        ],
+        "435": [
+          "log"
+        ],
+        "438": [
+          "stats-packets"
+        ],
+        "440": [
+          "stats-radio"
+        ],
+        "442": [
+          "stats-core"
+        ],
+        "452": [
+          "allow.read.only "
+        ],
+        "453": [
+          "on"
+        ],
+        "456": [
+          "flood.advert.interval "
+        ],
+        "466": [
+          "advert.interval "
+        ],
+        "476": [
+          "advert.loc "
+        ],
+        "477": [
+          "none"
+        ],
+        "481": [
+          "share"
+        ],
+        "485": [
+          "prefs"
+        ],
+        "492": [
+          "guest.password "
+        ],
+        "502": [
+          "ro.password"
+        ],
+        "512": [
+          "prv.key "
+        ],
+        "525": [
+          "name "
+        ],
+        "533": [
+          "repeat "
+        ],
+        "534": [
+          "off"
+        ],
+        "537": [
+          "lat "
+        ],
+        "542": [
+          "lon "
+        ],
+        "547": [
+          "flood.max.unscoped "
+        ],
+        "556": [
+          "flood.max.advert "
+        ],
+        "565": [
+          "flood.max "
+        ],
+        "574": [
+          "owner.info "
+        ],
+        "584": [
+          "loop.detect "
+        ],
+        "587": [
+          "off"
+        ],
+        "589": [
+          "minimal"
+        ],
+        "591": [
+          "moderate"
+        ],
+        "593": [
+          "strict"
+        ],
+        "604": [
+          "freq "
+        ],
+        "609": [
+          "bridge.enabled "
+        ],
+        "610": [
+          "on"
+        ],
+        "614": [
+          "bridge.delay "
+        ],
+        "623": [
+          "bridge.source "
+        ],
+        "624": [
+          "rx"
+        ],
+        "629": [
+          "bridge.baud "
+        ],
+        "641": [
+          "bridge.channel "
+        ],
+        "651": [
+          "bridge.secret "
+        ],
+        "657": [
+          "adc.multiplier "
+        ],
+        "671": [
+          "extra.sf "
+        ],
+        "700": [
+          "allow.read.only"
+        ],
+        "702": [
+          "flood.advert.interval"
+        ],
+        "704": [
+          "advert.interval"
+        ],
+        "706": [
+          "advert.loc"
+        ],
+        "720": [
+          "guest.password"
+        ],
+        "722": [
+          "ro.password"
+        ],
+        "724": [
+          "prv.key"
+        ],
+        "729": [
+          "name"
+        ],
+        "731": [
+          "repeat"
+        ],
+        "733": [
+          "lat"
+        ],
+        "735": [
+          "lon"
+        ],
+        "737": [
+          "flood.max.advert"
+        ],
+        "739": [
+          "flood.max.unscoped"
+        ],
+        "741": [
+          "flood.max"
+        ],
+        "743": [
+          "owner.info"
+        ],
+        "753": [
+          "loop.detect"
+        ],
+        "763": [
+          "public.key"
+        ],
+        "766": [
+          "role"
+        ],
+        "768": [
+          "bridge.type"
+        ],
+        "779": [
+          "bridge.enabled"
+        ],
+        "781": [
+          "bridge.delay"
+        ],
+        "783": [
+          "bridge.source"
+        ],
+        "787": [
+          "bridge.baud"
+        ],
+        "791": [
+          "bridge.channel"
+        ],
+        "793": [
+          "bridge.secret"
+        ],
+        "796": [
+          "bootloader.ver"
+        ],
+        "807": [
+          "adc.multiplier"
+        ],
+        "815": [
+          "pwrmgt.support"
+        ],
+        "821": [
+          "pwrmgt.source"
+        ],
+        "827": [
+          "pwrmgt.bootreason"
+        ],
+        "831": [
+          "pwrmgt.bootmv"
+        ],
+        "837": [
+          "extra.sf"
+        ],
+        "907": [
+          "region def"
+        ],
+        "924": [
+          "load"
+        ],
+        "926": [
+          "save"
+        ],
+        "931": [
+          "allowf"
+        ],
+        "939": [
+          "denyf"
+        ],
+        "947": [
+          "get"
+        ],
+        "959": [
+          "home"
+        ],
+        "967": [
+          "home"
+        ],
+        "970": [
+          "default"
+        ],
+        "971": [
+          "<null>"
+        ],
+        "991": [
+          "default"
+        ],
+        "994": [
+          "put"
+        ],
+        "1007": [
+          "remove"
+        ],
+        "1018": [
+          "list"
+        ],
+        "1022": [
+          "allowed"
+        ],
+        "1025": [
+          "denied"
+        ]
+      },
+      "helpers-CommonGpsPrefs.cpp": {
+        "82": [
+          "gps"
+        ],
+        "118": [
+          "gps fix"
+        ],
+        "147": [
+          "gps once",
+          "gps on"
+        ],
+        "174": [
+          "gps on"
+        ],
+        "182": [
+          "gps off"
+        ],
+        "190": [
+          "gps period"
+        ],
+        "198": [
+          "gps period "
+        ],
+        "210": [
+          "gps firstfix"
+        ],
+        "221": [
+          "gps firstfix "
+        ],
+        "235": [
+          "gps sync"
+        ],
+        "245": [
+          "gps fix_stats"
+        ],
+        "262": [
+          "gps guard",
+          "gps fence"
+        ],
+        "263": [
+          "gps ref"
+        ],
+        "268": [
+          "gps guard"
+        ],
+        "271": [
+          "gps guard on",
+          "gps guard off"
+        ],
+        "276": [
+          "gps guard accept"
+        ],
+        "288": [
+          "gps fence"
+        ],
+        "290": [
+          "gps fence "
+        ],
+        "300": [
+          "gps ref"
+        ],
+        "308": [
+          "gps diag"
+        ]
+      },
+      "helpers-CommonRadioPrefs.cpp": {
+        "48": [
+          "get radio"
+        ],
+        "55": [
+          "set radio "
+        ],
+        "76": [
+          "get freq"
+        ],
+        "81": [
+          "get af"
+        ],
+        "85": [
+          "set af "
+        ],
+        "97": [
+          "get dutycycle"
+        ],
+        "104": [
+          "set dutycycle "
+        ],
+        "118": [
+          "get int.thresh"
+        ],
+        "122": [
+          "set int.thresh "
+        ],
+        "128": [
+          "get cad"
+        ],
+        "132": [
+          "set cad "
+        ],
+        "133": [
+          "on"
+        ],
+        "138": [
+          "get radio.rxgain"
+        ],
+        "142": [
+          "set radio.rxgain "
+        ],
+        "143": [
+          "on"
+        ],
+        "153": [
+          "get tx"
+        ],
+        "157": [
+          "set tx "
+        ],
+        "164": [
+          "get rxdelay"
+        ],
+        "168": [
+          "set rxdelay "
+        ],
+        "179": [
+          "get agc.reset.interval"
+        ],
+        "183": [
+          "set agc.reset.interval "
+        ],
+        "191": [
+          "get path.hash.mode"
+        ],
+        "195": [
+          "set path.hash.mode "
+        ],
+        "207": [
+          "get multi.acks"
+        ],
+        "211": [
+          "set multi.acks "
+        ],
+        "217": [
+          "get txdelay"
+        ],
+        "221": [
+          "set txdelay "
+        ],
+        "232": [
+          "get direct.txdelay"
+        ],
+        "236": [
+          "set direct.txdelay "
+        ]
+      }
+    }
+  }
+}
