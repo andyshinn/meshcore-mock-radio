@@ -32,7 +32,8 @@ All notable changes to this project are documented here. The format follows
     location); GPS-movement subscriptions (an LPP_GPS delta is a distance in metres); the UTF-8 and reply-echo
     guards; the stricter `io` command (`gpio` option).
   - The simulated remote `CompanionNode` follows the same 1.19 rules (ACK return-path retry, UTF-8 drop, empty
-    slots skipped).
+    slots skipped). On `fw-1.17` it now also ignores CLI_COMMAND texts and answers a flooded CLI_DATA with a
+    reciprocal PATH, as the companion radio already did.
 - `faults.replyTo(command, { delay } | { drop: true }, where?)` on every transport's `faults`: delay or drop the
   response frame(s) to the next matching command from that connection, without touching pushes, other commands or
   other connections ([#25](https://github.com/andyshinn/meshcore-mock-radio/issues/25)). `where` is a partial or a
