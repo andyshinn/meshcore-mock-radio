@@ -69,7 +69,7 @@ describe('faults.replyTo (#25)', () => {
 
     const outs = radio.frames.filter((e) => e.dir === 'out');
     expect(outs.map((e) => e.fault)).toEqual([undefined, { delay: '7s' }, undefined]);
-    expect(formatFrameLogEntry(outs[1] as (typeof outs)[number])).toMatch(/response OK .* fault: delay 7s$/);
+    expect(formatFrameLogEntry(outs[1] as (typeof outs)[number])).toMatch(/response OK .* \(delayed by fault: 7s\)$/);
   });
 
   it('delay keeps radio→client order: later replies wait behind the late one', async () => {
@@ -95,7 +95,7 @@ describe('faults.replyTo (#25)', () => {
       ['OK', [a.t.connection.id], { drop: true }],
       ['OK', [a.t.connection.id], undefined],
     ]);
-    expect(formatFrameLogEntry(outs[1] as (typeof outs)[number])).toMatch(/ fault: drop$/);
+    expect(formatFrameLogEntry(outs[1] as (typeof outs)[number])).toMatch(/ \(dropped by fault: in-process-1\)$/);
   });
 
   it('a predicate `where` works like expectCommand matchers', async () => {

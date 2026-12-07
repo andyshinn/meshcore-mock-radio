@@ -29,16 +29,18 @@ const NOT_CONNECTED = 'in-process transport: not connected';
  *   and a frame longer than MAX_FRAME_SIZE (176) is dropped with a `link.warn` — both firmware BLE stacks
  *   discard oversize writes before they reach handleCmdFrame (upstream src/helpers/esp32/SerialBLEInterface.cpp:118-119,
  *   src/helpers/nrf52/SerialBLEInterface.cpp:387-393 @ companion-v1.18.0); either way `send` still resolves.
- *   Otherwise (unless dropped by `faults.dropNextIn`) calls `link.handleFrame(frame, conn)` and
- *   resolves after it resolves AND after every frame written meanwhile (without `delay`) has been handed to
- *   `onData` — so `await t.send(x)` returns with the replies already delivered. Sends are processed one at a
- *   time in call order, even when not awaited. `frame` (also the oversize warning's `bytes`) is a plain
- *   `Uint8Array` copy taken when `send` is called, whatever subclass the client passed (a Node `Buffer`'s own
- *   `slice()` is a `Buffer` view), so later changes to the caller's array never reach the radio.
+ *   A frame dropped by `faults.dropNextIn` goes to `link.handleDroppedFrame` (logged, never dispatched) instead.
+ *   Otherwise calls `link.handleFrame(frame, conn)` and resolves after it resolves AND after every frame
+ *   written meanwhile (without `delay`) has been handed to `onData` — so `await t.send(x)` returns with the replies
+ *   already delivered. Sends are processed one at a time in call order, even when not awaited. `frame` (also the
+ *   oversize warning's `bytes`) is a plain `Uint8Array` copy taken when `send` is called, whatever subclass the
+ *   client passed (a Node `Buffer`'s own `slice()` is a `Buffer` view), so later changes to the caller's array
+ *   never reach the radio.
  * - Radio → client frames are delivered in FIFO order via `queueMicrotask` (never synchronously inside
  *   `ClientConnection.write`), each as its own `Uint8Array` copy. With `faults.delay` they are delivered
  *   via `link.clock.setTimeout`, still FIFO (an undelayed frame waits behind a delayed one). Frames written
- *   while no `onData` callback is set are dropped.
+ *   while no `onData` callback is set are dropped. A frame dropped by a `faults.replyTo` drop or `faults.dropNext`,
+ *   or discarded by a disconnect before delivery, calls the `onDropped` callback passed to `write`.
  * - `close()` (client side) / `faults.disconnect()` / `connection.close()` (radio side): state → `'idle'`, notify
  *   `onStateChange`, `link.detach(conn)` exactly once. Pending deliveries are discarded.
  */
@@ -70,7 +72,7 @@ export class InProcessTransport implements Transport {
       get open() {
         return self.isOpen;
       },
-      write: (frame, fault) => this.radioWrite(frame, fault),
+      write: (frame, fault, onDropped) => this.radioWrite(frame, fault, onDropped),
       takeReplyFault: (command) => takeReplyFault(this.faults, command),
       close: (reason) => this.shutdown(reason ?? 'closed by radio'),
     };
@@ -82,7 +84,10 @@ export class InProcessTransport implements Transport {
     const frame = new Uint8Array(bytes); // a plain copy even for a Buffer (whose `slice()` is a Buffer view)
     const run = async (): Promise<void> => {
       if (!this.isOpen) throw new Error(NOT_CONNECTED);
-      if (takeDrop(this.faults, 'dropNextIn')) return;
+      if (takeDrop(this.faults, 'dropNextIn')) {
+        await this.link.handleDroppedFrame?.(frame, this.connection);
+        return;
+      }
       if (frame.length === 0) return; // fw: companion_radio-MyMesh.cpp:2389-2391 `if (len > 0) handleCmdFrame(len)`
       if (frame.length > COMPANION_LIMITS.MAX_FRAME_SIZE) {
         // BLE onWrite: "frame too big" → dropped (esp32 SerialBLEInterface.cpp:118-119; nrf52 :387-393 drains it)
@@ -120,12 +125,15 @@ export class InProcessTransport implements Transport {
     return Promise.resolve();
   }
 
-  private radioWrite(frame: Uint8Array, fault?: ReplyFault): void {
+  private radioWrite(frame: Uint8Array, fault?: ReplyFault, onDropped?: () => void): void {
     if (!this.isOpen) return;
     const delay = frameDelayMs(this.faults, fault);
-    if (delay === undefined) return; // faults.replyTo drop
-    if (takeDrop(this.faults, 'dropNext')) return;
-    this.delivery.push(frame.slice(), delay);
+    // faults.replyTo drop (dropNext is not consumed), then dropNext
+    if (delay === undefined || takeDrop(this.faults, 'dropNext')) {
+      onDropped?.();
+      return;
+    }
+    this.delivery.push(frame.slice(), delay, onDropped);
   }
 
   private shutdown(reason: string): void {

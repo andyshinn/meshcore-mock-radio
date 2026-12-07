@@ -129,7 +129,7 @@ class WsConnection implements WsConnectionInfo {
       get open() {
         return self.isOpen;
       },
-      write: (frame, fault) => this.radioWrite(frame, fault),
+      write: (frame, fault, onDropped) => this.radioWrite(frame, fault, onDropped),
       takeReplyFault: (command) => takeReplyFault(this.faults, command),
       close: (reason) => this.shutdown(reason ?? 'closed by radio', WS_CLOSE.NORMAL),
     };
@@ -178,12 +178,13 @@ class WsConnection implements WsConnectionInfo {
       frames = [bytes];
     }
     for (const frame of frames) {
-      if (takeDrop(this.faults, 'dropNextIn')) continue;
+      const dropped = takeDrop(this.faults, 'dropNextIn');
       // Per-connection sequencing: the next frame is handed over only after the previous handleFrame settled.
       this.inbound = this.inbound.then(async () => {
         if (!this.isOpen) return;
         try {
-          await this.link.handleFrame(frame, this.connection);
+          if (dropped) await this.link.handleDroppedFrame?.(frame, this.connection);
+          else await this.link.handleFrame(frame, this.connection);
         } catch (err) {
           this.onError(err);
           this.shutdown(`error: ${errorMessage(err)}`, WS_CLOSE.INTERNAL_ERROR);
@@ -192,20 +193,23 @@ class WsConnection implements WsConnectionInfo {
     }
   }
 
-  private radioWrite(frame: Uint8Array, fault?: ReplyFault): void {
+  private radioWrite(frame: Uint8Array, fault?: ReplyFault, onDropped?: () => void): void {
     if (!this.isOpen) return;
     const delay = frameDelayMs(this.faults, fault);
-    if (delay === undefined) return; // faults.replyTo drop
-    if (takeDrop(this.faults, 'dropNext')) return;
+    // faults.replyTo drop (dropNext is not consumed), then dropNext
+    if (delay === undefined || takeDrop(this.faults, 'dropNext')) {
+      onDropped?.();
+      return;
+    }
     // Same rule as the serial / BLE interfaces: oversize frames are silently not written
     // (fw: helpers-ArduinoSerialInterface.cpp:25-28; upstream src/helpers/esp32/SerialBLEInterface.cpp:167-171).
     if (this.framing === 'serial') {
       const framed = encodeRadioSerialFrame(frame);
       if (!framed) return;
-      this.delivery.push(framed, delay);
+      this.delivery.push(framed, delay, onDropped);
     } else {
       if (frame.length > MAX_FRAME_SIZE) return;
-      this.delivery.push(frame.slice(), delay);
+      this.delivery.push(frame.slice(), delay, onDropped);
     }
   }
 
@@ -269,8 +273,10 @@ function hostForUrl(host: string): string {
  * Resolves once listening; rejects on bind errors.
  *
  * Contract (mirrors `listenTcp`): each accepted upgrade → a `ClientConnection` (`link.allocConnectionId('ws')`),
- * `link.attach`; frames → `link.handleFrame` sequenced per connection; a rejected `handleFrame` is appended to
- * `handle.errors` and closes that connection (code 1011). Client close → `link.detach` once. `faults.refuse` →
+ * `link.attach`; frames → `link.handleFrame` sequenced per connection (`dropNextIn` drops →
+ * `link.handleDroppedFrame`; `replyTo` / `dropNext` drops and disconnect discards → the `write` caller's
+ * `onDropped`); a rejected `handleFrame` is appended to `handle.errors` and closes that connection (code 1011).
+ * Client close → `link.detach` once. `faults.refuse` →
  * HTTP 503; a `path` mismatch → HTTP 404; plain HTTP requests → 426. `handle.close()` stops listening, sends every
  * connection a 1001 close frame and then ends and destroys its socket without waiting for the peer's close reply; a
  * socket with a backlog the peer is not reading (`writableNeedDrain`) is destroyed at once (that peer loses the 1001

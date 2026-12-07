@@ -154,8 +154,14 @@ type RadioEvents = BaseNodeEvents & { frame; connect; disconnect; warning };
 `CommandName` accepts canonical names and the meshcore-ts aliases in `CMD_ALIASES` (`SEND_CHAN_TXT_MSG`,
 `GET_NEXT_MSG`, …); the resolved value is the canonical typed command.
 
-`FrameLogEntry = { seq, at, dir: 'in'|'out', kind: 'command'|'response'|'push', type, frame, bytes, conns, error? }`.
-An undecodable inbound frame is logged with `type: 'UNKNOWN'`, `frame: undefined` and `error`.
+`FrameLogEntry = { seq, at, dir: 'in'|'out', kind: 'command'|'response'|'push', type, frame, bytes, conns, error?,
+dropped? }`. An undecodable inbound frame is logged with `type: 'UNKNOWN'`, `frame: undefined` and `error`.
+`dropped` lists the connections (a subset of `conns`) whose copy a transport fault lost: an 'out' frame dropped by
+`dropNext` or discarded by a disconnect while delayed (added to the logged entry when the discard happens), or an
+'in' frame dropped by `dropNextIn`, which is logged decoded but never dispatched. The formatted line ends in
+`(dropped by fault: <ids>)`; a `faults.replyTo` delay adds `delayed by fault: <duration>` to the same parentheses.
+`toHavePushed` skips a push dropped on every connection; `toHaveReceivedCommand` and `expectCommand` skip dropped
+commands.
 `radio.frameLog.ofType(type, dir?)` returns the decoded entries of one type. A frame name (`FrameType`) or command
 name (`CommandName`, aliases resolved) gives `LoggedFrame<FrameOf<K>>[]` / `LoggedFrame<CommandOfName<N>>[]`, where
 `LoggedFrame<F> = Omit<FrameLogEntry, 'frame'> & { frame: F }`; any other string gives `FrameLogEntry[]`. Pre-encoded
@@ -455,11 +461,12 @@ started on a `'connected'` transport drives its handshake by itself (it checks `
 
 ### 4.2 Radio side
 
-`ClientConnection { id, kind, open, write(frame), close(reason?) }`; `RadioLink { clock, allocConnectionId(kind),
-attach(conn), detach(conn, reason?), handleFrame(bytes, conn) }` — implemented by MockRadio. Every transport
-(in-process, TCP, M3 WebSocket) creates a `ClientConnection` per client, calls `attach`, feeds every complete
-command frame to `handleFrame` (sequentially per connection; the radio serialises across connections), and turns
-`write(frame)` into delivery. Replies go to the requesting connection, pushes to all (DESIGN §11).
+`ClientConnection { id, kind, open, write(frame, fault?, onDropped?), takeReplyFault?(command), close(reason?) }`;
+`RadioLink { clock, allocConnectionId(kind), attach(conn), detach(conn, reason?), handleFrame(bytes, conn),
+handleDroppedFrame?(bytes, conn) }` — implemented by MockRadio. Every transport (in-process, TCP, M3 WebSocket)
+creates a `ClientConnection` per client, calls `attach`, feeds every complete command frame to `handleFrame`
+(sequentially per connection; the radio serialises across connections), and turns `write(frame)` into delivery.
+Replies go to the requesting connection, pushes to all (DESIGN §11).
 `handleFrame` copies the frame into a plain `Uint8Array` before queueing it, whatever subclass the caller passed
 (a Node `Buffer`), so decoded commands, `radio.frames` and radio state never hold a `Buffer`.
 Connection ids are `${kind}-${n}` per radio (deterministic frame logs).
@@ -485,15 +492,19 @@ undefined for frames > 176 (fw: :25-28). Oracle: meshcore-ts `Transports.Tcp` + 
 `FaultSettings { dropNext?, dropNextIn?, delay?, splitWrites?, refuse? }` at creation; live `Faults` object
 (mutable numbers + `disconnect()`, `reset()`) on each in-process transport, each TCP connection, and each TCP
 listener (`refuse`, defaults for new connections, `disconnect()` = all). In-process ignores `splitWrites`.
+Drops are reported to the radio so its frame log can mark them: a frame `dropNext` drops (synchronously) or a
+disconnect discards before delivery (later) calls the `onDropped` callback passed to `write`; a frame `dropNextIn`
+drops goes to `link.handleDroppedFrame` instead of `handleFrame`, in the same per-connection sequence.
 
 `faults.replyTo(command, { delay } | { drop: true }, where?)` (issue #25) faults the response frames of one command:
 when the radio starts handling a decoded command it calls the optional `ClientConnection.takeReplyFault(command)`,
 which removes and returns the first armed fault whose command (aliases resolved) and `where` (`Matcher`, as
 `expectCommand`) match — the connection's own first, then its listener's. Until that command is handled, every
-response frame (not push) the radio writes to that connection goes out as `write(frame, fault)`, and its frame log
-entry carries `fault`. The transport drops it (without consuming `dropNext`) or adds the `delay` to the
-connection's own, through the same ordered delivery queue. One-shot; `reset()` disarms; `replyTo` returns a disarm
-function. A throwing `where` is a radio warning, the reply is not faulted, and that fault is disarmed (it warns once).
+response frame (not push) the radio writes to that connection goes out as `write(frame, fault, onDropped)`, and its
+frame log entry carries `fault`; a dropped reply's connection is also in `dropped`, like any fault drop. The
+transport drops it (without consuming `dropNext`) or adds the `delay` to the connection's own, through the same
+ordered delivery queue. One-shot; `reset()` disarms; `replyTo` returns a disarm function. A throwing `where` is a
+radio warning, the reply is not faulted, and that fault is disarmed (it warns once).
 
 ### 4.6 WebSocket (M3)
 

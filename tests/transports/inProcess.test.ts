@@ -192,6 +192,50 @@ describe('InProcessTransport faults', () => {
     expect(rx).toEqual([u8(0x83), u8(0x92)]);
   });
 
+  it('reports fault drops: dropNextIn → handleDroppedFrame (not handleFrame), dropNext → onDropped at write', async () => {
+    const { link, t, rx } = setup({ faults: { dropNext: 1, dropNextIn: 1 } });
+    await t.send(u8(1, 0xaa));
+    expect(link.handled).toEqual([]);
+    expect(link.droppedIn).toEqual([{ bytes: u8(1, 0xaa), conn: 'in-process-1' }]);
+    const dropped: string[] = [];
+    link.push(u8(0x90), (id) => dropped.push(id));
+    expect(dropped).toEqual(['in-process-1']); // synchronously, inside write
+    link.push(u8(0x91), (id) => dropped.push(id));
+    await Promise.resolve();
+    expect(rx).toEqual([u8(0x91)]);
+    expect(dropped).toEqual(['in-process-1']);
+  });
+
+  it('reports a replyTo drop (without consuming dropNext) and a replyTo-delayed frame a disconnect discards', async () => {
+    const { t, rx } = setup({ faults: { dropNext: 1 } });
+    const dropped: number[] = [];
+    t.connection.write(u8(0x90), { drop: true }, () => dropped.push(0x90));
+    expect(dropped).toEqual([0x90]);
+    expect(t.faults.dropNext).toBe(1);
+    t.faults.dropNext = 0;
+    t.connection.write(u8(0x91), { delay: '1s' }, () => dropped.push(0x91));
+    t.connection.write(u8(0x92), undefined, () => dropped.push(0x92)); // waits behind 0x91
+    t.faults.disconnect();
+    expect(dropped).toEqual([0x90, 0x91, 0x92]);
+    expect(rx).toEqual([]);
+  });
+
+  it('reports delayed frames a disconnect discards; delivered frames are never reported', async () => {
+    const { clock, link, t, rx } = setup({ faults: { delay: 50 } });
+    const dropped: number[] = [];
+    link.push(u8(0x90), () => dropped.push(0x90));
+    await clock.advance(50);
+    expect(rx).toEqual([u8(0x90)]);
+    link.push(u8(0x91), () => dropped.push(0x91));
+    link.push(u8(0x92), () => dropped.push(0x92));
+    expect(dropped).toEqual([]);
+    t.faults.disconnect();
+    expect(dropped).toEqual([0x91, 0x92]);
+    await clock.advance(100);
+    expect(rx).toEqual([u8(0x90)]);
+    expect(dropped).toEqual([0x91, 0x92]);
+  });
+
   it('delay uses the radio clock and preserves order across delay changes', async () => {
     const { clock, t, rx } = setup({ faults: { delay: '100ms' } });
     t.connection.write(u8(1));

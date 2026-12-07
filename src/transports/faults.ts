@@ -153,12 +153,14 @@ interface Pending {
   frame: Uint8Array;
   ready: boolean;
   timer?: TimerHandle;
+  onDiscard?: () => void;
 }
 
 /**
  * Order-preserving radio→client delivery queue. Each frame becomes ready after its own delay (a microtask when 0, else
  * a timer on `clock`), but frames are always handed to `deliver` in the order they were pushed: a ready frame waits
- * behind an earlier frame that is still delayed. `clear()` discards everything pending (disconnect).
+ * behind an earlier frame that is still delayed. `clear()` discards everything pending (disconnect) and calls each
+ * discarded frame's `onDiscard`.
  *
  * Errors thrown by `deliver` do not break the queue: the remaining ready frames are still delivered and the first
  * error is re-thrown from a fresh microtask, so it surfaces as an uncaught error instead of being swallowed.
@@ -176,8 +178,8 @@ export class OrderedDelivery {
     return this.queue.length;
   }
 
-  push(frame: Uint8Array, delay: number): void {
-    const entry: Pending = { frame, ready: false };
+  push(frame: Uint8Array, delay: number, onDiscard?: () => void): void {
+    const entry: Pending = onDiscard ? { frame, ready: false, onDiscard } : { frame, ready: false };
     this.queue.push(entry);
     const fire = () => {
       entry.ready = true;
@@ -194,6 +196,7 @@ export class OrderedDelivery {
       e.ready = false;
       e.timer?.cancel();
     }
+    for (const e of q) e.onDiscard?.();
   }
 
   private flush(): void {

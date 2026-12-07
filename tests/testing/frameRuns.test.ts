@@ -84,6 +84,25 @@ describe('collapseFrames', () => {
     expect(shape(items)).toEqual(['run #1–#10 ×5', 'entry #11', 'entry #12', 'run #13–#20 ×4']);
   });
 
+  it('a frame a fault dropped (`dropped`) never groups either', async () => {
+    const { log, cmd } = setup();
+    for (let i = 0; i < 10; i++) {
+      cmd({ type: 'GET_CHANNEL', channelIdx: i });
+      const frame: Frame = { type: 'CHANNEL_INFO', channelIdx: i, name: '', secret: ZERO };
+      log.append({
+        dir: 'out',
+        kind: 'response',
+        type: frame.type,
+        frame,
+        bytes: new Uint8Array(1),
+        conns: ['c-1'],
+        ...(i === 5 ? { dropped: ['c-1'] } : {}),
+      });
+    }
+    const items = collapseFrames(log.entries);
+    expect(shape(items)).toEqual(['run #1–#10 ×5', 'entry #11', 'entry #12', 'run #13–#20 ×4']);
+  });
+
   it('a short stretch between non-empty slots stays as single lines', async () => {
     const { log, sweep } = setup();
     await sweep(0, 6, { 0: 'A', 3: 'B' }); // slots 1–2 empty (2 < 3), 4–5 empty
