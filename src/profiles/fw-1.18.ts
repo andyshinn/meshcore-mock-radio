@@ -34,6 +34,10 @@ export const FW_1_18_FEATURES: CompanionFeatures = Object.freeze({
   cliBleName: false,
   cliAdcMultiplier: false, // vs fw-1.19: companion_radio-MyMesh.cpp:2231-2256
   cliGpsCommands: false, // vs fw-1.19: companion_radio-MyMesh.cpp:2085-2088
+  // upstream companion-v1.18.0 src/helpers/CommonRadioPrefs.cpp:72, :90 (no looksLikeANumber) vs fw-1.19: helpers-CommonRadioPrefs.cpp:88, :106
+  cliNumericRadioArgs: false,
+  // fw: companion_radio-NodePrefs.h:105 (uint8_t getTxPower) vs fw-1.19: helpers-CompanionNodePrefs.h:145 (int8_t)
+  cliSignedTxPower: false,
 });
 
 /**

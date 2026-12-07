@@ -12,7 +12,7 @@ import { createIdentity } from '../../src/crypto/identity.js';
 import type { InboundPacket } from '../../src/mesh/types.js';
 import { encodePacket, type Packet } from '../../src/packet/packet.js';
 import { decodeDatagram } from '../../src/packet/payloads/datagram.js';
-import { FW_1_17_PROFILE } from '../../src/profiles/index.js';
+import { FW_1_17_PROFILE, FW_1_18_PROFILE, FW_1_19_PROFILE } from '../../src/profiles/index.js';
 import { atoi, companionCliPrefs, runCompanionCli } from '../../src/radio/cli.js';
 import { receivers } from '../../src/radio/receive/index.js';
 import { RadioState } from '../../src/radio/state.js';
@@ -202,5 +202,40 @@ describe('CLI_COMMAND / CLI_DATA receive (helpers-BaseChatMesh.cpp:256-289)', ()
       txt(2, TXT_TYPE.CLI_DATA, 'ok'),
     );
     expect(h.transmits).toHaveLength(0);
+  });
+});
+
+describe('companion CLI radio prefs (CommonRadioPrefs, fw: companion_radio-MyMesh.cpp:2089; fw-1.19: :2080)', () => {
+  it('fw-1.19 (cliNumericRadioArgs): "nan" / "inf" fail looksLikeANumber (fw-1.19: helpers-CommonRadioPrefs.cpp:88, :106)', () => {
+    const h = makeTestContext({ profile: FW_1_19_PROFILE });
+    expect(cli(h, 'set af nan').reply).toBe('ERROR: af must be 0-9');
+    expect(cli(h, 'set af -nan').reply).toBe('ERROR: af must be 0-9');
+    expect(cli(h, 'set dutycycle nan').reply).toBe('ERROR: dutycycle must be 1-100');
+    expect(cli(h, 'set dutycycle inf').reply).toBe('ERROR: dutycycle must be 1-100');
+    expect(h.state.prefs.airtimeFactor).toBe(1);
+    expect(cli(h, 'set af 2').reply).toBe('OK');
+    expect(cli(h, 'set af .5').reply).toBe('OK'); // '.' counts as a number start (fw-1.19: :14-18)
+  });
+
+  it('fw-1.18: no guard — strtof / atof read "nan", which passes the range checks (upstream companion-v1.18.0 src/helpers/CommonRadioPrefs.cpp:69-75, :88-90)', () => {
+    const h = makeTestContext({ profile: FW_1_18_PROFILE });
+    expect(cli(h, 'set af nan').reply).toBe('OK');
+    expect(h.state.prefs.airtimeFactor).toBeNaN();
+    expect(cli(h, 'set dutycycle nan').reply).toMatch(/^OK - /);
+    // "inf" still fails the dutycycle range (atof → inf > 100)
+    expect(cli(h, 'set dutycycle inf').reply).toBe('ERROR: dutycycle must be 1-100');
+  });
+
+  it('get tx: fw-1.19 (cliSignedTxPower) int8 "> -9"; fw-1.18 uint8_t getTxPower "> 247" (fw: companion_radio-NodePrefs.h:105)', () => {
+    const v119 = makeTestContext({ profile: FW_1_19_PROFILE });
+    const v118 = makeTestContext({ profile: FW_1_18_PROFILE });
+    for (const h of [v119, v118]) h.state.prefs.txPowerDbm = -9;
+    expect(cli(v119, 'get tx').reply).toBe('> -9'); // fw-1.19: helpers-CommonRadioPrefs.cpp:153-155
+    expect(cli(v118, 'get tx').reply).toBe('> 247'); // upstream companion-v1.18.0 src/helpers/CommonRadioPrefs.cpp:137-139
+    expect(cli(v119, '01|get tx').reply).toBe('01|> -9');
+  });
+
+  it('fw-1.17 has no companion CLI; its switches match fw-1.18', () => {
+    expect(FW_1_17_PROFILE.features).toMatchObject({ cliNumericRadioArgs: false, cliSignedTxPower: false });
   });
 });
