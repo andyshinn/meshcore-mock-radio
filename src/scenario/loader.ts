@@ -263,6 +263,7 @@ function createNode(
         ...base,
         password: n.password,
         guestPassword: n.guestPassword,
+        roPassword: n.roPassword,
         acl: acl(n.acl),
         owner: n.owner,
         regions: n.regions,

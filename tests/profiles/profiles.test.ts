@@ -178,6 +178,21 @@ describe('fw-1.18 (vendored v1.18.0)', () => {
       discoverWhenHidden: false, // fw: simple_repeater-MyMesh.cpp:793
       transportCodeZeroWildcard: true, // fw: helpers-RegionMap.cpp:191
       powerCommand: true, // fw: helpers-CommonCLI.cpp:287-299
+      // fw-1.19 switches at their fw-1.18 values (see RepeaterProfile)
+      readOnlyPassword: false,
+      aclKeepsAdmins: false,
+      separateReqTimestamp: false,
+      subscribeRequests: false,
+      statusDupsSaturate: false,
+      textPayloadValidation: false,
+      replyEchoGuard: false,
+      cliReplyMaxBytes: 160, // fw: simple_repeater-MyMesh.cpp:733 temp[166]
+      gpsPrefsCli: false,
+      advertLocCommands: false,
+      sensorListPaging: false,
+      numericRadioArgs: false,
+      signedTxPower: false,
+      scopeZeroUnscoped: false,
     });
     expect(FW_1_18_SENSOR).toEqual({
       fwVersion: 'v1.18.0',

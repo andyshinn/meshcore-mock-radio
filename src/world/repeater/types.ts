@@ -14,6 +14,7 @@ import type { Prng } from '../../util/prng.js';
 import type { LppReading } from '../lpp.js';
 import type { NodeRtc } from '../node.js';
 import type { RepeaterNode } from '../nodes/repeater.js';
+import type { ReplyEchoGuard } from '../replyEchoGuard.js';
 import type { NodeRef, TimerScope, WorldPort } from '../types.js';
 import type { ClientAcl } from './acl.js';
 import type { DeferredReplies } from './deferred.js';
@@ -41,10 +42,17 @@ export interface ClientInfo {
   outPath: Uint8Array;
   /** 32-byte ECDH secret (fw: helpers-ClientACL.cpp:107, :140). */
   sharedSecret: Uint8Array;
-  /** Last accepted request timestamp, by THEIR clock (transient; replay protection). */
+  /** Last accepted login / CLI timestamp (and REQ timestamp before fw-1.19), by THEIR clock (transient; replay protection). */
   lastTimestamp: number;
+  /** fw-1.19 `last_req_timestamp` (fw-1.19: helpers-ClientACL.h:22): last accepted REQ timestamp (transient). */
+  lastReqTimestamp: number;
   /** Our RTC, unix seconds (transient; eviction order). */
   lastActivity: number;
+  /**
+   * fw-1.19 `shared_login` (fw-1.19: helpers-ClientACL.h:24): logged in with the guest or read-only password — never
+   * saved, evicted first (transient). Always false before fw-1.19.
+   */
+  sharedLogin: boolean;
   /** Sensor-only subscription data (fw: helpers-ClientACL.h:30-37). */
   sensor?: SensorSubscription;
 }
@@ -93,6 +101,11 @@ export interface RepeaterPrefs {
   password: string;
   /** `guest.password` (≤ 15). Default "" — a blank password then logs in as guest (fw: helpers-CommonCLI.h:231, simple_repeater-MyMesh.cpp:103). */
   guestPassword: string;
+  /**
+   * `ro.password` (≤ 15; fw-1.19: helpers-CommonCLI.h:41, :271). Default "" = read-only logins disabled
+   * (fw-1.19: simple_repeater-MyMesh.cpp:117). Unused before fw-1.19 (profile `readOnlyPassword`).
+   */
+  roPassword: string;
   /** `owner.info` (≤ 119 bytes, '\n'-separated; the CLI shows '|'). Default "". */
   ownerInfo: string;
   /** Radio: `radio` / `freq` (MHz), `bw` (kHz), `sf`, `cr`. Defaults 915 / 250 / 10 / 5 (fw: :899-902). */
@@ -250,6 +263,13 @@ export interface RepeaterState {
    * `establishDefaultScope` / `onDefaultRegionChanged` (src/world/repeater/state.ts).
    */
   defaultScopeKey: Uint8Array | undefined;
+  /** fw-1.19 `_reply_echo` (fw-1.19: simple_repeater-MyMesh.h:88): the last 16 CLI replies sent (RAM). */
+  readonly replyEcho: ReplyEchoGuard;
+  /**
+   * fw-1.19 `last_read_time` (fw-1.19: simple_repeater-MyMesh.h:98, MyMesh.cpp:1458-1499): RTC seconds of the last
+   * telemetry read of the subscription loop. Set at boot (the first `loop()` reads at once).
+   */
+  lastReadTime: number;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -282,6 +302,11 @@ export interface RepeaterContext {
    * default region's scope when set, else unscoped. `request` = the inbound packet being answered.
    */
   sendFloodReply(packet: Packet, delayMs: number, pathHashSize: PathHashSize, request: InboundPacket): void;
+  /**
+   * `sendFloodScoped(scope, …)` (fw: simple_repeater-MyMesh.cpp:999-1008): TRANSPORT_FLOOD with codes {code(key), 0},
+   * or a plain flood when `key` is undefined. Used by the fw-1.19 telemetry push.
+   */
+  sendFloodScoped(key: Uint8Array | undefined, packet: Packet, delayMs: number, pathHashSize: PathHashSize): void;
   sendDirect(packet: Packet, outPath: Uint8Array, outPathLen: number, delayMs?: number): void;
   sendZeroHop(packet: Packet, delayMs?: number): void;
   /** World warning with this node as source (throws in strict mode). */

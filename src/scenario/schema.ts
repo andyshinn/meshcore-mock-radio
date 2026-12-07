@@ -341,6 +341,7 @@ export const SCENARIO_SCHEMA = {
         nodeLon: { type: 'number' },
         password: { type: 'string' },
         guestPassword: { type: 'string' },
+        roPassword: { type: 'string' },
         ownerInfo: { type: 'string' },
         freq: { type: 'number' },
         bw: { type: 'number' },
@@ -411,6 +412,10 @@ export const SCENARIO_SCHEMA = {
         ...NODE_BASE_PROPERTIES,
         password: { type: 'string', description: "Admin password. Default 'password'." },
         guestPassword: { type: 'string', description: 'Guest password. Default "" (blank logins are guests).' },
+        roPassword: {
+          type: 'string',
+          description: 'fw-1.19 read-only password (read-only role, never saved). Default "" (disabled).',
+        },
         acl: { type: 'array', items: ref('aclEntry') },
         owner: { type: 'string', description: "Owner info; '|' separates lines." },
         regions: { type: 'array', items: ref('region') },

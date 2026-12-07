@@ -9,7 +9,13 @@
  *
  * The mock's board is a generic non-NRF52, ESP32-like board without bridge / LR2021 / GPS hardware: build-flag
  * branches for bridges (`WITH_BRIDGE`) and `set extra.sf` (`USE_LR2021`) are absent, exactly like such a build;
- * the GPS commands (`ENV_INCLUDE_GPS`), `start ota` and `erase` are flagged `notImplemented`.
+ * `start ota` and `erase` are flagged `notImplemented`. GPS: fw-1.18 has only ENV_INCLUDE_GPS branches, flagged
+ * `notImplemented`; fw-1.19 (profile `gpsPrefsCli`) routes `gps …` through `CommonGpsPrefs::handleCommand`, compiled
+ * into every build, which the mock answers as a board without a LocationProvider (`getLocationProvider()` NULL), and
+ * keeps the ENV_INCLUDE_GPS `gps advert` (implemented, pure prefs) and `gps setloc` (not implemented: the
+ * SensorManager location is not modelled). No `GPS_GUARD` build: `gps guard` / `gps fence` / `gps ref` fall through.
+ *
+ * Branch cites `helpers-CommonCLI.cpp:<line>` are the v1.18.0 copy; fw-1.19 branches cite `fw-1.19:`.
  */
 import { createIdentityFromPrivateKey, exportPrivateKey, validatePrivateKey } from '../../../crypto/identity.js';
 import type { MeshStats } from '../../../mesh/types.js';
@@ -33,7 +39,7 @@ import {
   u32,
 } from './format.js';
 import { savePrefs } from './prefs.js';
-import { RADIO_PREFS_COMMANDS, runRadioPrefsCommand } from './radioPrefs.js';
+import { RADIO_PREFS_COMMANDS, type RadioPrefsBehaviour, runRadioPrefsCommand } from './radioPrefs.js';
 import { REGION_COMMANDS } from './region.js';
 import type { CliCommand, CliContext, CliFlags } from './types.js';
 
@@ -123,13 +129,19 @@ const REPEATER_COMMANDS: CliCommand[] = [
 // 2. CommonRadioPrefs (upstream src/helpers/CommonRadioPrefs.cpp @ repeater-v1.18.0)
 // ---------------------------------------------------------------------------------------------
 
+/** The profile's CommonRadioPrefs switches (fw-1.19 `looksLikeANumber`, signed `get tx`). */
+const radioBehaviour = (ctx: CliContext): RadioPrefsBehaviour => ({
+  numericRadioArgs: ctx.state.profile.numericRadioArgs !== false,
+  signedTxPower: ctx.state.profile.signedTxPower !== false,
+});
+
 const RADIO_COMMANDS: CliCommand[] = RADIO_PREFS_COMMANDS.map((rc) =>
   entry(
     rc.name,
     `upstream src/helpers/CommonRadioPrefs.cpp ${rc.fw.replace('crp:', ':')} @ repeater-v1.18.0`,
     (c) => rc.match(c),
     (c, ctx) => {
-      const r = runRadioPrefsCommand(c, ctx.state.prefs);
+      const r = runRadioPrefsCommand(c, ctx.state.prefs, radioBehaviour(ctx));
       if (!r) return undefined;
       if (r.dirty) savePrefs(ctx.state); // fw: helpers-CommonCLI.cpp:184-186
       return r.reply;
@@ -240,10 +252,20 @@ const TOP_COMMANDS: CliCommand[] = [
     'password',
     'helpers-CommonCLI.cpp:267-272',
     starts('password '),
-    saving((c, ctx) => {
-      ctx.state.prefs.password = fwStrncpy(c.slice(9), 16); // :269 sizeof(password)
-      return `password now: ${ctx.state.prefs.password}`; // :271-272
-    }),
+    (c, ctx) => {
+      const pw = fwStrncpy(c.slice(9), 16); // :269 sizeof(password)
+      const { prefs, profile } = ctx.state;
+      // fw-1.19: helpers-CommonCLI.cpp:273-275 must differ from the guest and (set) read-only passwords
+      if (
+        profile.readOnlyPassword !== false &&
+        (pw === prefs.guestPassword || (prefs.roPassword !== '' && pw === prefs.roPassword))
+      ) {
+        return 'Error, must differ from guest and ro passwords';
+      }
+      prefs.password = pw;
+      savePrefs(ctx.state);
+      return `password now: ${prefs.password}`; // :271-272
+    },
     { destructive: true },
   ),
   entry('clear stats', 'helpers-CommonCLI.cpp:273-275', starts('clear stats'), (_c, ctx) => {
@@ -276,7 +298,19 @@ const GET_COMMANDS: CliCommand[] = [
   get('allow.read.only', '703-704', (ctx) => `> ${ctx.state.prefs.allowReadOnly ? 'on' : 'off'}`),
   get('flood.advert.interval', '705-706', (ctx) => `> ${u8(ctx.state.prefs.floodAdvertInterval)}`),
   get('advert.interval', '707-708', (ctx) => `> ${u8(ctx.state.prefs.advertInterval) * 2}`),
+  entry(
+    'get advert.loc',
+    'fw-1.19: helpers-CommonCLI.cpp:706-719',
+    (c, ctx) => ctx.state.profile.advertLocCommands !== false && c.startsWith('get advert.loc'),
+    (_c, ctx) => advertLocReply(ctx.state.prefs.advertLocPolicy),
+  ),
   get('guest.password', '709-710', (ctx) => `> ${ctx.state.prefs.guestPassword}`),
+  entry(
+    'get ro.password',
+    'fw-1.19: helpers-CommonCLI.cpp:722-723',
+    (c, ctx) => ctx.state.profile.readOnlyPassword !== false && c.startsWith('get ro.password'),
+    (_c, ctx) => `> ${ctx.state.prefs.roPassword}`,
+  ),
   get('prv.key', '711-715', (ctx) => `> ${fwToHex(exportPrivateKey(ctx.node.identity, PRV_KEY_SIZE))}`, {
     serialOnly: true,
   }),
@@ -344,11 +378,40 @@ const SET_COMMANDS: CliCommand[] = [
     savePrefs(ctx.state);
     return 'OK';
   }),
+  entry(
+    'set advert.loc',
+    'fw-1.19: helpers-CommonCLI.cpp:476-491',
+    (c, ctx) => ctx.state.profile.advertLocCommands !== false && c.startsWith('set advert.loc '),
+    (c, ctx) => setAdvertLoc(ctx, c.slice(15)),
+  ),
   set('guest.password', '513-516', (ctx, v) => {
-    ctx.state.prefs.guestPassword = fwStrncpy(v, 16);
+    const pw = fwStrncpy(v, 16);
+    const { prefs, profile } = ctx.state;
+    // fw-1.19: helpers-CommonCLI.cpp:495-497 a non-blank guest password must differ from the admin and ro passwords
+    if (profile.readOnlyPassword !== false && pw !== '' && (pw === prefs.password || pw === prefs.roPassword)) {
+      return 'Error, must differ from admin and ro passwords';
+    }
+    prefs.guestPassword = pw;
     savePrefs(ctx.state);
     return 'OK';
   }),
+  entry(
+    'set ro.password',
+    'fw-1.19: helpers-CommonCLI.cpp:502-511',
+    // `memcmp(config, "ro.password", 11) == 0 && (config[11] == 0 || config[11] == ' ')`: no value clears it
+    (c, ctx) =>
+      ctx.state.profile.readOnlyPassword !== false && (c === 'set ro.password' || c.startsWith('set ro.password ')),
+    (c, ctx) => {
+      const pw = fwStrncpy(c.slice(16), 16); // :504
+      const { prefs } = ctx.state;
+      if (pw !== '' && (pw === prefs.password || pw === prefs.guestPassword)) {
+        return 'Error, must differ from admin and guest passwords'; // :505-506
+      }
+      prefs.roPassword = pw; // :508 blank disables read-only logins
+      savePrefs(ctx.state);
+      return 'OK';
+    },
+  ),
   set(
     'prv.key',
     '517-529',
@@ -443,7 +506,12 @@ const SET_COMMANDS: CliCommand[] = [
 // 3d. the rest of CommonCLI (fw: helpers-CommonCLI.cpp:280-483)
 // ---------------------------------------------------------------------------------------------
 
-/** `sensor list [start]` (fw: helpers-CommonCLI.cpp:319-343). */
+/**
+ * `sensor list [start]` (fw: helpers-CommonCLI.cpp:319-343): entries while fewer than 134 bytes were written.
+ * fw-1.19 (profile `sensorListPaging`, fw-1.19: helpers-CommonCLI.cpp:327-359): an entry goes on the page only when it
+ * fits in the 160-byte reply minus 16 bytes kept for "... next:N"; a first entry that does not fit is cut and the next
+ * page starts after it.
+ */
 function sensorList(c: string, ctx: CliContext): string {
   const settings = [...ctx.state.sensorSettings];
   const end = settings.length;
@@ -451,11 +519,181 @@ function sensorList(c: string, ctx: CliContext): string {
   if (start >= end) return 'no custom var';
   let out = `${end} vars\n`;
   let i = start;
-  for (; i < end && byteLength(out) < 134; i++) {
-    const [name, value] = settings[i] as [string, string];
-    out += `${name}=${value}\n`;
+  if (ctx.state.profile.sensorListPaging === false) {
+    for (; i < end && byteLength(out) < 134; i++) {
+      const [name, value] = settings[i] as [string, string];
+      out += `${name}=${value}\n`;
+    }
+    return i < end ? `${out}... next:${i}` : out.slice(0, -1); // :338-342
   }
-  return i < end ? `${out}... next:${i}` : out.slice(0, -1); // :338-342
+  const replyMax = 160; // fw-1.19: :337
+  const nextReserve = 16; // fw-1.19: :338
+  for (; i < end; i++) {
+    const [name, value] = settings[i] as [string, string];
+    const line = `${name}=${value}\n`;
+    const room = replyMax - nextReserve - byteLength(out); // :347
+    const need = byteLength(line); // :348
+    if (need >= room && i > start) break; // :349 continue on the next page
+    out += fwStrncpy(line, room); // :350 snprintf(dp, room, …): a single oversized entry is truncated
+    if (need >= room) {
+      i++; // :352
+      break;
+    }
+  }
+  if (i < end) return out + fwStrncpy(`... next:${i}`, replyMax - byteLength(out)); // :354-355
+  return out.endsWith('\n') ? out.slice(0, -1) : out; // :356-357
+}
+
+/** `get advert.loc` / bare `gps advert` reply (fw-1.19: helpers-CommonCLI.cpp:707-719, :373-385). */
+function advertLocReply(policy: number): string {
+  switch (policy) {
+    case 0:
+      return '> none'; // ADVERT_LOC_NONE (fw-1.19: helpers-CommonCLI.h:17)
+    case 2:
+      return '> prefs'; // ADVERT_LOC_PREFS
+    case 1:
+      return '> share'; // ADVERT_LOC_SHARE
+  }
+  return 'Error, invalid policy';
+}
+
+/** `set advert.loc <policy>` / `gps advert <policy>` (fw-1.19: helpers-CommonCLI.cpp:476-491, :386-400). */
+function setAdvertLoc(ctx: CliContext, value: string): string {
+  const policy = value.startsWith('none') ? 0 : value.startsWith('share') ? 1 : value.startsWith('prefs') ? 2 : -1;
+  if (policy < 0) return 'Error, invalid policy';
+  ctx.state.prefs.advertLocPolicy = policy;
+  savePrefs(ctx.state);
+  return 'OK';
+}
+
+/**
+ * The `gps …` commands, one entry per firmware name, answering per profile (`gpsPrefsCli`):
+ * - fw-1.19: `CommonGpsPrefs::handleCommand` (fw-1.19: helpers-CommonGpsPrefs.cpp:81-319, called before `region`,
+ *   fw-1.19: helpers-CommonCLI.cpp:360-361) on a board without a LocationProvider — "Error, gps provider not found" /
+ *   "Error, gps toggle not found"; `gps period` reads the saved period (`gps_period`, which nothing can set without a
+ *   provider: 0) and `gps period <v>` validates the value first (:198-209); then the ENV_INCLUDE_GPS `gps setloc` /
+ *   `gps advert` (fw-1.19: helpers-CommonCLI.cpp:364-401). No GPS_GUARD build: `gps guard` / `gps fence` / `gps ref`
+ *   match nothing (→ "Unknown command").
+ * - fw-1.18: the ENV_INCLUDE_GPS branches (fw: helpers-CommonCLI.cpp:346-437; the catch-all `gps` is a prefix match),
+ *   answered `mock: not implemented` (no LocationProvider model).
+ * The two chains match disjoint texts with `region`, so one position in the table serves both orders.
+ */
+const gpsPrefs = (ctx: CliContext) => ctx.state.profile.gpsPrefsCli !== false;
+const GPS_NOT_FOUND = 'Error, gps provider not found'; // fw-1.19: helpers-CommonGpsPrefs.cpp:92 etc.
+const GPS_TOGGLE_NOT_FOUND = 'Error, gps toggle not found'; // fw-1.19: helpers-CommonGpsPrefs.cpp:176, :184
+
+function gpsEntry(
+  name: string,
+  fw: string,
+  fw118: Match | undefined,
+  fw119: Match | undefined,
+  run119: (c: string, ctx: CliContext) => string,
+): CliCommand {
+  return entry(
+    name,
+    fw,
+    (c, ctx) => (gpsPrefs(ctx) ? (fw119?.(c, ctx) ?? false) : (fw118?.(c, ctx) ?? false)),
+    (c, ctx) => (gpsPrefs(ctx) ? run119(c, ctx) : ctx.notImplemented(c)),
+  );
+}
+
+const either =
+  (a: Match, b: Match): Match =>
+  (c, ctx) =>
+    a(c, ctx) || b(c, ctx);
+
+const GPS_COMMANDS: CliCommand[] = [
+  gpsEntry('gps once', 'fw-1.19: helpers-CommonGpsPrefs.cpp:147-173', undefined, starts('gps once'), () => GPS_NOT_FOUND),
+  gpsEntry(
+    'gps on',
+    'helpers-CommonCLI.cpp:347-354; fw-1.19: helpers-CommonGpsPrefs.cpp:174-181',
+    starts('gps on'),
+    starts('gps on'),
+    () => GPS_TOGGLE_NOT_FOUND,
+  ),
+  gpsEntry(
+    'gps off',
+    'helpers-CommonCLI.cpp:355-362; fw-1.19: helpers-CommonGpsPrefs.cpp:182-189',
+    starts('gps off'),
+    starts('gps off'),
+    () => GPS_TOGGLE_NOT_FOUND,
+  ),
+  gpsEntry(
+    'gps period',
+    'fw-1.19: helpers-CommonGpsPrefs.cpp:190-209',
+    undefined,
+    either(exact('gps period'), starts('gps period ')),
+    (c) => {
+      if (c === 'gps period') return '> 0 (continuous)'; // :190-197 saved gps_period 0
+      return parseGpsDuration(c.slice(11)) === undefined ? 'Error, invalid gps period' : GPS_NOT_FOUND; // :198-209
+    },
+  ),
+  gpsEntry(
+    'gps firstfix',
+    'fw-1.19: helpers-CommonGpsPrefs.cpp:210-234',
+    undefined,
+    either(exact('gps firstfix'), starts('gps firstfix ')),
+    () => GPS_NOT_FOUND, // :212-213, :224-225 the provider is checked first
+  ),
+  gpsEntry(
+    'gps sync',
+    'helpers-CommonCLI.cpp:363-370; fw-1.19: helpers-CommonGpsPrefs.cpp:235-244',
+    starts('gps sync'),
+    starts('gps sync'),
+    () => GPS_NOT_FOUND,
+  ),
+  gpsEntry(
+    'gps fix_stats',
+    'fw-1.19: helpers-CommonGpsPrefs.cpp:245-260',
+    undefined,
+    exact('gps fix_stats'),
+    () => GPS_NOT_FOUND,
+  ),
+  gpsEntry('gps fix', 'fw-1.19: helpers-CommonGpsPrefs.cpp:118-146', undefined, exact('gps fix'), () => GPS_NOT_FOUND),
+  gpsEntry(
+    'gps diag',
+    'helpers-CommonCLI.cpp:371-384; fw-1.19: helpers-CommonGpsPrefs.cpp:308-318',
+    exact('gps diag'),
+    exact('gps diag'),
+    () => GPS_NOT_FOUND,
+  ),
+  // ENV_INCLUDE_GPS in both releases; `_sensors->node_lat/lon` (the SensorManager location) is not modelled
+  notImpl('gps setloc', 'helpers-CommonCLI.cpp:385-389; fw-1.19: helpers-CommonCLI.cpp:365-370', starts('gps setloc')),
+  gpsEntry(
+    'gps advert',
+    'helpers-CommonCLI.cpp:390-419; fw-1.19: helpers-CommonCLI.cpp:371-400',
+    starts('gps advert'),
+    starts('gps advert'),
+    (c, ctx) => (c.length === 10 ? advertLocReply(ctx.state.prefs.advertLocPolicy) : setAdvertLoc(ctx, c.slice(11))),
+  ),
+  gpsEntry(
+    'gps',
+    'helpers-CommonCLI.cpp:420-437; fw-1.19: helpers-CommonGpsPrefs.cpp:82-117',
+    starts('gps'), // fw-1.18 catch-all `memcmp(command, "gps", 3)`
+    exact('gps'),
+    () => GPS_NOT_FOUND,
+  ),
+];
+
+/**
+ * `parseDuration` (fw-1.19: helpers-CommonGpsPrefs.cpp:68-79): `strtoul` (leading white space and a sign allowed; no
+ * digits → the end stays at the start) then an optional `s|m|h|d` suffix, nothing after it, non-empty text.
+ * Undefined = invalid.
+ */
+function parseGpsDuration(text: string): number | undefined {
+  let j = 0;
+  while (j < text.length && /[ \t\n\v\f\r]/.test(text[j] as string)) j++;
+  let k = j;
+  if (text[k] === '+' || text[k] === '-') k++;
+  let d = k;
+  while (d < text.length && (text[d] as string) >= '0' && (text[d] as string) <= '9') d++;
+  const end = d > k ? d : 0; // :70 strtoul
+  const value = d > k ? (text[j] === '-' ? -Number(text.slice(k, d)) : Number(text.slice(k, d))) : 0;
+  const unit = text[end];
+  const mult = unit === 'm' ? 60 : unit === 'h' ? 3600 : unit === 'd' ? 86400 : 1; // :71-75
+  const rest = mult > 1 || unit === 's' ? end + 1 : end; // :76
+  if (text === '' || rest !== text.length) return undefined; // :77
+  return u32(value * mult); // :78
 }
 
 const statsCore = (ctx: CliContext) =>
@@ -511,15 +749,8 @@ const REST_COMMANDS: CliCommand[] = [
     return 'ok';
   }),
   entry('sensor list', 'helpers-CommonCLI.cpp:319-343', starts('sensor list'), sensorList),
+  ...GPS_COMMANDS, // fw-1.19: helpers-CommonCLI.cpp:360-401; fw: helpers-CommonCLI.cpp:346-437 (after `region`)
   ...REGION_COMMANDS,
-  // ENV_INCLUDE_GPS builds only (fw: helpers-CommonCLI.cpp:346-438): the mock has no LocationProvider
-  notImpl('gps on', 'helpers-CommonCLI.cpp:347-354', starts('gps on')),
-  notImpl('gps off', 'helpers-CommonCLI.cpp:355-362', starts('gps off')),
-  notImpl('gps sync', 'helpers-CommonCLI.cpp:363-370', starts('gps sync')),
-  notImpl('gps diag', 'helpers-CommonCLI.cpp:371-384', exact('gps diag')),
-  notImpl('gps setloc', 'helpers-CommonCLI.cpp:385-389', starts('gps setloc')),
-  notImpl('gps advert', 'helpers-CommonCLI.cpp:390-419', starts('gps advert')),
-  notImpl('gps', 'helpers-CommonCLI.cpp:420-437', starts('gps')),
   entry(
     'powersaving on',
     'helpers-CommonCLI.cpp:439-452',

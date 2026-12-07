@@ -38,6 +38,7 @@ import {
   rebootRepeaterState,
   resolveRepeaterProfile,
 } from '../repeater/state.js';
+import { cancelTelemetryLoop } from '../repeater/telemetry.js';
 import { onTextMessage } from '../repeater/text.js';
 import type {
   AclRole,
@@ -101,18 +102,28 @@ export type RepeaterLoginHook = (req: {
 }) => LoginHookResult;
 
 /**
- * Port of `mesh::isFloodHopLimitExceeded` (upstream src/helpers/RoutingPolicy.h:15-22 @ repeater-v1.18.0;
- * not vendored). Caller has checked the route is flood.
+ * Port of `mesh::isFloodHopLimitExceeded` (fw-1.19: helpers-RoutingPolicy.h:15-23; upstream
+ * src/helpers/RoutingPolicy.h:15-22 @ repeater-v1.18.0). Caller has checked the route is flood. `scopeZeroUnscoped`
+ * (default true = fw-1.19, :20): a TRANSPORT_FLOOD whose `transport_codes[0]` is 0 counts as unscoped; false = fw-1.18.
  */
 export function isFloodHopLimitExceeded(
   packet: Packet,
   floodMax: number,
   floodMaxUnscoped: number,
   floodMaxAdvert: number,
+  scopeZeroUnscoped = true,
 ): boolean {
   const hops = pathHashCount(packet);
   if (hops >= floodMax) return true;
   if (packet.routeType === ROUTE_TYPE.FLOOD && hops >= floodMaxUnscoped) return true;
+  if (
+    scopeZeroUnscoped &&
+    packet.routeType === ROUTE_TYPE.TRANSPORT_FLOOD &&
+    (packet.transportCodes?.[0] ?? 0) === 0 &&
+    hops >= floodMaxUnscoped
+  ) {
+    return true; // fw-1.19: :20 scope 0, treat as unscoped
+  }
   if (packet.payloadType === PAYLOAD_TYPE.ADVERT && hops >= floodMaxAdvert) return true;
   return false;
 }
@@ -215,6 +226,8 @@ export class RepeaterNode extends BaseNode<RepeaterEvents, ClientInfo> {
     // (fw: helpers-CommonCLI.h:31,39): at most 15 bytes are kept, so a longer option logs in with its first 15.
     if (opts.password !== undefined) prefs.password = fwStrncpy(opts.password, 16);
     if (opts.guestPassword !== undefined) prefs.guestPassword = fwStrncpy(opts.guestPassword, 16);
+    // fw-1.19: helpers-CommonCLI.h:41 `char ro_password[16]` (profile `readOnlyPassword`)
+    if (opts.roPassword !== undefined) prefs.roPassword = fwStrncpy(opts.roPassword, 16);
     if (opts.owner !== undefined) prefs.ownerInfo = ownerInfo(opts.owner);
     if (opts.disableForward !== undefined) prefs.disableFwd = opts.disableForward;
     if (opts.floodMax !== undefined) prefs.floodMax = opts.floodMax;
@@ -228,6 +241,7 @@ export class RepeaterNode extends BaseNode<RepeaterEvents, ClientInfo> {
       prefs,
       secretFor: (pub) => this.sharedSecretWith(pub),
       nowMs: world.clock.now(),
+      rtcSecs: this.rtc.now(),
       ...(opts.battMv !== undefined ? { battMv: opts.battMv } : {}),
       ...(opts.mcuTemperature !== undefined ? { mcuTemperature: opts.mcuTemperature } : {}),
       ...(opts.noiseFloor !== undefined ? { noiseFloor: opts.noiseFloor } : {}),
@@ -301,6 +315,7 @@ export class RepeaterNode extends BaseNode<RepeaterEvents, ClientInfo> {
         sharedSecret: (pub) => this.sharedSecretWith(pub),
         sendFloodReply: (packet, delayMs, pathHashSize, request) =>
           this.sendFloodReply(packet, delayMs, pathHashSize, request),
+        sendFloodScoped: (key, packet, delayMs, pathHashSize) => this.sendFloodScoped(key, packet, delayMs, pathHashSize),
         sendDirect: (packet, outPath, outPathLen, delayMs = 0) =>
           this.mesh.sendDirect(packet, outPath, outPathLen, { delayMs }),
         sendZeroHop: (packet, delayMs = 0) => this.mesh.sendZeroHop(packet, { delayMs }),
@@ -380,6 +395,7 @@ export class RepeaterNode extends BaseNode<RepeaterEvents, ClientInfo> {
     this.offline();
     this.emit('reboot');
     this.deferred.cancelAll(); // late replies live in RAM, like the outbound queue `mesh.reset()` drops
+    cancelTelemetryLoop(this); // subscriptions are RAM (fw-1.19: only `expiry_timestamp` aliases the saved sync_since)
     const gen = ++this.rebootGeneration;
     rebootRepeaterState(this.state, this.world.clock.now());
     this.mesh.reset(); // RAM: dedup table, counters, outbound queue
@@ -391,18 +407,23 @@ export class RepeaterNode extends BaseNode<RepeaterEvents, ClientInfo> {
     this.world.timers.setTimeout(() => {
       if (gen !== this.rebootGeneration) return;
       this.state.bootedAt = this.world.clock.now(); // uptime counts from boot
+      this.state.lastReadTime = this.rtc.now(); // fw-1.19: simple_repeater-MyMesh.cpp:1016, :1459 first loop() reads
       this.online();
       this.advert({ flood: false, delay: REPEATER_DEFAULTS.bootAdvertDelayMs }); // fw: simple_repeater-main.cpp:119
     }, delay);
   }
 
-  /** Add / update an ACL entry (persisted), like `setperm` with a full key (fw: helpers-ClientACL.cpp:121-143). */
+  /**
+   * Add / update an ACL entry (persisted), like `setperm` with a full key (fw: helpers-ClientACL.cpp:121-143;
+   * fw-1.19: :129-153 — also clears `shared_login`). Throws when the table is full of entries it may not evict.
+   */
   grant(publicKey: Uint8Array | NodeRef, role: AclRole | number): ClientInfo {
     const key = publicKey instanceof Uint8Array ? publicKey : seedKey(this.world, { node: publicKey }, 'RepeaterNode.grant');
     if (key.length !== PUB_KEY_SIZE) throw new RangeError(`RepeaterNode.grant: need a ${PUB_KEY_SIZE}-byte key`);
     const perms = typeof role === 'number' ? role : aclRoleBits(role);
     const c = this.state.acl.putClient(key, 0);
     c.permissions = perms & 0xff;
+    c.sharedLogin = false;
     return c;
   }
 
@@ -483,8 +504,15 @@ export class RepeaterNode extends BaseNode<RepeaterEvents, ClientInfo> {
   regionOf(packet: Packet): RegionEntry | undefined {
     const map = this.state.regions;
     if (packet.routeType === ROUTE_TYPE.TRANSPORT_FLOOD) {
-      // fw: :557-558; profile `transportCodeZeroWildcard` (fw: helpers-RegionMap.cpp:191, absent in fw-1.17)
-      return map.findMatch(packet, REGION_DENY_FLOOD, this.state.profile.transportCodeZeroWildcard !== false);
+      // fw: :557-558; profile `transportCodeZeroWildcard` (fw: helpers-RegionMap.cpp:191, absent in fw-1.17) and
+      // `scopeZeroUnscoped` (fw-1.19: helpers-RegionMap.cpp:191 — only when the wildcard allows flood)
+      const { profile } = this.state;
+      return map.findMatch(
+        packet,
+        REGION_DENY_FLOOD,
+        profile.transportCodeZeroWildcard !== false,
+        profile.scopeZeroUnscoped !== false,
+      );
     }
     if (packet.routeType === ROUTE_TYPE.FLOOD) {
       return map.wildcard.flags & REGION_DENY_FLOOD ? undefined : map.wildcard; // fw: :559-564
@@ -492,8 +520,11 @@ export class RepeaterNode extends BaseNode<RepeaterEvents, ClientInfo> {
     return undefined; // fw: :565-567
   }
 
-  /** `recv_pkt_region` as saved by `logRx` when `packet` arrived (fw: :556-568); live `regionOf` for any other packet. */
-  private receivedRegion(packet: Packet): RegionEntry | undefined {
+  /**
+   * `recv_pkt_region` as saved by `logRx` when `packet` arrived (fw: :556-568); live `regionOf` for any other packet.
+   * Public for the request modules (fw-1.19 SUBSCRIBE scope, simple_repeater-MyMesh.cpp:471-475).
+   */
+  receivedRegion(packet: Packet): RegionEntry | undefined {
     return this.recvPktRegion.has(packet) ? this.recvPktRegion.get(packet) : this.regionOf(packet);
   }
 
@@ -506,7 +537,7 @@ export class RepeaterNode extends BaseNode<RepeaterEvents, ClientInfo> {
   }
 
   /** `sendFloodScoped` (fw: simple_repeater-MyMesh.cpp:999-1008): TRANSPORT_FLOOD codes {code(key), 0}, or plain. */
-  private sendFloodScoped(key: Uint8Array | undefined, packet: Packet, delayMs: number, pathHashSize: PathHashSize): void {
+  sendFloodScoped(key: Uint8Array | undefined, packet: Packet, delayMs: number, pathHashSize: PathHashSize): void {
     if (!key) {
       this.mesh.sendFlood(packet, { delayMs, pathHashSize }); // fw: :1000-1001
       return;
@@ -574,7 +605,8 @@ export class RepeaterNode extends BaseNode<RepeaterEvents, ClientInfo> {
     const prefs = this.state.prefs;
     if (prefs.disableFwd) return false; // fw: :435
     if (!isRouteFlood(packet.routeType)) return true; // fw: :436-457 (the remaining checks are flood-only)
-    if (isFloodHopLimitExceeded(packet, prefs.floodMax, prefs.floodMaxUnscoped, prefs.floodMaxAdvert)) {
+    const scopeZero = this.state.profile.scopeZeroUnscoped !== false; // fw-1.19: helpers-RoutingPolicy.h:20
+    if (isFloodHopLimitExceeded(packet, prefs.floodMax, prefs.floodMaxUnscoped, prefs.floodMaxAdvert, scopeZero)) {
       return false; // fw: :436-439
     }
     if (this.receivedRegion(packet) === undefined) return false; // fw: :440-443 unknown transport code / wildcard denied

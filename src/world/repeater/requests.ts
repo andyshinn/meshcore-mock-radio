@@ -5,20 +5,22 @@
  * Owned by repeater-core (docs/M3-CONTRACTS.md §2.5). `RepeaterNode.requestHandlers` is pre-populated from
  * `DEFAULT_REQUEST_HANDLERS`; tests replace entries.
  */
-import { OUT_PATH_UNKNOWN, PAYLOAD_TYPE, PERM_ACL, REQ_TYPE, TELEM_PERM } from '../../constants/packet.js';
+import { OUT_PATH_UNKNOWN, PAYLOAD_TYPE, PERM_ACL, REQ_TYPE } from '../../constants/packet.js';
 import { createDatagram, createPathReturn } from '../../mesh/builders.js';
 import type { InboundPacket } from '../../mesh/types.js';
 import { isRouteFlood, packetPathLen } from '../../packet/packet.js';
 import { utf8 } from '../../packet/text.js';
 import { ByteReader, ByteWriter } from '../../util/bytes.js';
-import { LPP, LppBuilder, type LppReading, TELEM_CHANNEL_SELF } from '../lpp.js';
 import type { RepeaterNode, RepeaterRequestHandlerSync } from '../nodes/repeater.js';
 import { isAdmin } from './acl.js';
 import { REPLY_DATA_SIZE } from './anon.js';
 import { isPromiseLike, type ReplyValue, unwrapReply } from './deferred.js';
 import { encodeNeighboursReply, parseNeighboursQuery } from './neighbours.js';
+import { buildRepeaterTelemetry, handleSubscribeReq, handleUnsubscribeReq } from './telemetry.js';
 import { SERVER_RESPONSE_DELAY_MS } from './text.js';
 import type { ClientInfo, RepeaterContext } from './types.js';
+
+export { buildRepeaterTelemetry, permittedTelemetry } from './telemetry.js';
 
 /** `struct RepeaterStats` (fw: simple_repeater-MyMesh.h:44-60), packed little-endian, 56 bytes. */
 export interface RepeaterStats {
@@ -126,8 +128,9 @@ export function collectRepeaterStats(ctx: RepeaterContext): RepeaterStats {
     nRecvDirect: stats.recvDirect, // fw: :229
     errEvents: state.errFlags, // fw: :230
     lastSnrX4: Math.trunc(stats.lastSnr * 4), // fw: :231
-    nDirectDups: stats.directDups, // fw: :232
-    nFloodDups: stats.floodDups, // fw: :233
+    // fw-1.19: :313-314 saturate at 0xFFFF (profile `statusDupsSaturate`); fw: :232-233 the u16 field wraps
+    nDirectDups: state.profile.statusDupsSaturate === false ? stats.directDups : Math.min(stats.directDups, 0xffff),
+    nFloodDups: state.profile.statusDupsSaturate === false ? stats.floodDups : Math.min(stats.floodDups, 0xffff),
     totalRxAirTimeSecs: Math.floor(state.rxAirMs / 1000), // fw: :234
     nRecvErrors: stats.recvErrors, // fw: :235
   };
@@ -136,30 +139,6 @@ export function collectRepeaterStats(ctx: RepeaterContext): RepeaterStats {
 /** REQ_TYPE_GET_STATUS — any client incl. guests (fw: :216-238). Reply = encoded stats. */
 export const handleStatusReq: RepeaterRequestHandlerSync = (_req, node) =>
   encodeRepeaterStats(collectRepeaterStats(node.context));
-
-/**
- * Which `state.telemetry` readings a requester may see — the mock's `sensors.querySensors(perm_mask, telemetry)`
- * (fw: :250; the base SensorManager adds nothing, fw: helpers-SensorManager.h:19). Mirrors the upstream
- * EnvironmentSensorManager gating: GPS needs TELEM_PERM_LOCATION, everything else TELEM_PERM_ENVIRONMENT
- * (upstream src/helpers/sensors/EnvironmentSensorManager.cpp:684-691 @ repeater-v1.18.0).
- */
-export function permittedTelemetry(readings: readonly LppReading[], permMask: number): LppReading[] {
-  return readings.filter((r) => {
-    const isGps = r.type === 'GPS' || r.type === LPP.GPS;
-    return (permMask & (isGps ? TELEM_PERM.LOCATION : TELEM_PERM.ENVIRONMENT)) !== 0;
-  });
-}
-
-/** The repeater's telemetry LPP for a permission mask (fw: :241-259). */
-export function buildRepeaterTelemetry(ctx: RepeaterContext, permMask: number): Uint8Array {
-  const { state } = ctx;
-  const lpp = new LppBuilder(); // fw: :867 telemetry(MAX_PACKET_PAYLOAD - 4); :243 reset()
-  lpp.addVoltage(TELEM_CHANNEL_SELF, Math.fround(Math.fround(state.battMv) / 1000)); // fw: :244 (float)mV / 1000.0f
-  lpp.addAll(permittedTelemetry(state.telemetry, permMask)); // fw: :250
-  const t = state.mcuTemperature;
-  if (t !== undefined && !Number.isNaN(t)) lpp.addTemperature(TELEM_CHANNEL_SELF, t); // fw: :253-256
-  return lpp.toBytes(); // fw: :258-260
-}
 
 /**
  * REQ_TYPE_GET_TELEMETRY_DATA (fw: :240-260): `perm_mask = ~payload[1]`, guests → base only; LPP: voltage on
@@ -215,6 +194,8 @@ export const DEFAULT_REQUEST_HANDLERS: ReadonlyMap<number, RepeaterRequestHandle
   [REQ_TYPE.GET_ACCESS_LIST, handleAccessListReq],
   [REQ_TYPE.GET_NEIGHBOURS, handleNeighboursReq],
   [REQ_TYPE.GET_OWNER_INFO, handleOwnerInfoReq],
+  [REQ_TYPE.SUBSCRIBE, handleSubscribeReq], // fw-1.19: :464-493 (profile `subscribeRequests`)
+  [REQ_TYPE.UNSUBSCRIBE, handleUnsubscribeReq], // fw-1.19: :494-503
 ]);
 
 function readU32(b: Uint8Array, at: number): number {
@@ -222,8 +203,9 @@ function readU32(b: Uint8Array, at: number): number {
 }
 
 /**
- * `onPeerDataRecv` REQ branch (fw: simple_repeater-MyMesh.cpp:672-701): `timestamp > client.lastTimestamp` else
- * drop (replay); look up `node.requestHandlers.get(data[4])`; no handler / undefined reply → no reply; else update
+ * `onPeerDataRecv` REQ branch (fw: simple_repeater-MyMesh.cpp:672-701; fw-1.19: :800-829): `timestamp > last` else
+ * drop (replay), where `last` is `client.lastReqTimestamp` in fw-1.19 (profile `separateReqTimestamp`, fw-1.19:
+ * :804, :808) and the shared `client.lastTimestamp` before; look up `node.requestHandlers.get(data[4])`; no handler / undefined reply → no reply; else update
  * lastTimestamp/lastActivity and send `tag(=timestamp) + reply` via `sendServerReply`. Emits `'request'` once the
  * decision is known. Mock extension (issue #2): a handler's `{ reply, delay }` holds the reply back `delay` before
  * SERVER_RESPONSE_DELAY, and a promise holds the decision until it settles (`ctx.deferred`; a reboot drops both).
@@ -238,7 +220,9 @@ export function onRequest(
   const node: RepeaterNode = ctx.node;
   const timestamp = readU32(data, 0); // fw: :673-674
   const reqType = data[4] ?? 0;
-  if (!(timestamp > client.lastTimestamp)) {
+  const separate = ctx.state.profile.separateReqTimestamp !== false;
+  const last = (): number => (separate ? client.lastReqTimestamp : client.lastTimestamp);
+  if (!(timestamp > last())) {
     node.emit('request', { client, reqType, replied: false }); // fw: :699-701 possible replay attack
     return;
   }
@@ -250,7 +234,11 @@ export function onRequest(
       return;
     }
     // fw: :680 (never backwards: an async handler can settle after a newer request was answered)
-    if (timestamp > client.lastTimestamp) client.lastTimestamp = timestamp;
+    if (timestamp > last()) {
+      if (separate)
+        client.lastReqTimestamp = timestamp; // fw-1.19: :808
+      else client.lastTimestamp = timestamp;
+    }
     client.lastActivity = ctx.rtc.now(); // fw: :681
     // fw: :214 reflect sender_timestamp back in the response (kind of like a 'tag')
     const reply = new ByteWriter(4 + body.length).u32(timestamp).bytes(body).finish();

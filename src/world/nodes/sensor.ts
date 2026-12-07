@@ -165,7 +165,11 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
     this.readings = opts.telemetry;
     this.series = opts.series;
     this.defaultRegion = opts.defaultRegion;
-    this.acl = new ClientAcl(this.profile.maxClients, (pub) => this.sharedSecretWith(pub));
+    // fw-1.18 ClientACL semantics until the sensor models fw-1.19 (shared_login / keep-admins, see `ClientAclOptions`).
+    this.acl = new ClientAcl(this.profile.maxClients, (pub) => this.sharedSecretWith(pub), {
+      sharedLogins: false,
+      keepAdmins: false,
+    });
     for (const seed of opts.acl ?? []) {
       let key: Uint8Array;
       if (seed.node !== undefined) {

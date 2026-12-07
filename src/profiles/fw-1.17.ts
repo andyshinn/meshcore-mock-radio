@@ -93,6 +93,24 @@ export const FW_1_17_REPEATER: RepeaterProfile = Object.freeze({
   // upstream repeater-v1.17.1 src/helpers/CommonCLI.cpp:272-276 (`ver`, `board`, no `power`) → "Unknown command" (:444)
   // vs fw: helpers-CommonCLI.cpp:287-299
   powerCommand: false,
+  // fw-1.19 additions: fw-1.17 behaves like fw-1.18 (FW_1_18_REPEATER; same code at repeater-v1.17.1 — no ro_password,
+  // no shared_login / last_req_timestamp in src/helpers/ClientACL.h, no SUBSCRIBE in examples/simple_repeater/MyMesh.cpp,
+  // no CommonGpsPrefs / advert.loc / looksLikeANumber). `scopeZeroUnscoped` has no effect here: code 0 matches no
+  // region (`transportCodeZeroWildcard: false`) and upstream repeater-v1.17.1 src/helpers/RoutingPolicy.h has no scope-0 rule.
+  readOnlyPassword: false,
+  aclKeepsAdmins: false,
+  separateReqTimestamp: false,
+  subscribeRequests: false,
+  statusDupsSaturate: false,
+  textPayloadValidation: false,
+  replyEchoGuard: false,
+  cliReplyMaxBytes: 160, // upstream repeater-v1.17.1 examples/simple_repeater/MyMesh.cpp temp[166]
+  gpsPrefsCli: false,
+  advertLocCommands: false,
+  sensorListPaging: false,
+  numericRadioArgs: false,
+  signedTxPower: false,
+  scopeZeroUnscoped: false,
 });
 
 /** simple_sensor @ repeater-v1.17.1. */

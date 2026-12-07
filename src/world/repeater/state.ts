@@ -6,6 +6,7 @@
  */
 import type { RepeaterProfile } from '../../profiles/types.js';
 import type { LppReading } from '../lpp.js';
+import { ReplyEchoGuard } from '../replyEchoGuard.js';
 import { ClientAcl } from './acl.js';
 import { RegionMap } from './regions.js';
 import type {
@@ -67,6 +68,7 @@ export function defaultRepeaterPrefs(nodeName: string, profile: RepeaterProfile)
     nodeLon: 0,
     password: 'password', // fw: :32-34, :898 ADMIN_PASSWORD
     guestPassword: '', // fw: helpers-CommonCLI.h:231
+    roPassword: '', // fw-1.19: helpers-CommonCLI.h:271
     ownerInfo: '', // fw: helpers-CommonCLI.h:233
     freq: 915, // fw: :6-8, :899
     bw: 250, // fw: :9-11
@@ -131,6 +133,8 @@ export interface RepeaterStateInit {
   secretFor: (publicKey: Uint8Array) => Uint8Array;
   /** World-clock ms of creation (= first boot). */
   nowMs: number;
+  /** The node's RTC (unix seconds) at creation: the boot telemetry read (`lastReadTime`). Default 0. */
+  rtcSecs?: number;
   battMv?: number;
   mcuTemperature?: number;
   noiseFloor?: number;
@@ -148,7 +152,10 @@ export function createRepeaterState(init: RepeaterStateInit): RepeaterState {
   return {
     profile: init.profile,
     prefs: { ...defaultRepeaterPrefs(init.name, init.profile), ...init.prefs },
-    acl: new ClientAcl(init.profile.maxClients, init.secretFor),
+    acl: new ClientAcl(init.profile.maxClients, init.secretFor, {
+      sharedLogins: init.profile.readOnlyPassword !== false,
+      keepAdmins: init.profile.aclKeepsAdmins !== false,
+    }),
     neighbours: Array.from({ length: init.profile.maxNeighbours }, emptyNeighbour),
     regions: new RegionMap(),
     battMv: init.battMv ?? DEFAULT_REPEATER_BATT_MV,
@@ -165,6 +172,8 @@ export function createRepeaterState(init: RepeaterStateInit): RepeaterState {
     sensorSettings: new Map(Object.entries(init.sensorSettings ?? {})),
     regionLoad: undefined,
     defaultScopeKey: undefined, // fw: simple_repeater-MyMesh.cpp:942 memset(default_scope.key, 0, …)
+    replyEcho: new ReplyEchoGuard(),
+    lastReadTime: init.rtcSecs ?? 0, // fw-1.19: simple_repeater-MyMesh.cpp:1016 = 0, first loop() reads at boot (:1459, :1498)
   };
 }
 
@@ -201,6 +210,7 @@ export function establishDefaultScope(state: RepeaterState): void {
  */
 export function rebootRepeaterState(state: RepeaterState, nowMs: number): void {
   state.acl.reload();
+  state.replyEcho.reset();
   state.neighbours = state.neighbours.map(emptyNeighbour);
   state.anonLimiter.reset();
   state.discoverLimiter.reset();
