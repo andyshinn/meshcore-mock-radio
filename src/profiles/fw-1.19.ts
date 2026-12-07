@@ -58,7 +58,20 @@ export const FW_1_19_FEATURES: CompanionFeatures = Object.freeze({
 /** Every command the codec knows: fw-1.19 has the same command set as fw-1.18 (last is CMD_RUN_CLI_COMMAND, 66). */
 export const FW_1_19_COMMANDS: ReadonlySet<CommandType> = new Set([...commandCodecs.values()].map((c) => c.type));
 
-/** simple_repeater @ repeater-v1.19.0. */
+/**
+ * simple_repeater @ repeater-v1.19.0.
+ *
+ * Not modelled (no observable effect on the mock, or no model to hang it on):
+ * - GPS_GUARD builds (`gps guard` / `gps fence` / `gps ref`, `onClockSetManually`, `applyGuardReference`) — the
+ *   default repeater build has no GPS_GUARD; those commands fall through to "Unknown command".
+ * - A LocationProvider: `gps …` answers as a board without one; `applyGpsPrefs` and the gps prefs serialization
+ *   (period, firstfix, fence, guard) have nothing to drive. `gps setloc` stays not implemented (SensorManager location).
+ * - `LPPData::readGPS` and firmware's uint32 overflow in `getFloat` for LPP fields over 4 bytes (GPS min deltas):
+ *   decoded in double precision instead.
+ * - UITask / display changes and the FIRMWARE_ROLE removal (the role string is unchanged).
+ * - The 60 s sensor read runs only while a subscription is active (no effect without a subscriber).
+ * - simple_room_server (`room.post`, its echo guard and text checks): there is no room server node.
+ */
 export const FW_1_19_REPEATER: RepeaterProfile = Object.freeze({
   fwVersion: 'v1.19.0', // fw-1.19: simple_repeater-MyMesh.h:74-76
   buildDate: '3 Dec 2026', // fw-1.19: simple_repeater-MyMesh.h:70-72
