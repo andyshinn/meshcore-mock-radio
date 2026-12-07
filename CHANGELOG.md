@@ -35,7 +35,8 @@ All notable changes to this project are documented here. The format follows
   - Sensor: admin, read-only and guest password logins (`guestPassword` / `roPassword` options) with the same
     shared-login rules; telemetry limited by role (guests get base telemetry, read-only password logins get no
     location); GPS-movement subscriptions (an LPP_GPS delta is a distance in metres); the UTF-8 and reply-echo
-    guards; the stricter `io` command (`gpio` option).
+    guards; the stricter `io` command (`gpio` option). Scenario files accept `gpio` and `defaultRegion` on sensors
+    (without a region a sensor refuses every `SUBSCRIBE`).
   - The simulated remote `CompanionNode` follows the same 1.19 rules (ACK return-path retry, UTF-8 drop, empty
     slots skipped). On `fw-1.17` it now also ignores CLI_COMMAND texts and answers a flooded CLI_DATA with a
     reciprocal PATH, as the companion radio already did.

@@ -291,6 +291,8 @@ function createNode(
         guestPassword: n.guestPassword,
         roPassword: n.roPassword,
         acl: acl(n.acl),
+        defaultRegion: n.defaultRegion,
+        gpio: n.gpio,
         battMv: n.battMv,
         mcuTemperature: n.mcuTemperature,
         telemetry: n.telemetry,
