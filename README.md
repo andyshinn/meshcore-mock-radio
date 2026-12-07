@@ -28,11 +28,11 @@ What works today:
 
 - **The companion radio.** It implements every companion command of firmware v1.19.0, including the remote ones: login, status, telemetry, binary and anonymous requests, trace, path discovery, raw / control / channel data and `RUN_CLI_COMMAND`. It also sends every push and the offline message queue.
 - **Three firmware profiles.** `fw-1.19` is the default. `fw-1.18` and `fw-1.17` have the behaviour changes confirmed from the firmware diffs. `withoutCommands(profile, types)` derives a profile whose firmware lacks some commands.
-- **Mesh nodes.** Companions and repeaters relay with flood/direct routing, regions and loop detection. Repeaters also have the full remote-admin surface: ACL, login, status, telemetry, neighbours, owner info, anonymous requests, the CommonCLI command set and reboot. Sensors offer CayenneLPP telemetry and min/max/avg series.
+- **Mesh nodes.** Companions and repeaters relay with flood/direct routing, regions and loop detection. Repeaters also have the full remote-admin surface: ACL, login, status, telemetry, neighbours, owner info, anonymous requests, the CommonCLI command set and reboot. Sensors offer CayenneLPP telemetry and min/max/avg series. Telemetry subscriptions push changed readings to subscribers: sensors on every profile with `SUBSCRIBE` (fw-1.18 and fw-1.19), repeaters on fw-1.19.
 - **Scenarios.** Write them with a TypeScript builder or as YAML/JSON files, checked against a shipped JSON Schema.
 - **Ways to run it.** In-process, TCP and WebSocket transports; the `serve` CLI; Vitest fixtures and matchers; a Playwright fixture.
 
-Not yet: room servers, sensor alerts and telemetry pushes, repeater advert timers, `$private` regions, and GPS / OTA hardware commands. These reply `mock: not implemented: …` and record a warning. Design and plan: [docs/DESIGN.md](docs/DESIGN.md). Contributor conventions and the module map: [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md).
+Not yet: room servers, sensor alerts, repeater advert timers, `$private` regions, and GPS / OTA hardware commands. These reply `mock: not implemented: …` and record a warning. Design and plan: [docs/DESIGN.md](docs/DESIGN.md). Contributor conventions and the module map: [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md).
 
 ## Quick start
 
