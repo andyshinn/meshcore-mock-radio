@@ -38,6 +38,7 @@ export const FW_1_18_FEATURES: CompanionFeatures = Object.freeze({
   cliNumericRadioArgs: false,
   // fw: companion_radio-NodePrefs.h:105 (uint8_t getTxPower) vs fw-1.19: helpers-CompanionNodePrefs.h:145 (int8_t)
   cliSignedTxPower: false,
+  cliReplyMaxBytes: 160, // fw: helpers-BaseChatMesh.cpp:263 temp[166] vs fw-1.19: helpers-BaseChatMesh.cpp:274 temp[169]
 });
 
 /**

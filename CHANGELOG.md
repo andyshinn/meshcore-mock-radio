@@ -19,7 +19,8 @@ All notable changes to this project are documented here. The format follows
     a contact with a known path triggers the return-path retry (a direct PATH 3 s later); a 32-byte contact name is
     cut to 31 bytes. Companion CLI: float `tz.offset`, `get/set ble.name`, `get/set adc.multiplier`, the `gps …`
     family (answered as a board with no GPS), and 1.19-only "nan" rejection for `set af` / `set dutycycle` and signed
-    `get tx`.
+    `get tx`; remote CLI replies may be up to 162 bytes (160 before; a 163-byte reply does not fit a datagram and is
+    not sent). New `CompanionFeatures.cliReplyMaxBytes` switch.
   - Repeater: read-only password logins (`roPassword` option, `get/set ro.password`), with read-only and guest logins
     kept as unsaved shared logins that are evicted first and never change a saved entry; a client table full of
     admins refuses new logins; `SUBSCRIBE` / `UNSUBSCRIBE` requests with telemetry pushes when a watched value
