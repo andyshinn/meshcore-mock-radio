@@ -1,12 +1,14 @@
 /**
  * Codec coverage gate: every companion code the firmware defines has a codec in the dispatcher.
  *
- * Two sources are checked: the constants in src/constants/companion.ts, and the `#define`s in the vendored
- * firmware itself (fw: companion_radio-MyMesh.cpp:9-68 CMD_*, :75-104 RESP_CODE_*, :117-133 PUSH_CODE_*), so a
- * constant missing from companion.ts is caught too.
+ * Two sources are checked: the constants in src/constants/companion.ts, and the `#define`s of the firmware itself
+ * (fw: companion_radio-MyMesh.cpp:9-68 CMD_*, :75-104 RESP_CODE_*, :117-133 PUSH_CODE_*), so a constant missing
+ * from companion.ts is caught too. The defines come from tests/fixtures/firmware/companion-defines.json, extracted
+ * from the fetched firmware by scripts/gen-firmware-fixtures.ts (tests/meta/firmware-fixtures.test.ts keeps it current).
  */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import type { CompanionDefines } from '../../scripts/gen-firmware-fixtures.js';
 import {
   commandCodecs,
   commandTypeOf,
@@ -26,20 +28,14 @@ import { CMD, CMD_ALIASES, type CmdAlias, canonicalCmdName, ERR_CODE, PUSH, RESP
 const MISSING_COMMANDS: Record<string, string> = {};
 const MISSING_FRAMES: Record<string, string> = {};
 
-const FW = readFileSync(new URL('../../docs/firmware/companion_radio-MyMesh.cpp', import.meta.url), 'utf8');
-
-/** `#define <prefix><NAME> <value>` from the vendored firmware → { NAME: value }. */
-function fwDefines(prefix: RegExp): Record<string, number> {
-  const out: Record<string, number> = {};
-  const re = new RegExp(`^#define\\s+${prefix.source}(\\w+)\\s+(0x[0-9a-fA-F]+|\\d+)\\b`, 'gm');
-  for (const m of FW.matchAll(re)) out[m[1] as string] = Number(m[2]);
-  return out;
-}
-
-const FW_CMD = fwDefines(/CMD_/);
+/** `#define CMD_* / RESP_* / PUSH_CODE_*` of fw: companion_radio-MyMesh.cpp, prefixes stripped, in file order. */
+const FW: CompanionDefines = JSON.parse(
+  readFileSync(new URL('../fixtures/firmware/companion-defines.json', import.meta.url), 'utf8'),
+);
+const FW_CMD = FW.CMD;
 // RESP_ALLOWED_REPEAT_FREQ lacks the _CODE_ infix in firmware (fw: companion_radio-MyMesh.cpp:101).
-const FW_RESP = fwDefines(/RESP_(?:CODE_)?/);
-const FW_PUSH = fwDefines(/PUSH_CODE_/);
+const FW_RESP = FW.RESP;
+const FW_PUSH = FW.PUSH;
 
 describe('firmware ↔ constants', () => {
   it('parsed the firmware define blocks', () => {

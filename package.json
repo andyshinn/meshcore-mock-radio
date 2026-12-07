@@ -56,6 +56,8 @@
     "lint": "biome check",
     "format": "biome format --write .",
     "schema": "tsx scripts/gen-schema.ts",
+    "firmware:fetch": "bash scripts/fetch-firmware.sh",
+    "firmware:fixtures": "tsx scripts/gen-firmware-fixtures.ts",
     "pack:smoke": "bash scripts/pack-smoke.sh"
   },
   "packageManager": "pnpm@12.18.0",
