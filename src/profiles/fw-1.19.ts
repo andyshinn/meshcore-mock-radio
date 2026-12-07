@@ -33,6 +33,7 @@ export const FW_1_19_FEATURES: CompanionFeatures = Object.freeze({
   cliGpsCommands: true, // fw-1.19: companion_radio-MyMesh.cpp:2085-2088, helpers-CommonGpsPrefs.cpp:81-319
   cliNumericRadioArgs: true, // fw-1.19: helpers-CommonRadioPrefs.cpp:88, :106
   cliSignedTxPower: true, // fw-1.19: helpers-CommonRadioPrefs.cpp:153-155, helpers-CompanionNodePrefs.h:145
+  cliReplyMaxBytes: 163, // fw-1.19: helpers-BaseChatMesh.cpp:272-274 temp[169]
 });
 
 /*
@@ -44,9 +45,6 @@ export const FW_1_19_FEATURES: CompanionFeatures = Object.freeze({
  *   SEND_CHANNEL_TXT_MSG, now guards `len >= 7` (`channelTxtLengthGuard`).
  * - `_serial` null checks in `onContactOverwrite` / `onContactsFull` (fw-1.19: companion_radio-MyMesh.cpp:345, :353):
  *   the mock always has its serial interface.
- * - The CLI_COMMAND reply buffer grew 166 → 169 bytes (fw-1.19: helpers-BaseChatMesh.cpp:272-274): the 1.18 buffer
- *   already held every reply the companion CLI can produce (the longest are well under 160 bytes), so the mock's
- *   160-byte cap is never reached.
  * - `get/set buzzer` (PIN_BUZZER, fw-1.19: companion_radio-MyMesh.cpp:2121-2136) and `get/set ui.*` (DISPLAY_CLASS,
  *   fw-1.19: :2274-2387): build-flag gated like the ENABLE_WIFI_INTERFACE commands; the mock models a build without
  *   a buzzer or display, so they answer "Unknown command" as on such a build.

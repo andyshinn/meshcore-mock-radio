@@ -138,6 +138,14 @@ export interface CompanionFeatures {
    * so -9 dBm reads "> 247" (upstream companion-v1.18.0 src/helpers/CommonRadioPrefs.cpp:137-139). fw-1.17: as fw-1.18.
    */
   readonly cliSignedTxPower: boolean;
+  /**
+   * Longest reply text (incl. a reflected `XX|` prefix) the remote CLI_COMMAND reply buffer holds: `temp[169]` = header
+   * 5 + 163 + NUL (fw-1.19: helpers-BaseChatMesh.cpp:272-274) = 163. Only 162 fit a datagram (Mesh.cpp:488-490), so a
+   * 163-byte reply is refused by `createDatagram` and nothing is sent. fw-1.18: 160 (`temp[166]`,
+   * fw: helpers-BaseChatMesh.cpp:263). A longer reply overflows the firmware buffer; the mock cuts it to this length and
+   * warns. fw-1.17 has no companion CLI: set like fw-1.18.
+   */
+  readonly cliReplyMaxBytes: number;
 }
 
 // ---------------------------------------------------------------------------------------------

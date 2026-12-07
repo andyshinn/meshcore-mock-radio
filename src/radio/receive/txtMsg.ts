@@ -52,8 +52,6 @@ export function queueMessage(
   }
 }
 
-/** `char temp[166]` with the reply at `temp[5]` (fw: helpers-BaseChatMesh.cpp:263-265): at most 160 reply bytes. */
-const CLI_REPLY_MAX = 166 - 5 - 1;
 const enc = new TextEncoder();
 
 /**
@@ -84,7 +82,13 @@ function onCliCommand(
   } else {
     queueMessage(ctx, from, TXT_TYPE.CLI_COMMAND, inbound, senderTimestamp, textBytes); // fw: :545-547
   }
-  if (replyBytes.length > CLI_REPLY_MAX) replyBytes = replyBytes.subarray(0, CLI_REPLY_MAX);
+  // `temp[166]` / fw-1.19 `temp[169]` with the reply at `temp[5]` (fw: helpers-BaseChatMesh.cpp:263-265; fw-1.19:
+  // :272-276). A longer reply overflows the firmware buffer: the mock cuts it and warns.
+  const max = companionFeatures(ctx.profile).cliReplyMaxBytes;
+  if (replyBytes.length > max) {
+    ctx.warn(`CLI reply longer than ${max} bytes truncated`);
+    replyBytes = replyBytes.subarray(0, max);
+  }
   if (replyBytes.length === 0) return; // fw: helpers-BaseChatMesh.cpp:271-272
   let timestamp = ctx.rtc.nowUnique(); // fw: :273
   if (timestamp === senderTimestamp >>> 0) timestamp = (timestamp + 1) >>> 0; // fw: :274-277 workaround
@@ -92,7 +96,8 @@ function onCliCommand(
   new DataView(plain.buffer).setUint32(0, timestamp, true); // fw: :278
   plain[4] = TXT_TYPE.CLI_DATA << 2; // fw: :279
   plain.set(replyBytes, 5);
-  const pkt = createDatagram(PAYLOAD_TYPE.TXT_MSG, ctx.identity, from.publicKey, secret, plain); // fw: :281
+  // fw: :281 — refuses more than 162 text bytes (Mesh.cpp:488-490): a 163-byte fw-1.19 reply is not sent
+  const pkt = createDatagram(PAYLOAD_TYPE.TXT_MSG, ctx.identity, from.publicKey, secret, plain);
   if (!pkt) return;
   if (from.outPathLen === OUT_PATH_UNKNOWN) {
     ctx.transmit(pkt, { route: 'flood', delayMs: CLI_REPLY_DELAY_MILLIS }); // fw: :283-284

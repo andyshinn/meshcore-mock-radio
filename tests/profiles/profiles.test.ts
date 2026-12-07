@@ -188,6 +188,7 @@ describe('fw-1.18 (vendored v1.18.0)', () => {
       cliGpsCommands: false,
       cliNumericRadioArgs: false, // upstream companion-v1.18.0 src/helpers/CommonRadioPrefs.cpp:72, :90
       cliSignedTxPower: false, // fw: companion_radio-NodePrefs.h:105
+      cliReplyMaxBytes: 160, // fw: helpers-BaseChatMesh.cpp:263 temp[166]
     });
   });
 
@@ -296,6 +297,7 @@ describe('fw-1.17 (upstream companion-v1.17.1 / repeater-v1.17.1)', () => {
       cliGpsCommands: false,
       cliNumericRadioArgs: false,
       cliSignedTxPower: false,
+      cliReplyMaxBytes: 160,
     });
     const v117 = [
       'cliCommandTxtType',

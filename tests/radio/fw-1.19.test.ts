@@ -150,6 +150,47 @@ describe('inbound TXT_MSG text check (switch txtMsgUtf8Validation)', () => {
 });
 
 // ---------------------------------------------------------------------------------------------
+// cliReplyMaxBytes (fw-1.19: helpers-BaseChatMesh.cpp:272-274 temp[169]; fw: :263 temp[166])
+// ---------------------------------------------------------------------------------------------
+
+describe('remote CLI reply buffer (switch cliReplyMaxBytes)', () => {
+  /** `board` answers the manufacturer verbatim (fw-1.19: companion_radio-MyMesh.cpp:2221-2223). */
+  function boardReply(base: RadioProfile, manufacturerLen: number) {
+    const profile: RadioProfile = { ...base, id: `${base.id}-long-board`, manufacturer: 'M'.repeat(manufacturerLen) };
+    const h = makeTestContext({ profile });
+    const c = withAlice(h, { flags: CONTACT_FLAG.REMOTE_CLI });
+    receivers.peerData?.TXT_MSG?.(
+      h.ctx,
+      inbound(),
+      c,
+      h.ctx.sharedSecret(c),
+      plain(100, TXT_TYPE.CLI_COMMAND, enc.encode('board')),
+    );
+    const tx = h.transmits[0];
+    if (!tx) return { h, text: undefined };
+    const d = decodeDatagram(tx.packet.payload);
+    const p = macThenDecrypt(sharedSecret(alice, h.identity.publicKey), d.macAndData) as Uint8Array;
+    const end = p.indexOf(0, 5);
+    return { h, text: p.subarray(5, end < 0 ? p.length : end) };
+  }
+
+  it('fw-1.19: a 161- and a 162-byte reply are sent whole; 163 bytes do not fit a datagram, so nothing is sent (Mesh.cpp:488-490)', () => {
+    expect(boardReply(FW_1_19_PROFILE, 161).text).toHaveLength(161);
+    expect(boardReply(FW_1_19_PROFILE, 162).text).toHaveLength(162);
+    const r = boardReply(FW_1_19_PROFILE, 163);
+    expect(r.text).toBeUndefined();
+    expect(r.h.warnings).toEqual([]); // 163 bytes fit temp[169]: no overflow
+  });
+
+  it('fw-1.18: the reply is cut to the 160 bytes temp[166] holds (firmware overflows; the mock cuts and warns)', () => {
+    const r = boardReply(FW_1_18_PROFILE, 161);
+    expect(r.text).toHaveLength(160);
+    expect(r.h.warnings).toHaveLength(1);
+    expect(boardReply(FW_1_18_PROFILE, 160).h.warnings).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
 // ackReturnPathRetry (fw-1.19: helpers-BaseChatMesh.cpp:383-395)
 // ---------------------------------------------------------------------------------------------
 
