@@ -574,10 +574,14 @@ export class RepeaterNode extends BaseNode<RepeaterEvents, ClientInfo> {
     if (this.name !== this.syncedName) p.nodeName = this.name; // `node.name = …` set directly → prefs follow
     this.name = p.nodeName;
     this.syncedName = this.name;
-    // fw: helpers-CommonCLI.cpp:170-181 buildAdvertData — ADVERT_LOC_NONE (0) → no location; SHARE / PREFS →
-    // lat/lon. Deviation: firmware also encodes 0,0; the mock omits a 0,0 location (unset) so M2 adverts are unchanged.
-    this.location =
-      p.advertLocPolicy === 0 || (p.nodeLat === 0 && p.nodeLon === 0) ? undefined : { lat: p.nodeLat, lon: p.nodeLon };
+    // fw: helpers-CommonCLI.cpp:170-181 buildAdvertData — ADVERT_LOC_NONE (0) → no location; ADVERT_LOC_SHARE (1) →
+    // the SensorManager's `node_lat/lon`, which start at 0,0 (helpers-SensorManager.h:17) and only a LocationProvider
+    // moves (the mock has none), encoded with the flag even at 0,0 (helpers-AdvertDataHelpers.h:27-30);
+    // ADVERT_LOC_PREFS (2, the default) → the prefs lat/lon. Deviation (prefs only): firmware also encodes a 0,0 prefs
+    // location; the mock omits it (unset) so default adverts are unchanged.
+    if (p.advertLocPolicy === 0) this.location = undefined;
+    else if (p.advertLocPolicy === 1) this.location = { lat: 0, lon: 0 };
+    else this.location = p.nodeLat === 0 && p.nodeLon === 0 ? undefined : { lat: p.nodeLat, lon: p.nodeLon };
   }
 
   private airtimeMs(len: number): number {

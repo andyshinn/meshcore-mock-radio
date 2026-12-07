@@ -11,6 +11,8 @@ import { createIdentity } from '../../../src/crypto/identity.js';
 import { createDatagram } from '../../../src/mesh/builders.js';
 import { composeRequest } from '../../../src/mesh/index.js';
 import type { Packet } from '../../../src/packet/packet.js';
+import { decodeAdvert } from '../../../src/packet/payloads/advert.js';
+import { decodeAdvertData } from '../../../src/packet/payloads/advertData.js';
 import { createPrng } from '../../../src/util/prng.js';
 import { decodeLpp, LPP } from '../../../src/world/lpp.js';
 import { isFloodHopLimitExceeded } from '../../../src/world/nodes/repeater.js';
@@ -547,6 +549,25 @@ describe('advertLocCommands: get/set advert.loc (fw-1.19: helpers-CommonCLI.cpp:
     expect(h.rpt.cli('set advert.loc none')).toBe('OK');
     expect(h.rpt.cli('get advert.loc')).toBe('> none');
     expect(h.rpt.cli('set advert.loc bogus')).toBe('Error, invalid policy');
+  });
+
+  it('the self advert follows the policy: none → no location, prefs → the prefs lat/lon, share → the sensor manager location (0,0 on the mock board, flag set) (helpers-CommonCLI.cpp:170-181)', () => {
+    const h = setupRepeater({}, FW119);
+    h.rpt.cli('set lat 30');
+    h.rpt.cli('set lon -97');
+    const location = () => {
+      const built = h.rpt.buildAdvert();
+      if (!built) throw new Error('no advert');
+      const appData = decodeAdvert(built.packet.payload).appData;
+      return decodeAdvertData(appData).location;
+    };
+    expect(location()).toEqual({ latE6: 30_000_000, lonE6: -97_000_000 }); // default ADVERT_LOC_PREFS (fw-1.19: :1061)
+    h.rpt.cli('set advert.loc none');
+    expect(location()).toBeUndefined(); // fw: :171-173
+    h.rpt.cli('set advert.loc share');
+    // fw: :174-176 `_sensors->node_lat/lon`: SensorManager starts at 0,0 (helpers-SensorManager.h:17) and the mock has
+    // no LocationProvider to move it; AdvertDataBuilder(…, lat, lon) always sets the flag (helpers-AdvertDataHelpers.h:27-30)
+    expect(location()).toEqual({ latE6: 0, lonE6: 0 });
   });
 
   it('fw-1.18: unknown commands', () => {
