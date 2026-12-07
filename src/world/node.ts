@@ -51,6 +51,7 @@ export class NodeRtc {
   private anchorClockMs: number;
   private anchorRtcMs: number;
   private lastUnique = 0;
+  private readonly setListeners = new Set<(prevSecs: number) => void>();
   readonly skew: number;
 
   constructor(
@@ -91,10 +92,31 @@ export class NodeRtc {
     this.lastUnique = 0;
   }
 
-  /** `setCurrentTime(secs)`; keeps the skew. */
+  /** `setCurrentTime(secs)`; keeps the skew. Then calls the `onSet` listeners with the time it read before. */
   set(epochSecs: number): void {
+    const prevSecs = this.now();
     this.anchorClockMs = this.clock.now();
     this.anchorRtcMs = epochSecs * 1000;
+    for (const fn of [...this.setListeners]) fn(prevSecs);
+  }
+
+  /** Call `fn(prevSecs)` after every `set()` (timers waiting for an RTC time re-evaluate). Returns an unsubscribe. */
+  onSet(fn: (prevSecs: number) => void): () => void {
+    this.setListeners.add(fn);
+    return () => this.setListeners.delete(fn);
+  }
+
+  /**
+   * World-clock ms until this RTC reads `rtcMs` at its current rate (`1 + skew`): 0 when already reached, undefined
+   * when it never will (a frozen or backwards RTC, skew ≤ -1). Rounded up (at least 1 ms when not yet reached), so a
+   * timer with this delay fires at or after the RTC time — unless `set()` moves the RTC first.
+   */
+  worldDelayUntil(rtcMs: number): number | undefined {
+    const remaining = rtcMs - this.nowMs();
+    if (remaining <= 0) return 0;
+    const rate = 1 + this.skew;
+    if (!(rate > 0)) return undefined;
+    return Math.max(1, Math.ceil(remaining / rate));
   }
 
   /** RTC − world clock, in ms (positive = RTC ahead). */

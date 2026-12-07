@@ -9,7 +9,9 @@
  * Mock timing: firmware reads the sensors every SENSOR_READ_INTERVAL_SECS of RTC time from boot whether or not anyone
  * is subscribed. The read has no observable effect without a subscriber, so the mock only runs the 60 s timer while
  * an active subscription exists (keeping the boot-aligned grid of `last_read_time`), which keeps worlds without
- * subscribers free of periodic timers.
+ * subscribers free of periodic timers. The read and the expiry are RTC times: the timer waits the world time the RTC
+ * needs to get there (`NodeRtc.worldDelayUntil`, so a skewed RTC reads early or late), is not armed when a frozen RTC
+ * never gets there, and is re-evaluated when the RTC is set (`onTelemetryRtcSet`).
  */
 import { OUT_PATH_UNKNOWN, PAYLOAD_TYPE, PERM_ACL, TELEM_PERM } from '../../constants/packet.js';
 import { createDatagram } from '../../mesh/builders.js';
@@ -298,28 +300,58 @@ export function cancelTelemetryLoop(node: RepeaterNode): void {
 }
 
 /**
- * Make sure the 60 s read timer runs while a subscription is active (see the module note). The next read is due at
- * `lastReadTime + SENSOR_READ_INTERVAL_SECS` on the boot-aligned grid.
+ * `last_read_time` after the reads firmware made while nobody was subscribed (no observable effect): the last point of
+ * the 60 s grid at or before RTC `nowSecs` (shared with the sensor model).
  */
-export function scheduleTelemetryLoop(node: RepeaterNode): void {
+export function idleReadTime(lastReadTime: number, nowSecs: number, interval = SENSOR_READ_INTERVAL_SECS): number {
+  return nowSecs >= lastReadTime + interval
+    ? lastReadTime + Math.floor((nowSecs - lastReadTime) / interval) * interval
+    : lastReadTime;
+}
+
+/**
+ * Make sure the 60 s read timer runs while a subscription is active (see the module note). The next read is due at
+ * RTC `lastReadTime + SENSOR_READ_INTERVAL_SECS` on the boot-aligned grid; `catchUp: false` (after an RTC set) keeps a
+ * read that is already due instead of treating it as an idle one.
+ */
+export function scheduleTelemetryLoop(node: RepeaterNode, opts: { catchUp?: boolean } = {}): void {
   if (loops.has(node)) return;
   const ctx = node.context;
   const { state } = ctx;
   if (state.profile.subscribeRequests === false) return;
   const now = ctx.rtc.now();
   if (!state.acl.clients.some((c) => isActive(c, now))) return;
-  if (now >= state.lastReadTime + SENSOR_READ_INTERVAL_SECS) {
-    // reads with nobody subscribed had no effect: keep the grid they would have left
-    state.lastReadTime += Math.floor((now - state.lastReadTime) / SENSOR_READ_INTERVAL_SECS) * SENSOR_READ_INTERVAL_SECS;
-  }
-  const dueMs = (state.lastReadTime + SENSOR_READ_INTERVAL_SECS) * 1000;
-  const delay = Math.max(0, Math.ceil(dueMs - ctx.rtc.nowMs()));
+  // reads with nobody subscribed had no effect: keep the grid they would have left
+  if (opts.catchUp !== false) state.lastReadTime = idleReadTime(state.lastReadTime, now);
+  const delay = ctx.rtc.worldDelayUntil((state.lastReadTime + SENSOR_READ_INTERVAL_SECS) * 1000);
+  if (delay === undefined) return; // a frozen RTC never gets there; `onTelemetryRtcSet` re-evaluates
   const handle = ctx.timers.setTimeout(() => {
     loops.delete(node);
     telemetryLoopTick(ctx);
     scheduleTelemetryLoop(node);
   }, delay);
   loops.set(node, handle);
+}
+
+/**
+ * The RTC was set (`time`, `clock sync`, `clkreboot`, `rtc.set`): the reads before it moved the grid as usual; after it,
+ * firmware's next `loop()` reads at once when `curr >= last_read_time + 60` (fw-1.19: simple_repeater-MyMesh.cpp:1458-1459)
+ * — pushing to live subscribers, or with nobody subscribed just restarting the grid at `curr` (:1498). A backwards set
+ * waits for the RTC to catch up with `last_read_time + 60`.
+ */
+export function onTelemetryRtcSet(node: RepeaterNode, prevSecs: number): void {
+  const ctx = node.context;
+  const { state } = ctx;
+  if (state.profile.subscribeRequests === false) return;
+  cancelTelemetryLoop(node);
+  if (!loopsActive(ctx, prevSecs)) state.lastReadTime = idleReadTime(state.lastReadTime, prevSecs);
+  const now = ctx.rtc.now();
+  if (!loopsActive(ctx, now) && now >= state.lastReadTime + SENSOR_READ_INTERVAL_SECS) state.lastReadTime = now;
+  scheduleTelemetryLoop(node, { catchUp: false });
+}
+
+function loopsActive(ctx: RepeaterContext, nowSecs: number): boolean {
+  return ctx.state.acl.clients.some((c) => isActive(c, nowSecs));
 }
 
 /**
