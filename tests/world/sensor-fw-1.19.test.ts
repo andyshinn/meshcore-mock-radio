@@ -619,3 +619,43 @@ describe('default profile', () => {
     expect(sensor.acl.keepAdmins).toBe(true);
   });
 });
+
+describe('sensor password CLI via CommonCLI (fw: simple_sensor-SensorMesh.cpp:519; fw-1.19: :608)', () => {
+  it('fw-1.19: set ro.password then an on-air login with it is READ_ONLY (fw-1.19: helpers-CommonCLI.cpp:502-511)', async () => {
+    const { w, client, sensor } = setup(FW_1_19_PROFILE);
+    expect(sensor.cli('set ro.password reader')).toBe('OK');
+    expect(sensor.roPassword).toBe('reader');
+    expect(sensor.cli('get ro.password')).toBe('> reader');
+    client.login(sensor, 'reader', T0, 'direct');
+    await w.advance('2s');
+    expect(loginBytes(client.got[0])).toEqual([0, 0, 0, PERM_ACL.READ_ONLY]);
+    expect(sensor.cli('set ro.password')).toBe('OK'); // no value clears it
+    expect(sensor.roPassword).toBe('');
+  });
+
+  it('fw-1.19: the passwords must differ (helpers-CommonCLI.cpp:272-273, :495-497, :505-506)', () => {
+    const { sensor } = setup(FW_1_19_PROFILE, { guestPassword: 'visitor' });
+    expect(sensor.cli('password visitor')).toBe('Error, must differ from guest and ro passwords');
+    expect(sensor.cli('set ro.password password')).toBe('Error, must differ from admin and guest passwords');
+    expect(sensor.cli('set guest.password password')).toBe('Error, must differ from admin and ro passwords');
+    expect(sensor.cli('password secret')).toBe('password now: secret');
+    expect(sensor.password).toBe('secret');
+    expect(sensor.cli('set guest.password other')).toBe('OK');
+    expect(sensor.cli('get guest.password')).toBe('> other');
+  });
+
+  it('a password is cut to char[16] at the byte (StrHelper::strncpy)', () => {
+    const { sensor } = setup(FW_1_19_PROFILE);
+    expect(sensor.cli(`password ${'x'.repeat(20)}`)).toBe(`password now: ${'x'.repeat(15)}`);
+  });
+
+  it('fw-1.18: password / guest.password with no checks, no ro.password key (fw: helpers-CommonCLI.cpp:267-272, :513-516, :709-710)', () => {
+    const { sensor } = setup(FW_1_18_PROFILE);
+    expect(sensor.cli('set guest.password password')).toBe('OK');
+    expect(sensor.guestPassword).toBe('password');
+    expect(sensor.cli('get guest.password')).toBe('> password');
+    expect(sensor.cli('password password')).toBe('password now: password');
+    expect(sensor.cli('set ro.password reader')).toBe('mock: not implemented: set ro.password reader');
+    expect(sensor.roPassword).toBe('');
+  });
+});

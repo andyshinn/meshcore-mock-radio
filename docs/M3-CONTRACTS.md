@@ -728,7 +728,8 @@ your report, additive type changes listed.
 ## 9. Gaps (explicitly out of M3)
 
 RoomServerNode; sensor alerts (telemetry pushes to subscribers were added later: sensors on fw-1.18 and fw-1.19,
-repeaters on fw-1.19 — `SensorProfile.subscribeRequests`, `RepeaterProfile.subscribeRequests`); sensor CLI (replies `mock: not implemented`);
+repeaters on fw-1.19 — `SensorProfile.subscribeRequests`, `RepeaterProfile.subscribeRequests`); sensor CLI beyond `io` and the password commands (`password`, `get/set guest.password`, fw-1.19 `get/set ro.password`;
+the rest replies `mock: not implemented`);
 advert timers on repeaters (stored prefs only); `$private` regions / transport key store; `region load` / `region def`
 may be not-implemented; GPS / bridge / OTA / power-management hardware commands; companion keep-alive traffic (firmware
 has it disabled); the `DEFAULT_FLOOD_SCOPE_NAME` build flag that auto-creates a default region at boot (rpt:961-970);

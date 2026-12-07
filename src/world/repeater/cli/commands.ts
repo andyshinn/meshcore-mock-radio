@@ -39,6 +39,7 @@ import {
   u8,
   u32,
 } from './format.js';
+import { isSetRoPassword, setAdminPassword, setGuestPassword, setRoPassword } from './passwords.js';
 import { savePrefs } from './prefs.js';
 import { RADIO_PREFS_COMMANDS, type RadioPrefsBehaviour, runRadioPrefsCommand } from './radioPrefs.js';
 import { REGION_COMMANDS } from './region.js';
@@ -254,18 +255,10 @@ const TOP_COMMANDS: CliCommand[] = [
     'helpers-CommonCLI.cpp:267-272',
     starts('password '),
     (c, ctx) => {
-      const pw = fwStrncpyBytes(c.slice(9), 16); // :269 sizeof(password), a byte cut
-      const { prefs, profile } = ctx.state;
-      // fw-1.19: helpers-CommonCLI.cpp:273-275 must differ from the guest and (set) read-only passwords
-      if (
-        profile.readOnlyPassword !== false &&
-        (pw === prefs.guestPassword || (prefs.roPassword !== '' && pw === prefs.roPassword))
-      ) {
-        return 'Error, must differ from guest and ro passwords';
-      }
-      prefs.password = pw;
-      savePrefs(ctx.state);
-      return `password now: ${prefs.password}`; // :271-272
+      // :269 a byte cut to sizeof(password); fw-1.19: :272-273 must differ from the guest and (set) ro passwords
+      const r = setAdminPassword(ctx.state.prefs, c.slice(9), ctx.state.profile.readOnlyPassword !== false);
+      if (r.changed) savePrefs(ctx.state);
+      return r.reply; // :271-272
     },
     { destructive: true },
   ),
@@ -386,31 +379,19 @@ const SET_COMMANDS: CliCommand[] = [
     (c, ctx) => setAdvertLoc(ctx, c.slice(15)),
   ),
   set('guest.password', '513-516', (ctx, v) => {
-    const pw = fwStrncpyBytes(v, 16);
-    const { prefs, profile } = ctx.state;
     // fw-1.19: helpers-CommonCLI.cpp:495-497 a non-blank guest password must differ from the admin and ro passwords
-    if (profile.readOnlyPassword !== false && pw !== '' && (pw === prefs.password || pw === prefs.roPassword)) {
-      return 'Error, must differ from admin and ro passwords';
-    }
-    prefs.guestPassword = pw;
-    savePrefs(ctx.state);
-    return 'OK';
+    const r = setGuestPassword(ctx.state.prefs, v, ctx.state.profile.readOnlyPassword !== false);
+    if (r.changed) savePrefs(ctx.state);
+    return r.reply;
   }),
   entry(
     'set ro.password',
     'fw-1.19: helpers-CommonCLI.cpp:502-511',
-    // `memcmp(config, "ro.password", 11) == 0 && (config[11] == 0 || config[11] == ' ')`: no value clears it
-    (c, ctx) =>
-      ctx.state.profile.readOnlyPassword !== false && (c === 'set ro.password' || c.startsWith('set ro.password ')),
+    (c, ctx) => ctx.state.profile.readOnlyPassword !== false && isSetRoPassword(c),
     (c, ctx) => {
-      const pw = fwStrncpyBytes(c.slice(16), 16); // :504
-      const { prefs } = ctx.state;
-      if (pw !== '' && (pw === prefs.password || pw === prefs.guestPassword)) {
-        return 'Error, must differ from admin and guest passwords'; // :505-506
-      }
-      prefs.roPassword = pw; // :508 blank disables read-only logins
-      savePrefs(ctx.state);
-      return 'OK';
+      const r = setRoPassword(ctx.state.prefs, c.slice(16)); // no value clears it
+      if (r.changed) savePrefs(ctx.state);
+      return r.reply;
     },
   ),
   set(
