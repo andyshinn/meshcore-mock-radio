@@ -171,6 +171,15 @@ function regionKey(name: string): Uint8Array {
 }
 
 /**
+ * `getTransportKeysFor(r, &key, 1) > 0` for a subscription push (fw: simple_sensor-SensorMesh.cpp:1050-1051; fw-1.19:
+ * :1146-1147): a `$private` region loads its keys from the key store (fw-1.19: helpers-RegionMap.cpp:175-176), which the
+ * mock does not model, so it has none and the push is skipped; other names as `regionKey`.
+ */
+function pushRegionKey(name: string): Uint8Array | undefined {
+  return name.startsWith('$') ? undefined : regionKey(name);
+}
+
+/**
  * simple_sensor model. Behaviour (each branch cites firmware):
  * - `searchPeersByHash` over the ACL, ≤ `maxSearchResults` (fw: :567-575);
  * - `onAnonDataRecv` login only (fw: :538-565 + `handleLoginReq` :367-414); flood → PATH return, direct → RESPONSE
@@ -620,6 +629,7 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
         !(from.sharedLogin && hasGpsDelta(payload.subarray(8), minDeltasLen)) // fw-1.19: :293-294 no movement alerts
       ) {
         sub.scopeRegionId = SENSOR_DEFAULTS.defaultRegionId; // fw: :227
+        sub.scopeRegionName = region;
         sub.expiryTimestamp = (this.rtc.now() + timeoutSecs) >>> 0; // fw: :228
         sub.minDeltas = payload.slice(8, 8 + minDeltasLen); // fw: :229-230
         w.u16(timeoutSecs).u16(0).bytes(utf8.encode(region)); // fw: :232-235
@@ -828,11 +838,13 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
     for (const c of this.acl.clients) {
       const sub = c.sensor;
       if (c.permissions === 0 || !sub || sub.scopeRegionId === 0 || sub.minDeltas.length === 0) continue; // :1141
-      const name = this.defaultRegion; // :1142-1143 findById: only the default region is modelled
-      if (name === undefined || sub.scopeRegionId !== SENSOR_DEFAULTS.defaultRegionId) continue;
+      // :1142-1143 findById: the region named at subscription time; it is gone only when the sensor has no regions
+      const name = sub.scopeRegionName;
+      if (name === undefined || this.defaultRegion === undefined) continue;
       if (curr > sub.expiryTimestamp) continue; // :1144 subscription expired
       if (!telemHasChanged(sub, telemetry, { gpsMovement })) continue; // :1145
-      const key = regionKey(name); // :1146-1147 getTransportKeysFor
+      const key = pushRegionKey(name); // :1146-1147 getTransportKeysFor: no key → no push, not even direct
+      if (!key) continue;
       const lpp = c.sharedLogin ? copyTelemWithoutGps(telemetry) : telemetry; // :1152-1157
       const data = new ByteWriter(8 + lpp.length)
         .u32(sub.pushTag) // :1149

@@ -63,6 +63,11 @@ export interface SensorSubscription {
   expiryTimestamp: number;
   pushTag: number;
   scopeRegionId: number;
+  /**
+   * Sensor model only: the name of the region `scopeRegionId` stands for (the sensor models its regions by name — the
+   * default region at subscription time — so a later `defaultRegion` change does not move the subscription).
+   */
+  scopeRegionName?: string;
   /** LPP-encoded min deltas (≤ 14 bytes). */
   minDeltas: Uint8Array;
   /** LPP snapshot of the monitored values at the last push. */

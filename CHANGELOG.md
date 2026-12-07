@@ -145,7 +145,9 @@ All notable changes to this project are documented here. The format follows
 - Sensor nodes now push telemetry to subscribers on every profile that has `SUBSCRIBE` (fw-1.18 too): a read every
   60 s of node RTC time runs while a subscription is active and a changed value is sent as a RESPONSE with the
   subscription tag. Reads and expiry follow the node's RTC (a skewed RTC reads early or late, a frozen one never
-  reads again, and setting the RTC re-evaluates the next read), on repeaters too. Before,
+  reads again, and setting the RTC re-evaluates the next read), on repeaters too. A sensor push uses the transport
+  key of the region the subscription was made under (changing `defaultRegion` later does not move it), and a
+  `$private` region, whose keys the mock does not model, gets no pushes. Before,
   subscriptions were stored but never pushed.
 - The remote `CompanionNode`'s peer search uses the profile's `maxSearchResults` (8 on fw-1.17) instead of 24.
 - **`clock: 'vitest'` fixtures start fake time at a fixed instant**
