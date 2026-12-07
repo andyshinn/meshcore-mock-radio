@@ -3,7 +3,7 @@
  *
  * Every value was checked with `git -C …/MeshCore diff companion-v1.17.1 companion-v1.18.0` and
  * `… diff repeater-v1.17.1 repeater-v1.18.0` (docs/M3-CONTRACTS.md §6.2). Each difference cites both releases:
- * `fw:` = the vendored v1.18.0 copy (docs/firmware/), `upstream <path>:<line> @ <tag>` = the v1.17.1 source.
+ * `fw:` = the fetched v1.18.0 copy (docs/firmware/), `upstream <path>:<line> @ <tag>` = the v1.17.1 source.
  *
  * Unchanged between the two releases (so not switches): DEVICE_INFO / SELF_INFO layouts (fw:
  * companion_radio-MyMesh.cpp:1056-1075 vs upstream companion-v1.17.1 examples/companion_radio/MyMesh.cpp:1023-1042),

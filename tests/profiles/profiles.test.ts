@@ -161,7 +161,7 @@ describe('withoutCommands', () => {
   });
 });
 
-describe('fw-1.18 (vendored v1.18.0)', () => {
+describe('fw-1.18 (companion-v1.18.0)', () => {
   it('companion identity: FIRMWARE_VER_CODE 14, "v1.18.0", "15 Oct 2026" (fw: companion_radio-MyMesh.h:7, :10, :14)', () => {
     expect(FW_1_18_PROFILE).toMatchObject({ fwVerCode: 14, fwVersion: 'v1.18.0', buildDate: '15 Oct 2026' });
     expect(FW_1_18_PROFILE.commands).toBeUndefined(); // every codec command incl. RUN_CLI_COMMAND (fw: :68)
@@ -348,7 +348,7 @@ describe('fw-1.17 (upstream companion-v1.17.1 / repeater-v1.17.1)', () => {
   });
 });
 
-describe('fw-1.19 (vendored v1.19.0, docs/firmware/v1.19.0/)', () => {
+describe('fw-1.19 (companion-v1.19.0, docs/firmware/v1.19.0/)', () => {
   it('identity: FIRMWARE_VER_CODE 14 (unchanged), "v1.19.0", "3 Dec 2026" on companion, repeater and sensor', () => {
     expect(FW_1_19_PROFILE).toMatchObject({ id: 'fw-1.19', fwVerCode: 14, fwVersion: 'v1.19.0', buildDate: '3 Dec 2026' }); // fw-1.19: companion_radio-MyMesh.h:7, :10, :14
     expect(FW_1_19_REPEATER).toMatchObject({ fwVersion: 'v1.19.0', buildDate: '3 Dec 2026', fwLevel: 2 }); // fw-1.19: simple_repeater-MyMesh.h:70-76

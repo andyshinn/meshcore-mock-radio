@@ -5,13 +5,14 @@ Companion to [DESIGN.md](DESIGN.md). Every contributor (human or agent) follows 
 ## Firmware authority
 
 - Default target is **firmware v1.19.0** (`FIRMWARE_VER_CODE` 14, version string `"v1.19.0"`),
-  vendored under `docs/firmware/v1.19.0/` and cited as `fw-1.19: <file>:<line>`. The v1.18.0 copy stays in
-  `docs/firmware/` and keeps the plain `fw: <file>:<line>` cite (see PROVENANCE.md for why and for the
-  file-name mapping). Default profile `fw-1.19`, older profiles `fw-1.18` and `fw-1.17` (DESIGN.md §2, §10).
+  cited as `fw-1.19: <file>:<line>` against `docs/firmware/v1.19.0/`. v1.18.0 keeps the plain
+  `fw: <file>:<line>` cite against `docs/firmware/`. Neither tree is checked in: `pnpm firmware:fetch` downloads
+  both at their pinned commits and verifies them against `docs/firmware/SHA256SUMS` (see
+  [firmware/PROVENANCE.md](firmware/PROVENANCE.md) for the commits and the file-name mapping in `sources.tsv`). Default profile `fw-1.19`, older profiles `fw-1.18` and `fw-1.17` (DESIGN.md §2, §10).
 - A full upstream checkout (all tags) is at `/Users/andy/GitHub/meshcore-dev/MeshCore`
   for diffs against older tags (`companion-v1.17.1`, …). Use `git -C <path> show "<tag>:<file>"`.
 - Every byte layout, constant and reply string must be confirmed against firmware.
-  Cite it in a comment: `// fw: companion_radio-MyMesh.cpp:1061` (vendored file name + line).
+  Cite it in a comment: `// fw: companion_radio-MyMesh.cpp:1061` (local file name + line).
 - When firmware and DESIGN.md disagree, firmware wins; note the deviation in a comment.
 
 ## Independence (DESIGN §3)
@@ -39,6 +40,9 @@ Companion to [DESIGN.md](DESIGN.md). Every contributor (human or agent) follows 
 
 - Vitest, files under `tests/<area>/*.test.ts` mirroring `src/<area>/`.
 - Golden vectors hand-derived from firmware cite `file:line` in the test.
+- Tests never read `docs/firmware/` (it is not in git). Facts a test checks against firmware come from
+  `tests/fixtures/firmware/*.json`, derived by `scripts/gen-firmware-fixtures.ts` (`pnpm firmware:fixtures`); add the
+  extraction there, regenerate from a fetched tree, and commit the fixture.
 - Each module owner keeps `pnpm typecheck`, `pnpm lint` and their tests green before finishing.
 
 ## Module ownership map (who may edit what)

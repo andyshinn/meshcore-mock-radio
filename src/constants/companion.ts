@@ -1,7 +1,7 @@
 /**
  * Companion-protocol constants (client ⇄ companion radio frames).
  *
- * Authority: firmware companion-v1.18.0 (FIRMWARE_VER_CODE 14), vendored under docs/firmware/.
+ * Authority: firmware companion-v1.18.0 (FIRMWARE_VER_CODE 14), fetched into docs/firmware/ (docs/firmware/PROVENANCE.md).
  * Names mirror firmware with the `CMD_` / `RESP_CODE_` / `PUSH_CODE_` / `ERR_CODE_` prefix dropped.
  * Where meshcore-ts uses a different name for the same code, see {@link CMD_ALIASES}.
  *
@@ -257,7 +257,7 @@ export const APP_TARGET_VER_V3 = 3;
 // ---------------------------------------------------------------------------------------------
 
 export const COMPANION_LIMITS = {
-  /** Max companion frame length. Not vendored: upstream src/helpers/BaseSerialInterface.h:5 @ companion-v1.18.0 */
+  /** Max companion frame length. Not in the fetched set: upstream src/helpers/BaseSerialInterface.h:5 @ companion-v1.18.0 */
   MAX_FRAME_SIZE: 176,
   /** Source default; most companion builds set -D MAX_CONTACTS=350. fw: companion_radio-MyMesh.h:58 */
   MAX_CONTACTS: 100,

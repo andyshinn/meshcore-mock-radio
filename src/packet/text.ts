@@ -133,7 +133,7 @@ const isCont = (b: number | undefined) => b !== undefined && (b & 0xc0) === 0x80
 /**
  * Length of the longest valid UTF-8 prefix of NUL-terminated `text`, at most `maxBytes`.
  * Port of mesh::validUtf8PrefixLength (upstream src/helpers/UTF8Helpers.h, tag companion-v1.18.0;
- * not vendored — used by fw: helpers-AdvertDataHelpers.cpp:21).
+ * not in the fetched set — used by fw: helpers-AdvertDataHelpers.cpp:21).
  */
 export function validUtf8PrefixLength(text: Uint8Array, maxBytes: number): number {
   let offset = 0;

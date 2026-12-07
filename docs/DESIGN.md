@@ -198,8 +198,9 @@ trigger adverts), and a `handlers` override map.
 This model exists so CoreSense's repeater-admin panels (Login, Status,
 Neighbours, ACL, Owner, Path, CLI) can be tested end to end. Firmware authority:
 `examples/simple_repeater/MyMesh.cpp` and `src/helpers/CommonCLI.cpp`. CoreSense
-already vendors both under `docs/firmware/` with a PROVENANCE file. Vendor them the
-same way in the new repo, pinned to a tagged commit.
+already vendors both under `docs/firmware/` with a PROVENANCE file. This repo pins them
+to a tagged commit but does not check them in: `pnpm firmware:fetch` downloads them
+(docs/firmware/PROVENANCE.md).
 
 ### 5.1 State
 
@@ -486,7 +487,7 @@ Mirror meshcore-ts so both repos work the same way:
 ## 15. Milestones
 
 - **M0 — scaffold.** Repo, tooling, CI, pack smoke test, publish dry-run, empty
-  `createWorld`, vendored firmware + PROVENANCE.
+  `createWorld`, pinned firmware + PROVENANCE (now fetched on demand, not vendored).
 - **M1 — handshake.** Constants, companion codec, VirtualClock, in-process + TCP
   transports, Tier-1 handshake/contacts/channels/time. meshcore-ts session
   connects and lists contacts.
@@ -503,10 +504,10 @@ Mirror meshcore-ts so both repos work the same way:
 ## 16. References
 
 - MeshCore firmware: <https://github.com/meshcore-dev/MeshCore> — authority for
-  everything. Vendor `examples/companion_radio/MyMesh.cpp`,
+  everything. Pin `examples/companion_radio/MyMesh.cpp`,
   `examples/simple_repeater/MyMesh.cpp`, `src/helpers/CommonCLI.cpp`,
   `src/Mesh.cpp`, `src/Packet.*`, `src/Identity.cpp`, `src/Utils.cpp` at a
-  pinned tag. CoreSense's `docs/firmware/` has older copies and a PROVENANCE
+  tagged commit (fetched on demand: `pnpm firmware:fetch`). CoreSense's `docs/firmware/` has older copies and a PROVENANCE
   format to follow.
 - Companion protocol docs: <https://docs.meshcore.io/companion_protocol/>
 - meshcore-spec + test vectors: <https://github.com/swaits/meshcore-spec>

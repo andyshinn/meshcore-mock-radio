@@ -20,7 +20,7 @@ import type {
 
 /**
  * `RateLimiter(maximum, secs)` (upstream examples/simple_repeater/RateLimiter.h:5-21 @ repeater-v1.18.0; not
- * vendored): at most `maximum` allows per window of `secs` RTC seconds; the window restarts on the first call after
+ * in the fetched set): at most `maximum` allows per window of `secs` RTC seconds; the window restarts on the first call after
  * it expired.
  */
 export class RateLimiter {

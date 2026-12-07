@@ -91,7 +91,7 @@ export interface CliInvocation {
 
 /**
  * Radio prefs reachable through `CommonRadioPrefs::handleCommand` (upstream src/helpers/CommonRadioPrefs.cpp:30-232
- * @ repeater-v1.18.0; not vendored). Both the repeater CLI (over `RepeaterPrefs`) and the companion's own CLI
+ * @ repeater-v1.18.0; not in the fetched set). Both the repeater CLI (over `RepeaterPrefs`) and the companion's own CLI
  * (RUN_CLI_COMMAND / remote CLI, over `RadioPrefs`) implement this target.
  */
 export interface RadioPrefsTarget {

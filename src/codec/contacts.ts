@@ -3,7 +3,7 @@
  * export/import/share contact, advert paths, message-queue frames and raw data.
  *
  * Authority: firmware companion-v1.18.0 (FIRMWARE_VER_CODE 14). Every layout below cites
- * `docs/firmware/companion_radio-MyMesh.cpp` unless another vendored file is named. The dispatcher
+ * `docs/firmware/companion_radio-MyMesh.cpp` unless another firmware file is named. The dispatcher
  * owns the leading code byte; codecs here start at byte 1 (see `src/codec/types.ts`).
  *
  * Unit conventions for typed frames:

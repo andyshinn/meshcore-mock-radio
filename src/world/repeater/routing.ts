@@ -1,6 +1,6 @@
 /**
  * Reply routing policy shared by servers (upstream src/helpers/RoutingPolicy.h:26-75 @ repeater-v1.18.0; not
- * vendored — simple_repeater-MyMesh.cpp includes it at simple_repeater-MyMesh.h:39).
+ * in the fetched set — simple_repeater-MyMesh.cpp includes it at simple_repeater-MyMesh.h:39).
  *
  * IMPLEMENTED by the architect (pure functions). Owner after hand-off: repeater-core.
  */

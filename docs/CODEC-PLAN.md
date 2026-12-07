@@ -2,7 +2,7 @@
 
 Every companion-protocol frame in firmware **companion-v1.18.0** (FIRMWARE_VER_CODE 14), the byte layout
 of its body, the firmware line it comes from, and the **one** feature file that owns its codec.
-All line numbers refer to `docs/firmware/companion_radio-MyMesh.cpp` unless another file is named.
+All line numbers refer to `docs/firmware/companion_radio-MyMesh.cpp` (v1.18.0, fetched by `pnpm firmware:fetch`) unless another file is named.
 
 Contract: `src/codec/types.ts` (`CommandCodec`, `FrameCodec`, `CodecContext`) and `src/codec/errors.ts`
 (`CodecError`). Constants: `src/constants/companion.ts` (`CMD`, `RESP`, `PUSH`, `ERR_CODE`, …) and
