@@ -7,7 +7,8 @@
  * fw-1.19 additions (profile switches, fw-1.19: companion_radio-MyMesh.cpp:2070-2390): the CommonGpsPrefs `gps …`
  * family answered as a build without a location provider (`cliGpsCommands`), `get/set ble.name` (`cliBleName`),
  * `get/set adc.multiplier` on a board without an adjustable ADC (`cliAdcMultiplier`) and a float `tz.offset`
- * (`cliTzOffsetFloat`).
+ * (`cliTzOffsetFloat`); in CommonRadioPrefs the "nan" guard on `set af` / `set dutycycle` (`cliNumericRadioArgs`) and a
+ * signed `get tx` (`cliSignedTxPower`).
  *
  * Not modelled: `board.handleCommand` (variant hook; the base board handles nothing), the build-flag gated commands
  * — ENABLE_WIFI_INTERFACE `wifi.*`, PIN_BUZZER `get/set buzzer`, DISPLAY_CLASS `get/set ui.*` (fw-1.19), GPS_GUARD
@@ -316,10 +317,14 @@ export function runCompanionCli(
   const prefix = dec.decode(prefixBytes);
 
   // fw: :2089-2092 — radio prefs (CommonRadioPrefs::handleCommand)
-  const radioReply = handleRadioPrefsCommand(command, radioPrefsTarget(ctx.state), senderTimestamp);
+  const features = companionFeatures(ctx.profile);
+  // fw-1.19 CommonRadioPrefs changes, per the companion's own switches (`cliNumericRadioArgs`, `cliSignedTxPower`).
+  const radioReply = handleRadioPrefsCommand(command, radioPrefsTarget(ctx.state), senderTimestamp, {
+    numericRadioArgs: features.cliNumericRadioArgs,
+    signedTxPower: features.cliSignedTxPower,
+  });
   if (radioReply !== undefined) return done(radioReply);
 
-  const features = companionFeatures(ctx.profile);
   if (features.cliGpsCommands) {
     // fw-1.19: companion_radio-MyMesh.cpp:2085-2088 — CommonGpsPrefs, before the board hook
     const gpsReply = gpsCommand(command);

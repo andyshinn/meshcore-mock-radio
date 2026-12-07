@@ -122,6 +122,22 @@ export interface CompanionFeatures {
    * "Unknown command" (fw: companion_radio-MyMesh.cpp:2089-2098 goes from radio prefs to the board hook).
    */
   readonly cliGpsCommands: boolean;
+  /**
+   * Companion CLI `set af` / `set dutycycle` refuse a value that does not start (after spaces and a sign) with a digit
+   * or '.', e.g. "nan" / "inf" (`looksLikeANumber`, fw-1.19: helpers-CommonRadioPrefs.cpp:14-18, :88, :106; reached
+   * through fw-1.19: companion_radio-MyMesh.cpp:2080). fw-1.18: false — the companion runs the same CommonRadioPrefs
+   * (fw: companion_radio-MyMesh.cpp:2089, companion_radio-NodePrefs.h:222) without the guard, so "nan" passes the range
+   * checks (upstream companion-v1.18.0 src/helpers/CommonRadioPrefs.cpp:69-72, :88-90). Kept apart from the
+   * repeater's `numericRadioArgs` because the companion and repeater sections can come from different releases.
+   * fw-1.17 has no companion CLI: set like fw-1.18.
+   */
+  readonly cliNumericRadioArgs: boolean;
+  /**
+   * Companion CLI `get tx` prints the int8 tx power signed (fw-1.19: helpers-CommonRadioPrefs.cpp:153-155,
+   * helpers-CompanionNodePrefs.h:145). fw-1.18: false — `uint8_t getTxPower()` (fw: companion_radio-NodePrefs.h:105),
+   * so -9 dBm reads "> 247" (upstream companion-v1.18.0 src/helpers/CommonRadioPrefs.cpp:137-139). fw-1.17: as fw-1.18.
+   */
+  readonly cliSignedTxPower: boolean;
 }
 
 // ---------------------------------------------------------------------------------------------
