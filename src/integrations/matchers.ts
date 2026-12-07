@@ -1,10 +1,10 @@
 /**
  * Runner-agnostic bodies of the `/vitest` matchers (DESIGN §12a, docs/M3-CONTRACTS.md §7.4):
- * `toHaveReceivedCommand`, `toHavePushed`, `toHaveSentOnAir`. Each is a synchronous check over what was already
+ * `toHaveReceivedCommand`, `toHavePushed`, `toHaveResponded`, `toHaveSentOnAir`. Each is a synchronous check over what was already
  * logged (`radio.frames`, or only the frames after a `radio.frameLog.mark()` with `since`; `world.onAir`) and returns `{ pass, message }` in the shape Jest / Vitest custom matchers
  * use; `message()` is worded for the direction that failed (`isNot`). No test-runner import here.
  */
-import { CMD, canonicalCmdName, PUSH } from '../constants/companion.js';
+import { CMD, canonicalCmdName, PUSH, RESP } from '../constants/companion.js';
 import { PAYLOAD_TYPE } from '../constants/packet.js';
 import type { FrameLogEntry } from '../radio/types.js';
 import { matchesPartial } from '../testing/expect.js';
@@ -29,7 +29,7 @@ export interface FrameLogHolder {
   readonly frameLog?: { readonly lastMark?: FrameLogMark | undefined; readonly marks?: readonly FrameLogMark[] };
 }
 
-/** Options of `toHaveReceivedCommand` / `toHavePushed`. */
+/** Options of `toHaveReceivedCommand` / `toHavePushed` / `toHaveResponded`. */
 export interface LogMatcherOptions {
   /**
    * Which frames to check: `'start'` (default) the whole log; `'mark'` only frames after the radio's latest
@@ -219,6 +219,7 @@ function check<T>(c: LogCheck<T>): MatcherOutcome {
 
 const isCommand = (e: FrameLogEntry) => e.dir === 'in' && e.kind === 'command' && e.frame !== undefined;
 const isPush = (e: FrameLogEntry) => e.dir === 'out' && e.kind === 'push' && e.frame !== undefined;
+const isResponse = (e: FrameLogEntry) => e.dir === 'out' && e.kind === 'response' && e.frame !== undefined;
 
 /**
  * `expect(radio).toHaveReceivedCommand(name, match?, opts?)`: some logged inbound command of that (alias-resolved)
@@ -286,6 +287,39 @@ export function toHavePushed(
     others: () => `Pushes sent${win.clause}: ${countTypes(pushes.map((e) => e.type))}`,
     window: win.clause,
     skipped: win.before.filter((e) => isPush(e) && e.type === name).length,
+    isNot,
+  });
+}
+
+/**
+ * `expect(radio).toHaveResponded(name, match?, opts?)`: some logged response frame (code < 0x80) of that name, in the
+ * part of the log `opts.since` selects.
+ */
+export function toHaveResponded(
+  received: unknown,
+  name: string,
+  match: unknown,
+  isNot = false,
+  opts?: LogMatcherOptions,
+): MatcherOutcome {
+  const radio = asRadio(received, 'toHaveResponded');
+  if (!Object.hasOwn(RESP, name)) {
+    throw new TypeError(`toHaveResponded: "${name}" is not a response (expected one of ${Object.keys(RESP).join(', ')})`);
+  }
+  rejectOptionsAsMatch(match, opts, 'toHaveResponded');
+  const win = logWindow(radio, opts, 'toHaveResponded');
+  const responses = win.entries.filter(isResponse);
+  return check({
+    candidates: responses.filter((e) => e.type === name),
+    match,
+    value: (e) => e.frame,
+    format: formatFrameLogEntry,
+    subject: radioLabel(radio),
+    verb: `have responded ${name}`,
+    noun: `${name} responses`,
+    others: () => `Responses sent${win.clause}: ${countTypes(responses.map((e) => e.type))}`,
+    window: win.clause,
+    skipped: win.before.filter((e) => isResponse(e) && e.type === name).length,
     isNot,
   });
 }
