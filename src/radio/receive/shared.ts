@@ -10,6 +10,7 @@ import { createAck, createMultiAck, createPathReturn } from '../../mesh/index.js
 import type { Packet } from '../../packet/packet.js';
 import { packetPathLen } from '../../packet/packet.js';
 import { currentBytes } from '../../packet/text.js';
+import { companionFeatures } from '../../profiles/index.js';
 import { bytesEqual, hasPrefix } from '../../util/bytes.js';
 import type { RadioCoreContext } from '../context.js';
 import { RadioState } from '../state.js';
@@ -75,10 +76,24 @@ export function framePathLen(packet: Packet, isFlood: boolean): number {
 // Contacts table (BaseChatMesh)
 // ---------------------------------------------------------------------------------------------
 
+/** `ContactInfo::isEmptySlot` (fw-1.19: helpers-ContactInfo.h:34-39): the pub_key is all zero. */
+export function isEmptyContactSlot(c: ContactEntry): boolean {
+  return c.publicKey.every((b) => b === 0);
+}
+
+/**
+ * Whether BaseChatMesh's contact scans skip empty slots: profile switch `skipEmptyContactSlots` (fw-1.19:
+ * helpers-BaseChatMesh.cpp:132, :212, :895, :913; fw-1.18 has no such test).
+ */
+export function skipsEmptyContactSlots(state: RadioState): boolean {
+  return companionFeatures(state.profile).skipEmptyContactSlots;
+}
+
 /**
  * `lookupContactByPubKey(key, prefixLen)` (fw: helpers-BaseChatMesh.cpp:874-880). Firmware scans the whole
  * `contacts[]` table, whose first MAX_ANON_CONTACTS slots are the reserved anon slots (fw: helpers-BaseChatMesh.h:97-100),
- * so an all-zero key or prefix matches the first free (all-zero) slot.
+ * so on fw-1.18 an all-zero key or prefix matches the first free (all-zero) slot. fw-1.19 skips every all-zero-key
+ * entry (`skipEmptyContactSlots`, fw-1.19: helpers-BaseChatMesh.cpp:895), so such a key or prefix is never found.
  */
 export function lookupContact(
   state: RadioState,
@@ -86,12 +101,16 @@ export function lookupContact(
   prefixLen: number = PUB_KEY_SIZE,
 ): ContactEntry | undefined {
   const prefix = key.subarray(0, prefixLen);
-  return state.contactTable.find((c) => hasPrefix(c.publicKey, prefix));
+  const skipEmpty = skipsEmptyContactSlots(state);
+  return state.contactTable.find((c) => !(skipEmpty && isEmptyContactSlot(c)) && hasPrefix(c.publicKey, prefix));
 }
 
-/** `removeContact` (fw: helpers-BaseChatMesh.cpp:892-906): match by full key, anon slots included; see `RadioState.removeContact`. */
+/**
+ * `removeContact` (fw: helpers-BaseChatMesh.cpp:892-906): match by full key, anon slots included; see
+ * `RadioState.removeContact`. fw-1.19 skips all-zero-key entries (fw-1.19: helpers-BaseChatMesh.cpp:913).
+ */
 export function removeContactEntry(state: RadioState, entry: ContactEntry): boolean {
-  return state.removeContact(entry);
+  return state.removeContact(entry, skipsEmptyContactSlots(state));
 }
 
 /**

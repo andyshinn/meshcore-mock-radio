@@ -10,7 +10,7 @@ import { PAYLOAD_TYPE, ROUTE_TYPE, TXT_TYPE } from '../../src/constants/packet.j
 import { createIdentity, createIdentityFromSeed, type Identity } from '../../src/crypto/identity.js';
 import { createGroupDatagram } from '../../src/mesh/index.js';
 import { encodePacket } from '../../src/packet/packet.js';
-import { FW_1_18_PROFILE, type RadioProfile } from '../../src/profiles/index.js';
+import { FW_1_18_PROFILE, FW_1_19_PROFILE, type RadioProfile } from '../../src/profiles/index.js';
 import { groupMessagePlaintext } from '../../src/radio/handlers/messaging.js';
 import type { MockRadio } from '../../src/radio/radio.js';
 import { RadioState } from '../../src/radio/state.js';
@@ -382,3 +382,96 @@ describe('createWorld({ profile: "fw-1.17" }) end to end', () => {
     expect((await c18.send(frame(165))).map(toHex)).toEqual([toHex(Uint8Array.of(RESP.OK))]);
   });
 });
+
+describe('fw-1.19 companion changes on the wire (fw-1.18 keeps the old behaviour)', () => {
+  it('SEND_CHANNEL_TXT_MSG shorter than 7 bytes: fw-1.19 → ERR UNSUPPORTED_CMD (fw-1.19: companion_radio-MyMesh.cpp:1167, :2052-2054); fw-1.18 sends it (fw: :1178)', async () => {
+    const short = Uint8Array.of(CMD.SEND_CHANNEL_TXT_MSG, 0, 0);
+    const full = Uint8Array.of(CMD.SEND_CHANNEL_TXT_MSG, 0, 0, 1, 0, 0, 0); // 7 bytes, empty text
+    const c = setup(undefined);
+    expect((await c.send(short)).map(toHex)).toEqual([errFrame(ERR_CODE.UNSUPPORTED_CMD)]);
+    expect((await c.send(full)).map(toHex)).toEqual([toHex(Uint8Array.of(RESP.OK))]);
+    await world?.stop();
+    const o = setup('fw-1.18');
+    expect((await o.send(short)).map(toHex)).toEqual([toHex(Uint8Array.of(RESP.OK))]);
+  });
+
+  it('a 1-byte GET_CONTACT_BY_KEY / REMOVE_CONTACT (zero key) → ERR NOT_FOUND: empty slots are skipped (fw-1.19: helpers-BaseChatMesh.cpp:895, :913)', async () => {
+    const c = setup(undefined);
+    expect((await c.send(Uint8Array.of(CMD.GET_CONTACT_BY_KEY))).map(toHex)).toEqual([errFrame(ERR_CODE.NOT_FOUND)]);
+    expect((await c.send(Uint8Array.of(CMD.REMOVE_CONTACT))).map(toHex)).toEqual([errFrame(ERR_CODE.NOT_FOUND)]);
+  });
+
+  it('hash 0x00: fw-1.19 skips the 8 empty anon slots, so even an 8-result cap reaches the real contact (fw-1.19: helpers-BaseChatMesh.cpp:212)', async () => {
+    const capped = (p: RadioProfile): RadioProfile => ({
+      ...p,
+      id: `${p.id}-cap8`,
+      features: { ...p.features, maxSearchResults: 8 },
+    });
+    async function dm(profile: RadioProfile): Promise<string[]> {
+      const c = setup(profile);
+      const w = world as World;
+      const zed = w.companion({ name: 'Zed', identity: hashZeroIdentity() });
+      w.link(c.radio, zed, { snr: 8, rssi: -80 });
+      c.radio.knows(zed);
+      zed.knows(c.radio);
+      zed.dm(c.radio, 'zero');
+      await w.clock.advance('5s');
+      await c.send({ type: 'SYNC_NEXT_MESSAGE' });
+      const out = c
+        .decoded()
+        .flatMap((f) => (f.type === 'CONTACT_MSG_RECV_V3' || f.type === 'CONTACT_MSG_RECV' ? [f.text] : []));
+      await world?.stop();
+      world = undefined;
+      return out;
+    }
+    expect(await dm(capped(FW_1_19_PROFILE))).toEqual(['zero']);
+    expect(await dm(capped(FW_1_18_PROFILE))).toEqual([]);
+  });
+
+  it('a flooded ACK for a direct DM → the radio re-sends its path, direct, 3 s later (fw-1.19: helpers-BaseChatMesh.cpp:388-393); fw-1.18 does not', async () => {
+    async function run(profile: string | undefined): Promise<string[]> {
+      const c = setup(profile);
+      const w = world as World;
+      const alice = w.companion({ name: 'Alice' });
+      w.link(c.radio, alice, { snr: 8, rssi: -80 });
+      c.radio.knows(alice);
+      alice.knows(c.radio); // Alice has no path back: she floods her ACK (sendAckTo, fw: helpers-BaseChatMesh.cpp:44-46)
+      const entry = c.radio.state.findContact(alice.publicKey) as ContactEntryLike;
+      entry.outPathLen = 0; // the radio has a (zero-hop) direct path to Alice
+      entry.outPath = new Uint8Array(0);
+      await c.send({
+        type: 'SEND_TXT_MSG',
+        txtType: 0,
+        attempt: 0,
+        timestamp: 1,
+        pubKeyPrefix: alice.publicKey.slice(0, 6),
+        text: 'hi',
+      });
+      await w.clock.advance('10s');
+      expect(c.decoded().map((f) => f.type)).toContain('SEND_CONFIRMED');
+      const out = w.onAir.map((e) => `${e.from}:${e.payloadType}:${e.routeType}`);
+      await world?.stop();
+      world = undefined;
+      return out;
+    }
+    expect(await run(undefined)).toEqual(['radio:TXT_MSG:DIRECT', 'alice:ACK:FLOOD', 'radio:PATH:DIRECT']);
+    expect(await run('fw-1.18')).toEqual(['radio:TXT_MSG:DIRECT', 'alice:ACK:FLOOD']);
+  });
+
+  it('RUN_CLI_COMMAND "get tz.offset": fw-1.19 "> 0.0" (float, fw-1.19: companion_radio-MyMesh.cpp:2258-2262), fw-1.18 "> 0"', async () => {
+    const c = setup(undefined);
+    await c.send({ type: 'RUN_CLI_COMMAND', command: 'get tz.offset' });
+    await c.send({ type: 'RUN_CLI_COMMAND', command: 'gps' });
+    expect(c.decoded().flatMap((f) => (f.type === 'CLI_REPLY' ? [f.reply] : []))).toEqual([
+      '> 0.0',
+      'Error, gps provider not found',
+    ]);
+    await world?.stop();
+    const o = setup('fw-1.18');
+    await o.send({ type: 'RUN_CLI_COMMAND', command: 'get tz.offset' });
+    await o.send({ type: 'RUN_CLI_COMMAND', command: 'gps' });
+    expect(o.decoded().flatMap((f) => (f.type === 'CLI_REPLY' ? [f.reply] : []))).toEqual(['> 0', 'Unknown command']);
+  });
+});
+
+type ContactEntryLike = { outPathLen: number; outPath: Uint8Array };

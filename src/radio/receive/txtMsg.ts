@@ -19,6 +19,7 @@ import { runCompanionCli } from '../cli.js';
 import type { RadioCoreContext } from '../context.js';
 import type { ContactEntry, RadioReceivers } from '../types.js';
 import { CLI_REPLY_DELAY_MILLIS, markConnectionActive, readU32, sendAckTo, TXT_ACK_DELAY } from './shared.js';
+import { isValidUtf8TextAndPadding } from './utf8.js';
 
 /**
  * `MyMesh::queueMessage` (fw: companion_radio-MyMesh.cpp:440-479): CONTACT_MSG_RECV_V3 when the client announced
@@ -106,7 +107,10 @@ function onCliCommand(
   }
 }
 
-/** The plaintext `len > 5` guard and branches of fw: helpers-BaseChatMesh.cpp:231-310. */
+/**
+ * The plaintext `len > 5` guard and branches of fw: helpers-BaseChatMesh.cpp:231-310, with the fw-1.19 text check
+ * (`txtMsgUtf8Validation`, fw-1.19: helpers-BaseChatMesh.cpp:246-249) in front of them.
+ */
 function onTxtMsg(
   ctx: RadioCoreContext,
   inbound: InboundPacket,
@@ -119,6 +123,14 @@ function onTxtMsg(
   const flags = (data[4] as number) >> 2; // fw: :234
   const packet = inbound.packet;
   const flood = isRouteFlood(packet.routeType);
+
+  if (companionFeatures(ctx.profile).txtMsgUtf8Validation) {
+    // fw-1.19: helpers-BaseChatMesh.cpp:246-249 — the text (after the 4-byte sender prefix for SIGNED_PLAIN) up to the
+    // end of the decrypted block must be valid UTF-8 + zero padding, else the message is dropped before any branch:
+    // no push, no ACK, no CLI handling. fw-1.18 has no check (fw: :236-239).
+    const textOfs = flags === TXT_TYPE.SIGNED_PLAIN ? 9 : 5;
+    if (data.length < textOfs || !isValidUtf8TextAndPadding(data.subarray(textOfs))) return;
+  }
 
   if (flags === TXT_TYPE.PLAIN) {
     from.lastmod = ctx.rtc.now(); // fw: :240

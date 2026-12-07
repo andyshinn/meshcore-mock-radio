@@ -93,9 +93,11 @@ export const handlers: HandlerMap = {
    * fw: companion_radio-MyMesh.cpp:1178-1197. txt_type must be PLAIN (else ERR UNSUPPORTED_CMD); any index below
    * MAX_GROUP_CHANNELS is accepted — an unconfigured slot sends with its all-zero key, like firmware's getChannel;
    * a bad index → ERR NOT_FOUND. Text is sent as `"<node_name>: <text>"`, flooded with `sendFloodScoped(channel)`.
+   * fw-1.19 (`channelTxtLengthGuard`): a frame shorter than 7 bytes falls through to the final else → ERR
+   * UNSUPPORTED_CMD (fw-1.19: companion_radio-MyMesh.cpp:1167, :2052-2054); fw-1.18 sends it with an empty text.
    */
   SEND_CHANNEL_TXT_MSG: (cmd, ctx) => {
-    if (cmd.txtType !== TXT_TYPE.PLAIN) {
+    if (cmd.txtType !== TXT_TYPE.PLAIN || (cmd.shortFrame && companionFeatures(ctx.profile).channelTxtLengthGuard)) {
       ctx.err(ERR_CODE.UNSUPPORTED_CMD); // fw: :1187-1188
       return;
     }

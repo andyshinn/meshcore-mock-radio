@@ -198,7 +198,11 @@ export interface SendTxtMsgCommand {
   textBytes?: Uint8Array;
 }
 
-/** CMD_SEND_CHANNEL_TXT_MSG (3). No length guard. fw: companion_radio-MyMesh.cpp:1178-1197 */
+/**
+ * CMD_SEND_CHANNEL_TXT_MSG (3). fw-1.18 has no length guard (fw: companion_radio-MyMesh.cpp:1178-1197); fw-1.19 needs
+ * `len >= 7` (fw-1.19: companion_radio-MyMesh.cpp:1167). The codec decodes both: a short frame is zero-filled and
+ * flagged `shortFrame`, and the radio applies the profile's `channelTxtLengthGuard`.
+ */
 export interface SendChannelTxtMsgCommand {
   type: 'SEND_CHANNEL_TXT_MSG';
   /** Must be TXT_TYPE.PLAIN; anything else → ERR UNSUPPORTED_CMD (fw: companion_radio-MyMesh.cpp:1187-1188). */
@@ -213,6 +217,12 @@ export interface SendChannelTxtMsgCommand {
    * through `text`; encode writes it instead of `text`.
    */
   textBytes?: Uint8Array;
+  /**
+   * Decode only: the frame was shorter than the 7 header bytes (code, txt_type, channel_idx, timestamp), so the missing
+   * header bytes were zero-filled and `text` is empty. fw-1.19 answers such a frame ERR UNSUPPORTED_CMD
+   * (fw-1.19: companion_radio-MyMesh.cpp:1167, :2052-2054). Ignored by encode.
+   */
+  shortFrame?: boolean;
 }
 
 /** CMD_GET_CONTACTS (4). fw: companion_radio-MyMesh.cpp:1238-1258 */
@@ -401,7 +411,9 @@ export const sendChannelTxtMsgCodec = commandCodec<SendChannelTxtMsgCommand>({
   code: CMD.SEND_CHANNEL_TXT_MSG,
   type: 'SEND_CHANNEL_TXT_MSG',
   decode(r) {
-    // No length guard (fw: companion_radio-MyMesh.cpp:1178): zero-fill the 6 fixed header bytes.
+    // No length guard in fw-1.18 (fw: companion_radio-MyMesh.cpp:1178): zero-fill the 6 fixed header bytes and flag
+    // the short frame for the fw-1.19 `len >= 7` guard (fw-1.19: companion_radio-MyMesh.cpp:1167).
+    const shortFrame = r.remaining < 6;
     const z = zeroFilled(r, 6);
     const txtType = z.u8(); // fw: companion_radio-MyMesh.cpp:1180
     const channelIdx = z.u8(); // fw: companion_radio-MyMesh.cpp:1181
@@ -410,7 +422,7 @@ export const sendChannelTxtMsgCodec = commandCodec<SendChannelTxtMsgCommand>({
       throw CodecError.unsupported(`SEND_CHANNEL_TXT_MSG: txt_type ${txtType} is not PLAIN`); // fw: companion_radio-MyMesh.cpp:1187-1188
     }
     const body = rawText(z.rest()); // explicit length len - i, raw bytes. fw: companion_radio-MyMesh.cpp:1185, :1192
-    return { type: 'SEND_CHANNEL_TXT_MSG', txtType, channelIdx, timestamp, ...body };
+    return { type: 'SEND_CHANNEL_TXT_MSG', txtType, channelIdx, timestamp, ...body, ...(shortFrame ? { shortFrame } : {}) };
   },
   encode(cmd, w) {
     w.u8(cmd.txtType).u8(cmd.channelIdx).u32(cmd.timestamp);

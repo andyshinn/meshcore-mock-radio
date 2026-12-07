@@ -66,7 +66,7 @@ import type { RadioContext, RadioCoreContext, TransmitRoute } from './context.js
 import { dispatchCommand, HANDLERS, isStrictModeError } from './dispatcher.js';
 import { companionFeatures } from './profile.js';
 import { receivers } from './receive/index.js';
-import { lookupContact, nodeNameBytes, removeContactEntry } from './receive/shared.js';
+import { isEmptyContactSlot, lookupContact, nodeNameBytes, removeContactEntry } from './receive/shared.js';
 import { defaultRadioPrefs, RadioState, sanitisePrefs } from './state.js';
 import type {
   AdvertOutcome,
@@ -532,14 +532,17 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
   /**
    * Anon slots then contacts, pubkey[0] == hash, ≤ MAX_SEARCH_RESULTS (fw: helpers-BaseChatMesh.cpp:203-211). The cap
    * is the profile's `maxSearchResults`: fw: helpers-BaseChatMesh.h:12 = 24 vs upstream companion-v1.17.1
-   * src/helpers/BaseChatMesh.h:12 = 8. The 8 free (all-zero) reserved slots match hash 0x00, so on fw-1.17 they use up
-   * every result and a real contact whose key starts with 0x00 is never tried.
+   * src/helpers/BaseChatMesh.h:12 = 8. Up to fw-1.18 the 8 free (all-zero) reserved slots match hash 0x00, so on fw-1.17
+   * they use up every result and a real contact whose key starts with 0x00 is never tried; fw-1.19 skips them.
    */
   protected override searchPeersByHash(hash: number): readonly PeerMatch<ContactEntry>[] {
-    const max = companionFeatures(this.world.profile).maxSearchResults;
+    const features = companionFeatures(this.world.profile);
+    const max = features.maxSearchResults;
     const out: PeerMatch<ContactEntry>[] = [];
     for (const c of this.state.contactTable) {
       if (out.length >= max) break;
+      // fw-1.19: helpers-BaseChatMesh.cpp:212 — empty (all-zero key) slots are skipped (`skipEmptyContactSlots`).
+      if (features.skipEmptyContactSlots && isEmptyContactSlot(c)) continue;
       if (c.publicKey[0] === hash) out.push({ publicKey: c.publicKey, secret: this.core.sharedSecret(c), ref: c });
     }
     return out;
