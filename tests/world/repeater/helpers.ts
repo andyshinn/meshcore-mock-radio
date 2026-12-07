@@ -18,7 +18,7 @@ import type { PathRecv } from '../../../src/mesh/types.js';
 import { encodePacket, type Packet } from '../../../src/packet/packet.js';
 import type { PathHashSize } from '../../../src/packet/path.js';
 import type { TxtMsgPlain } from '../../../src/packet/plain/txtMsg.js';
-import { FW_1_17_PROFILE, FW_1_18_PROFILE } from '../../../src/radio/profile.js';
+import { FW_1_17_PROFILE, FW_1_18_PROFILE, FW_1_19_PROFILE } from '../../../src/radio/profile.js';
 import type { RadioProfile } from '../../../src/radio/types.js';
 import { ByteWriter } from '../../../src/util/bytes.js';
 import { createPrng } from '../../../src/util/prng.js';
@@ -36,9 +36,13 @@ export interface RepeaterHarness {
   advance(ms: number): Promise<void>;
 }
 
-export function setupRepeater(opts: RepeaterOptions = {}, profile: 'fw-1.18' | 'fw-1.17' = 'fw-1.18'): RepeaterHarness {
+export type RepeaterTestProfile = 'fw-1.19' | 'fw-1.18' | 'fw-1.17';
+
+/** Most repeater suites predate fw-1.19 and pin fw-1.18; the fw-1.19 switches have their own suite. */
+export function setupRepeater(opts: RepeaterOptions = {}, profile: RepeaterTestProfile = 'fw-1.18'): RepeaterHarness {
   const clock = new VirtualClock();
-  const p: RadioProfile = profile === 'fw-1.17' ? FW_1_17_PROFILE : FW_1_18_PROFILE;
+  const p: RadioProfile =
+    profile === 'fw-1.17' ? FW_1_17_PROFILE : profile === 'fw-1.19' ? FW_1_19_PROFILE : FW_1_18_PROFILE;
   const world = new World({ clock, ownsClock: true, seed: 1, profile: p, strict: false, hopLatencyMs: 300 });
   const rpt = world.repeater({ name: 'Hilltop', ...opts });
   const sent: OnAirEntry[] = [];
