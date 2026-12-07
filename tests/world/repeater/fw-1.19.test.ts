@@ -532,6 +532,19 @@ describe('subscription reads run on the node RTC (fw-1.19: simple_repeater-MyMes
   });
 });
 
+describe('telemHasChanged reads LPP values like LPPData::getFloat (uint32 accumulator; fw-1.19: helpers-sensors-LPPDataHelpers.h:125-139)', () => {
+  it('a 9-byte GPS value whose last 4 bytes are zero reads 0: a fixed fix at lat 1, lon 0, alt 0 never differs from the zeroed snapshot', async () => {
+    const telemetry = [{ channel: 3, type: 'GPS' as const, value: { lat: 1, lon: 0, alt: 0 } }];
+    const { h, c } = await subscriber(FW119, { telemetry });
+    c.request(subscribeReq(1, 600, [3, LPP.GPS, 0, 0, 0, 0, 0, 0, 0, 0, 0])); // GPS, min delta 0
+    await h.advance(1000);
+    h.sent.length = 0;
+    await h.advance(3 * SENSOR_READ_INTERVAL_SECS * 1000);
+    // fw-1.19: simple_repeater-MyMesh.cpp:264-268: getFloat(00 27 10 00 00 00 00 00 00) = 0, |0 - 0| > 0 is false
+    expect(c.opened().filter((o) => o.kind === 'response')).toEqual([]);
+  });
+});
+
 describe('telemHasChanged (fw-1.19: simple_repeater-MyMesh.cpp:253-290)', () => {
   it('compares with float32 |v - prev| > delta and snapshots every watched value on a change', () => {
     const sub = { ...emptySubscription(), minDeltas: Uint8Array.from(VOLTAGE_DELTA) };

@@ -147,7 +147,9 @@ All notable changes to this project are documented here. The format follows
   subscription tag. Reads and expiry follow the node's RTC (a skewed RTC reads early or late, a frozen one never
   reads again, and setting the RTC re-evaluates the next read), on repeaters too. A sensor push uses the transport
   key of the region the subscription was made under (changing `defaultRegion` later does not move it), and a
-  `$private` region, whose keys the mock does not model, gets no pushes. Before,
+  `$private` region, whose keys the mock does not model, gets no pushes. Subscription deltas and snapshots use
+  firmware's 32-bit `LPPData` arithmetic (`lppGetFloatFw` / `lppPutFloatFw`), so a GPS, accelerometer or gyrometer
+  field keeps only its last 4 bytes as on the device (shift counts of 32 or more taken mod 32, as on ESP32). Before,
   subscriptions were stored but never pushed.
 - The remote `CompanionNode`'s peer search uses the profile's `maxSearchResults` (8 on fw-1.17) instead of 24.
 - **`clock: 'vitest'` fixtures start fake time at a fixed instant**

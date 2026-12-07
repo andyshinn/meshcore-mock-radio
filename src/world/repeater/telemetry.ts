@@ -22,10 +22,10 @@ import {
   LppBuilder,
   type LppReading,
   lppDataSize,
-  lppGetFloat,
+  lppGetFloatFw,
   lppIsSigned,
   lppMultiplier,
-  lppPutFloat,
+  lppPutFloatFw,
   TELEM_CHANNEL_SELF,
 } from '../lpp.js';
 import type { RepeaterNode, RepeaterRequestHandlerSync } from '../nodes/repeater.js';
@@ -85,9 +85,9 @@ export function emptySubscription(): SensorSubscription {
 
 const f32 = Math.fround;
 
-/** `LPPData::getFloat` as firmware computes it: a float32 result. */
+/** `LPPData::getFloat` as firmware computes it: uint32 accumulator, float32 result (`lppGetFloatFw`). */
 function getFloat32(bytes: Uint8Array, type: number): number {
-  return f32(lppGetFloat(bytes, lppDataSize(type), lppMultiplier(type), lppIsSigned(type)));
+  return lppGetFloatFw(bytes, lppDataSize(type), lppMultiplier(type), lppIsSigned(type));
 }
 
 /**
@@ -129,8 +129,8 @@ export function findTelemValueRaw(buf: Uint8Array, channel: number, type: number
 /** `LPPData::readGPS` (fw-1.19: helpers-sensors-LPPDataHelpers.h:165-170): float32 lat / lon (× 10000, signed). */
 function readGps(b: Uint8Array): { lat: number; lon: number } {
   return {
-    lat: f32(lppGetFloat(b.subarray(0, 3), 3, 10000, true)),
-    lon: f32(lppGetFloat(b.subarray(3, 6), 3, 10000, true)),
+    lat: lppGetFloatFw(b.subarray(0, 3), 3, 10000, true),
+    lon: lppGetFloatFw(b.subarray(3, 6), 3, 10000, true),
   };
 }
 
@@ -160,7 +160,8 @@ export interface TelemHasChangedOptions {
  * `telemHasChanged(c)` (fw-1.19: simple_repeater-MyMesh.cpp:253-290): true when any monitored (channel, type) of
  * `sub.minDeltas` moved by more than its min delta from `sub.prevTelem` (float32 `abs(v - pv) > min_delta`; a value
  * missing from `telemetry` reads 0). On a change every monitored value is snapshotted into `prevTelem` (mutated).
- * LPP sizes over 4 bytes (GPS) are decoded in double precision rather than firmware's uint32 overflow, unless
+ * Values are read and written with firmware's 32-bit `LPPData` arithmetic (`lppGetFloatFw` / `lppPutFloatFw`), so a
+ * field over 4 bytes (GPS, accelerometer, gyrometer) keeps only its last 4 bytes, as on the device — unless
  * `opts.gpsMovement` (the fw-1.19 sensor) handles GPS entries as movement thresholds.
  */
 export function telemHasChanged(sub: SensorSubscription, telemetry: Uint8Array, opts: TelemHasChangedOptions = {}): boolean {
@@ -180,9 +181,7 @@ export function telemHasChanged(sub: SensorSubscription, telemetry: Uint8Array, 
     const sz = lppDataSize(t); // :262
     if (gps && t === LPP.GPS) {
       // fw-1.19: simple_sensor-SensorMesh.cpp:152-167 movement: min delta is an LPP_DISTANCE value
-      const minDistance = f32(
-        lppGetFloat(at(deltas, i + 2, 4), lppDataSize(LPP.DISTANCE), lppMultiplier(LPP.DISTANCE), false),
-      );
+      const minDistance = lppGetFloatFw(at(deltas, i + 2, 4), lppDataSize(LPP.DISTANCE), lppMultiplier(LPP.DISTANCE), false);
       const prev = readGps(at(sub.prevTelem, i + 2, 9)); // :156
       const raw = findTelemValueRaw(telemetry, ch, t); // :159
       const curr = raw ? readGps(raw) : { lat: 0, lon: 0 }; // :160-164
@@ -214,7 +213,7 @@ export function telemHasChanged(sub: SensorSubscription, telemetry: Uint8Array, 
       } else {
         const v = findTelemValue(telemetry, ch, t, 0); // :283
         // :284 (a write past prev_telem[14] is cut here; firmware would run into the next field)
-        put(lppPutFloat(v, sz, lppMultiplier(t), lppIsSigned(t)), i + 2);
+        put(lppPutFloatFw(v, sz, lppMultiplier(t), lppIsSigned(t)), i + 2);
       }
       i += 2 + sz;
     }

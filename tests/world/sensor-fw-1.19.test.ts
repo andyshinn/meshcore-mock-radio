@@ -425,12 +425,24 @@ describe('telemetry pushes to subscribers (fw: simple_sensor-SensorMesh.cpp:1031
     expect(pushes()).toHaveLength(2);
   });
 
-  it('gpsMovementDeltas fw-1.18: GPS is a plain value — the snapshot is putFloat of it, not the raw fix (fw: :131-135)', async () => {
+  it('gpsMovementDeltas fw-1.18: GPS is a plain value — the snapshot is putFloat of it, not the raw fix (fw: :115-119, :131-135)', async () => {
     const { w, sensor, pushes } = await subscribed(FW_1_18_PROFILE, gpsDelta(3, 100), { telemetry: () => gpsAt(30) });
     await w.advance('61s');
     expect(pushes()).toHaveLength(1);
-    // putFloat(9 bytes): (uint32_t)(value × 10000) saturates, written big-endian into 9 bytes
-    expect(toHex(sensor.clients[0]?.sensor?.prevTelem.subarray(2, 11) ?? new Uint8Array())).toBe('0000000000ffffffff');
+    // LPPData with 32-bit integers (fw: helpers-sensors-LPPDataHelpers.h:125-163; shift counts ≥ 32 taken mod 32):
+    // getFloat(04 93 e0 f1 32 f0 00 3a 98) keeps the last 4 bytes 0xf0003a98; `bit = 1ul << 71` = 0x80 is set, so
+    // value = 0x100 - 0xf0003a98 = 0x0fffc668, sign -1 → (float)268420712 / 10000 = -26842.0703125. The 9-byte delta
+    // reads 0 (its last 4 bytes are the zeroed buffer), so it changed. putFloat: v = (uint32_t)(26842.0703125f × 10000)
+    // = 268420704; mask = (1 << 72) - 1 = 0xff; v = 0xff - (v & 0xff) + 1 = 0xa0, written big-endian into 9 bytes.
+    expect(toHex(sensor.clients[0]?.sensor?.prevTelem.subarray(2, 11) ?? new Uint8Array())).toBe('0000000000000000a0');
+  });
+
+  it('fw-1.18: a 9-byte GPS value whose last 4 bytes are zero reads 0 — a fixed lat 1, lon 0, alt 0 is never pushed (fw: :115-119)', async () => {
+    const { w, pushes } = await subscribed(FW_1_18_PROFILE, Uint8Array.of(3, LPP.GPS, 0, 0, 0, 0, 0, 0, 0, 0, 0), {
+      telemetry: () => [{ channel: 3, type: 'GPS', value: { lat: 1, lon: 0, alt: 0 } }],
+    });
+    await w.advance('190s');
+    expect(pushes()).toEqual([]);
   });
 
   it('calcGreatArcMeters (fw-1.19: helpers-GPSLocHelper.h:11-24)', () => {
