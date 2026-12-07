@@ -27,7 +27,8 @@ All notable changes to this project are documented here. The format follows
     changes; requests use their own replay timestamp; GET_STATUS dup counters saturate at 0xFFFF; invalid UTF-8 CLI
     text is dropped and sets `ERR_EVENT_DIAG1`; the repeater's own CLI replies coming back as commands are dropped;
     CLI replies may be up to 162 bytes; the scope 0 rule for transport floods; new CLI texts (`gps …`,
-    `get/set advert.loc`, `sensor list` paging, password "must differ" checks). On every profile, passwords
+    `get/set advert.loc` — `share` advertises the sensor manager's location, which is 0,0 on the mock board —,
+    `sensor list` paging, password "must differ" checks). On every profile, passwords
     (CLI and options) and CLI reply text are cut at the byte like `StrHelper::strncpy` / `snprintf`, so a cut
     multi-byte character keeps its lead byte: logins compare and replies carry the raw bytes, and `cli()` shows such
     a byte as U+FFFD.
