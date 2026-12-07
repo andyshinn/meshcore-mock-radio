@@ -350,7 +350,13 @@ A late CLI reply can be scripted too. Use the `cli: { node: hill, command: ver, 
 pnpm install
 pnpm lint && pnpm typecheck && pnpm test && pnpm build
 pnpm pack:smoke   # pack, install the tarball into a temp project, import the ESM entry points, run the bin
+pnpm firmware:fetch      # optional: the pinned MeshCore sources that `fw:` / `fw-1.19:` comments cite
+pnpm firmware:fixtures   # re-derive tests/fixtures/firmware/*.json from a fetched tree
 ```
+
+The firmware sources are not checked in. `pnpm firmware:fetch` downloads them into `docs/firmware/` at pinned
+commits and verifies their checksums; tests use committed fixtures derived from them, so `pnpm test` needs neither
+the sources nor the network. See [docs/firmware/PROVENANCE.md](docs/firmware/PROVENANCE.md).
 
 ### Releasing
 

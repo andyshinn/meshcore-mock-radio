@@ -81,7 +81,7 @@ src/profiles (via `src/radio/profile.ts`). The integrator adds `src/scenario/ind
 ## 2. Repeater remote admin (DESIGN §5) — repeater-core + repeater-cli
 
 Firmware authority: `simple_repeater-MyMesh.cpp` (abbreviated `rpt:` below), `helpers-CommonCLI.cpp` (`cli:`),
-`helpers-ClientACL.*`, `helpers-RegionMap.*`; not vendored (cite as `upstream <path>:<line> @ repeater-v1.18.0`):
+`helpers-ClientACL.*`, `helpers-RegionMap.*`; not in the fetched set (cite as `upstream <path>:<line> @ repeater-v1.18.0`):
 `src/helpers/RoutingPolicy.h`, `src/helpers/CommonRadioPrefs.cpp`, `src/helpers/TxtDataHelpers.cpp` (StrHelper),
 `examples/simple_repeater/RateLimiter.h`.
 
@@ -720,7 +720,7 @@ Shared files: `src/world/types.ts` — repeater-core may add to `RepeaterOptions
 
 `pnpm exec tsc --noEmit` clean, `pnpm exec biome check --write <your files>`, your tests green and `pnpm test` still
 green (determinism snapshot unchanged unless your change is meant to alter it — then say why), every firmware
-behaviour cited `// fw: file:line` (vendored) or `upstream <path>:<line> @ <tag>`, deviations in code comments and
+behaviour cited `// fw: file:line` (fetched set, docs/firmware/PROVENANCE.md) or `upstream <path>:<line> @ <tag>`, deviations in code comments and
 your report, additive type changes listed.
 
 ---

@@ -13,13 +13,15 @@ Copyright (c) 2025 Scott Powell / rippleradios.com
 MIT License
 
 The authority for every byte layout, constant, reply string and message flow the
-mock reproduces. Excerpts of the firmware source (tag v1.18.0) are vendored,
-unmodified, under docs/firmware/ for reference only; they are not part of the
-published package. See docs/firmware/PROVENANCE.md.
+mock reproduces. Neither this repository nor the published package contains
+firmware source: code comments cite it by file and line at pinned upstream
+commits (tags companion-v1.18.0 and companion-v1.19.0), and
+scripts/fetch-firmware.sh downloads those files on demand for reference. See
+docs/firmware/PROVENANCE.md.
 
-The vendored docs/firmware/lib-ed25519-*.c files come from MeshCore's copy of
+The ed25519 sources among them (lib/ed25519/*.c) are MeshCore's copy of
 orlp/ed25519 (https://github.com/orlp/ed25519), Copyright (c) 2015 Orson Peters,
-zlib License.
+zlib License, credited as part of that reference.
 
 --------------------------------------------------------------------------------
 MeshKeep — packages/server/src/radio/mock/mock-radio.ts

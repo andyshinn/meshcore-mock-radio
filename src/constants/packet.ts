@@ -1,6 +1,6 @@
 /**
  * On-air packet constants. Every value is copied from firmware v1.18.0 (see
- * docs/firmware/PROVENANCE.md) and cited `// fw: <vendored-file>:<line>`.
+ * docs/firmware/PROVENANCE.md) and cited `// fw: <file>:<line>`.
  */
 
 // ---------------------------------------------------------------------------

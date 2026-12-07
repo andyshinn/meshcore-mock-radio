@@ -5,7 +5,7 @@
  * (fw: helpers-ArduinoSerialInterface.cpp:39-73). Multiple clients; pushes go to all (meshcomod behaviour).
  *
  * Deviations from the firmware Wi-Fi companion (upstream src/helpers/wifi/SerialWifiInterface.cpp
- * @ companion-v1.18.0, not vendored), all deliberate:
+ * @ companion-v1.18.0, not in the fetched set), all deliberate:
  * - Wi-Fi firmware serves ONE client (a new connection kicks the old one, :57-70); we serve many (DESIGN §11).
  * - Wi-Fi firmware reads a fixed 3-byte header without resyncing and SKIPS frames whose type is not '<' or whose
  *   length exceeds MAX_FRAME_SIZE (:102-153). We use the serial (`ArduinoSerialInterface`) state machine, as the

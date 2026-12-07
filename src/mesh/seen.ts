@@ -1,6 +1,6 @@
 /**
  * Duplicate-suppression table: port of upstream `SimpleMeshTables` (src/helpers/SimpleMeshTables.h
- * @ companion-v1.18.0, not vendored): a circular buffer of MAX_PACKET_HASHES 8-byte packet hashes.
+ * @ companion-v1.18.0, not in the fetched set): a circular buffer of MAX_PACKET_HASHES 8-byte packet hashes.
  */
 import { calculatePacketHash, isRouteDirect, type Packet } from '../packet/packet.js';
 import { toHex } from '../util/bytes.js';

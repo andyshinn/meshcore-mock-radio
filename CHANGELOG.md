@@ -8,11 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
-- **MeshCore firmware v1.19.0 support: the `fw-1.19` profile.** It is checked against the `companion-v1.19.0` sources,
-  now vendored under `docs/firmware/v1.19.0/` (the v1.18.0 copy stays in `docs/firmware/`). 1.19 adds no companion
-  command, response or push code and changes no frame layout (`FIRMWARE_VER_CODE` stays 14); every behaviour change
-  is a profile switch that `fw-1.18` and `fw-1.17` set to the old behaviour. `FW_1_19_PROFILE`, `FW_1_19_FEATURES`,
-  `FW_1_19_COMMANDS`, `FW_1_19_REPEATER` and `FW_1_19_SENSOR` are exported.
+- **MeshCore firmware v1.19.0 support: the `fw-1.19` profile.** It is checked against the `companion-v1.19.0` sources
+  (cited `fw-1.19:`, fetched into `docs/firmware/v1.19.0/` by `pnpm firmware:fetch`; `fw:` keeps citing v1.18.0). 1.19
+  adds no companion command, response or push code and changes no frame layout (`FIRMWARE_VER_CODE` stays 14); every
+  behaviour change is a profile switch that `fw-1.18` and `fw-1.17` set to the old behaviour. `FW_1_19_PROFILE`,
+  `FW_1_19_FEATURES`, `FW_1_19_COMMANDS`, `FW_1_19_REPEATER` and `FW_1_19_SENSOR` are exported.
   - Companion radio: a `SEND_CHANNEL_TXT_MSG` frame shorter than 7 bytes answers ERR UNSUPPORTED_CMD; an inbound DM
     or CLI text that is not valid UTF-8 (or has control characters or non-zero padding) is dropped with no push and
     no ACK; empty (all-zero key) contact slots no longer match lookups, hash searches or adverts; a flooded ACK from
@@ -141,6 +141,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **The MeshCore firmware sources are no longer checked in** (the v1.18.0 copy in `docs/firmware/` and the v1.19.0
+  copy in `docs/firmware/v1.19.0/`). `pnpm firmware:fetch` downloads them at the pinned commits and verifies them
+  against `docs/firmware/SHA256SUMS`, so every `fw:` / `fw-1.19:` cite still resolves; tests read derived fixtures
+  (`tests/fixtures/firmware/`, `pnpm firmware:fixtures`) and need neither the sources nor the network.
 - **The default profile is now `fw-1.19`** (was `fw-1.18`): DEVICE_INFO reports `v1.19.0` / `3 Dec 2026`, repeaters
   and sensors report `v1.19.0`, and the 1.19 behaviour listed under Added applies. Pass `profile: 'fw-1.18'` to keep
   the previous behaviour. `companionFeatures()`, `repeaterProfile()` and `sensorProfile()` fill missing fields with

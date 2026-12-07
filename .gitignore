@@ -7,3 +7,9 @@ coverage/
 .env.local
 *.tgz
 .claude/worktrees/
+
+# MeshCore firmware sources, fetched on demand by `pnpm firmware:fetch` (docs/firmware/PROVENANCE.md)
+docs/firmware/*
+!docs/firmware/PROVENANCE.md
+!docs/firmware/sources.tsv
+!docs/firmware/SHA256SUMS

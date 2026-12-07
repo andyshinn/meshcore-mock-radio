@@ -1,7 +1,7 @@
 /**
  * Firmware v1.18.0 (companion FIRMWARE_VER_CODE 14) — the previous release; the default profile is fw-1.19.
  *
- * Authority: the vendored v1.18.0 sources (docs/firmware/, tag companion-v1.18.0 = repeater-v1.18.0). Every value
+ * Authority: the v1.18.0 sources (fetched into docs/firmware/, tag companion-v1.18.0 = repeater-v1.18.0). Every value
  * that differs in fw-1.17 is listed in src/profiles/fw-1.17.ts with both cites; every value that differs in fw-1.19 is a
  * switch set here to the 1.18 behaviour, citing both releases (`fw-1.19:` = docs/firmware/v1.19.0/).
  */

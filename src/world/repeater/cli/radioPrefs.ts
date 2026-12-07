@@ -1,6 +1,6 @@
 /**
  * `CommonRadioPrefs::handleCommand` port (upstream src/helpers/CommonRadioPrefs.cpp:31-232 @ repeater-v1.18.0; not
- * vendored — cited as `crp:<line>`): `get radio`, `set radio`, `get freq`, `get/set af`, `get/set dutycycle`,
+ * in the fetched set — cited as `crp:<line>`): `get radio`, `set radio`, `get freq`, `get/set af`, `get/set dutycycle`,
  * `get/set int.thresh`, `get/set cad`, `get/set radio.rxgain`, `get/set tx`, `get/set rxdelay`,
  * `get/set agc.reset.interval`, `get/set path.hash.mode`, `get/set multi.acks`, `get/set txdelay`,
  * `get/set direct.txdelay`. Number formatting follows `StrHelper::ftoa` / `ftoa3` (./format.ts).

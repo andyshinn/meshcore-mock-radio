@@ -1,9 +1,9 @@
 /**
  * Firmware v1.19.0 (companion FIRMWARE_VER_CODE 14, unchanged from 1.18) — the default profile (docs/IMPLEMENTATION.md).
  *
- * Authority: the vendored v1.19.0 sources (docs/firmware/v1.19.0/, tag companion-v1.19.0 = repeater-v1.19.0 =
+ * Authority: the v1.19.0 sources (fetched into docs/firmware/v1.19.0/, tag companion-v1.19.0 = repeater-v1.19.0 =
  * room-server-v1.19.0), cited as `fw-1.19: <file>:<line>`. Every value that differs in fw-1.18 is listed in
- * src/profiles/fw-1.18.ts with both cites (`fw:` = the vendored v1.18.0 copy in docs/firmware/).
+ * src/profiles/fw-1.18.ts with both cites (`fw:` = the fetched v1.18.0 copy in docs/firmware/).
  *
  * 1.19 adds no companion command, response or push code and changes no frame layout
  * (`git diff companion-v1.18.0 companion-v1.19.0 -- examples/companion_radio/MyMesh.cpp`); the differences are
