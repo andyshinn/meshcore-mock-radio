@@ -390,6 +390,20 @@ describe('SEND_CHANNEL_TXT_MSG len >= 7 (switch channelTxtLengthGuard)', () => {
       expect(h.transmits).toHaveLength(1);
     }
   });
+
+  it('a profile whose override is explicitly undefined keeps the fw-1.19 guard; explicit false turns it off', () => {
+    const custom = (channelTxtLengthGuard: boolean | undefined): RadioProfile => ({
+      ...FW_1_19_PROFILE,
+      id: 'custom',
+      features: { channelTxtLengthGuard } as Partial<import('../../src/profiles/index.js').CompanionFeatures>,
+    });
+    const h = makeTestContext({ profile: custom(undefined), channels: [PUBLIC] });
+    send(h, true);
+    expect(h.replies).toEqual([{ type: 'ERR', errCode: ERR_CODE.UNSUPPORTED_CMD }]);
+    const off = makeTestContext({ profile: custom(false), channels: [PUBLIC] });
+    send(off, true);
+    expect(off.replies).toEqual([{ type: 'OK' }]);
+  });
 });
 
 // ---------------------------------------------------------------------------------------------

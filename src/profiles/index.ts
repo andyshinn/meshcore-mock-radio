@@ -51,17 +51,25 @@ export function resolveProfile(profile: string | RadioProfile | undefined): Radi
   return p;
 }
 
-/** The profile's companion behaviour switches, missing fields filled with the fw-1.19 behaviour. */
+/**
+ * The profile's companion behaviour switches, missing fields filled with the fw-1.19 behaviour. A field set to
+ * `undefined` counts as missing (a plain spread would copy the `undefined` over the default); `false` / `0` are kept.
+ */
 export function companionFeatures(profile: RadioProfile): CompanionFeatures {
-  return { ...FW_1_19_FEATURES, ...profile.features };
+  const overrides = Object.entries(profile.features ?? {}).filter(([, v]) => v !== undefined);
+  return { ...FW_1_19_FEATURES, ...Object.fromEntries(overrides) };
 }
 
-/** The profile's repeater section (fw-1.19 repeater when absent). */
+/**
+ * The profile's repeater section (fw-1.19 repeater when absent). Not merged with the defaults: the section is a whole
+ * object, and every optional switch is read as `!== false` / `=== false` / `??`, so an undefined field already means
+ * the documented default.
+ */
 export function repeaterProfile(profile: RadioProfile): RepeaterProfile {
   return profile.repeater ?? FW_1_19_REPEATER;
 }
 
-/** The profile's sensor section (fw-1.19 sensor when absent). */
+/** The profile's sensor section (fw-1.19 sensor when absent; undefined fields read as in `repeaterProfile`). */
 export function sensorProfile(profile: RadioProfile): SensorProfile {
   return profile.sensor ?? FW_1_19_SENSOR;
 }
