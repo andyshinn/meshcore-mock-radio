@@ -18,6 +18,22 @@ export const FW_1_18_FEATURES: CompanionFeatures = Object.freeze({
   maxSearchResults: 24, // fw: helpers-BaseChatMesh.h:12
   channelSearchSkipsEmpty: true, // fw: helpers-BaseChatMesh.cpp:396-401
   maxChannelDataLength: COMPANION_LIMITS.MAX_GROUP_DATA_LENGTH, // fw: companion_radio-MyMesh.cpp:1230-1232 (165)
+  // fw: companion_radio-MyMesh.cpp:1178 (no len guard) vs fw-1.19: companion_radio-MyMesh.cpp:1167 (len >= 7)
+  channelTxtLengthGuard: false,
+  // fw: companion_radio-MyMesh.cpp:204 (32 bytes kept) vs fw-1.19: companion_radio-MyMesh.cpp:205 (name[31] = 0)
+  contactNameTerminated: false,
+  // fw: helpers-BaseChatMesh.cpp:236-239 (no check) vs fw-1.19: helpers-BaseChatMesh.cpp:246-249
+  txtMsgUtf8Validation: false,
+  // fw: helpers-BaseChatMesh.cpp:129-131, :203-211, :874-880, :892-895 vs fw-1.19: helpers-BaseChatMesh.cpp:132, :212, :895, :913
+  skipEmptyContactSlots: false,
+  // fw: helpers-BaseChatMesh.cpp:376-381 (mark before the route test: branch dead) vs fw-1.19: helpers-BaseChatMesh.cpp:388-393
+  ackReturnPathRetry: false,
+  // fw: companion_radio-MyMesh.cpp:2194-2208 (int8_t, "%d") vs fw-1.19: companion_radio-MyMesh.cpp:2258-2273 (float)
+  cliTzOffsetFloat: false,
+  // fw: companion_radio-MyMesh.cpp:2079-2211 (no ble.name / adc.multiplier / gps) vs fw-1.19: companion_radio-MyMesh.cpp:2144-2167
+  cliBleName: false,
+  cliAdcMultiplier: false, // vs fw-1.19: companion_radio-MyMesh.cpp:2231-2256
+  cliGpsCommands: false, // vs fw-1.19: companion_radio-MyMesh.cpp:2085-2088
 });
 
 /**

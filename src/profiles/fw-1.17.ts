@@ -39,6 +39,22 @@ export const FW_1_17_FEATURES: CompanionFeatures = Object.freeze({
   // upstream companion-v1.17.1 examples/companion_radio/MyMesh.cpp:101, :1183-1185 (MAX_CHANNEL_DATA_LENGTH 167) vs
   // fw: companion_radio-MyMesh.cpp:1230-1232 (MAX_GROUP_DATA_LENGTH 165)
   maxChannelDataLength: COMPANION_LIMITS.MAX_CHANNEL_DATA_LENGTH,
+  // fw-1.19 changes: fw-1.17 behaves like fw-1.18 (see FW_1_18_FEATURES for the fw / fw-1.19 cites).
+  // upstream companion-v1.17.1 examples/companion_radio/MyMesh.cpp:1131 (no len guard)
+  channelTxtLengthGuard: false,
+  // upstream companion-v1.17.1 examples/companion_radio/MyMesh.cpp:199 (memcpy 32, no terminator)
+  contactNameTerminated: false,
+  // upstream companion-v1.17.1 src/helpers/BaseChatMesh.cpp:220-240 (no UTF-8 check)
+  txtMsgUtf8Validation: false,
+  // upstream companion-v1.17.1 src/helpers/BaseChatMesh.cpp:120-130, :201-210, :843-849, :861-864 (no empty-slot skip)
+  skipEmptyContactSlots: false,
+  // upstream companion-v1.17.1 src/helpers/BaseChatMesh.cpp:347-358 (mark before the route test)
+  ackReturnPathRetry: false,
+  // no companion CLI in fw-1.17 (no RUN_CLI_COMMAND, no CLI_COMMAND text type): set like fw-1.18
+  cliTzOffsetFloat: false,
+  cliBleName: false,
+  cliAdcMultiplier: false,
+  cliGpsCommands: false,
 });
 
 /**

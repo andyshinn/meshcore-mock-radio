@@ -271,9 +271,13 @@ describe('SEND_CHANNEL_TXT_MSG (fw: L1178-1197)', () => {
       text: 'hello',
     });
   });
-  it('no length guard: missing fixed bytes are zero-filled', () => {
-    expect(decodeCmd('03')).toEqual({ type: 'SEND_CHANNEL_TXT_MSG', txtType: 0, channelIdx: 0, timestamp: 0, text: '' });
-    expect(decodeCmd('030005')).toEqual({ type: 'SEND_CHANNEL_TXT_MSG', txtType: 0, channelIdx: 5, timestamp: 0, text: '' });
+  it('short frame: missing fixed bytes are zero-filled and flagged (fw-1.18 has no guard; fw-1.19 L1167 needs len >= 7)', () => {
+    const short = { type: 'SEND_CHANNEL_TXT_MSG', txtType: 0, timestamp: 0, text: '', shortFrame: true };
+    expect(decodeCmd('03')).toEqual({ ...short, channelIdx: 0 });
+    expect(decodeCmd('030005')).toEqual({ ...short, channelIdx: 5 });
+    expect(decodeCmd('0300050000')).toEqual({ ...short, channelIdx: 5 }); // 6 bytes: one timestamp byte short
+    // exactly 7 bytes (empty text) is a full frame
+    expect(decodeCmd(`030005${TS_HEX}`)).not.toHaveProperty('shortFrame');
   });
   it('txt_type ≠ PLAIN → UNSUPPORTED_CMD (L1187-1188)', () => {
     expect(errCodeOf(() => decodeCmd(`030102${TS_HEX}${hexOf('x')}`))).toBe(ERR_CODE.UNSUPPORTED_CMD);

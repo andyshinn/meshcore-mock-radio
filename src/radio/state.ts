@@ -377,10 +377,13 @@ export class RadioState {
   /**
    * `removeContact` (fw: helpers-BaseChatMesh.cpp:892-906): the first table entry with the same 32-byte key is removed
    * and every later entry shifts down one. Removing a reserved slot therefore pulls the first real contact into slot 7,
-   * where the ContactsIterator (fw: :975-976) no longer reports it. Returns whether it existed.
+   * where the ContactsIterator (fw: :975-976) no longer reports it. Returns whether it existed. `skipEmptySlots`
+   * (fw-1.19, profile switch `skipEmptyContactSlots`): an all-zero key matches nothing.
    */
-  removeContact(entry: ContactEntry): boolean {
+  removeContact(entry: ContactEntry, skipEmptySlots = false): boolean {
     const key = entry.publicKey;
+    // fw-1.19: helpers-BaseChatMesh.cpp:913 — `isEmptySlot()` entries (all-zero key) are never matched.
+    if (skipEmptySlots && key.every((b) => b === 0)) return false;
     const ai = this.anonContacts.findIndex((c) => bytesEqual(c.publicKey, key));
     if (ai >= 0) {
       this.anonContacts.splice(ai, 1);

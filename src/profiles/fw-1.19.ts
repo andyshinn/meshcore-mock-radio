@@ -22,7 +22,38 @@ export const FW_1_19_FEATURES: CompanionFeatures = Object.freeze({
   maxSearchResults: 24, // unchanged from fw-1.18
   channelSearchSkipsEmpty: true, // unchanged from fw-1.18
   maxChannelDataLength: COMPANION_LIMITS.MAX_GROUP_DATA_LENGTH, // unchanged from fw-1.18 (165)
+  channelTxtLengthGuard: true, // fw-1.19: companion_radio-MyMesh.cpp:1167 (len >= 7)
+  contactNameTerminated: true, // fw-1.19: companion_radio-MyMesh.cpp:205 (name[31] = 0)
+  txtMsgUtf8Validation: true, // fw-1.19: helpers-BaseChatMesh.cpp:246-249, helpers-UTF8Helpers.h:56-100
+  skipEmptyContactSlots: true, // fw-1.19: helpers-BaseChatMesh.cpp:132, :212, :895, :913
+  ackReturnPathRetry: true, // fw-1.19: helpers-BaseChatMesh.cpp:388-393 (mark after the route test)
+  cliTzOffsetFloat: true, // fw-1.19: companion_radio-MyMesh.cpp:2258-2273
+  cliBleName: true, // fw-1.19: companion_radio-MyMesh.cpp:2144-2167
+  cliAdcMultiplier: true, // fw-1.19: companion_radio-MyMesh.cpp:2231-2256
+  cliGpsCommands: true, // fw-1.19: companion_radio-MyMesh.cpp:2085-2088, helpers-CommonGpsPrefs.cpp:81-319
 });
+
+/*
+ * Companion changes in 1.19 that are not modelled (no observable effect through the mock):
+ * - `begin()` clamps `adc_multiplier` to 0..10 and resets it to 0 when the board refuses it
+ *   (fw-1.19: companion_radio-MyMesh.cpp:983-984): prefs are never loaded from flash in the mock and the mock board
+ *   refuses every multiplier, so it is always 0.
+ * - `sendGroupMessage` refuses a negative `text_len` (fw-1.19: helpers-BaseChatMesh.cpp:531-534): its only caller,
+ *   SEND_CHANNEL_TXT_MSG, now guards `len >= 7` (`channelTxtLengthGuard`).
+ * - `_serial` null checks in `onContactOverwrite` / `onContactsFull` (fw-1.19: companion_radio-MyMesh.cpp:345, :353):
+ *   the mock always has its serial interface.
+ * - The CLI_COMMAND reply buffer grew 166 → 169 bytes (fw-1.19: helpers-BaseChatMesh.cpp:272-274): the 1.18 buffer
+ *   already held every reply the companion CLI can produce (the longest are well under 160 bytes), so the mock's
+ *   160-byte cap is never reached.
+ * - `get/set buzzer` (PIN_BUZZER, fw-1.19: companion_radio-MyMesh.cpp:2121-2136) and `get/set ui.*` (DISPLAY_CLASS,
+ *   fw-1.19: :2274-2387): build-flag gated like the ENABLE_WIFI_INTERFACE commands; the mock models a build without
+ *   a buzzer or display, so they answer "Unknown command" as on such a build.
+ * - `gps guard` / `gps fence` / `gps ref` (GPS_GUARD build flag, fw-1.19: helpers-CommonGpsPrefs.cpp:261-307).
+ * - The BLE advertising name (`ble.name`, fw-1.19: companion_radio-main.cpp:213-219) and the ESP mDNS service
+ *   (fw-1.19: companion_radio-main.cpp:279-307): no BLE or Wi-Fi transport in the mock; `ble.name` is CLI state only.
+ * - MeshEventListener / UI task / e-ink refresh loop refactors, CC310 verify mutex workaround (fw-1.19: Identity.cpp:38-42),
+ *   `getRecentlyHeard` / `advert()` removal (dead code in the companion).
+ */
 
 /** Every command the codec knows: fw-1.19 has the same command set as fw-1.18 (last is CMD_RUN_CLI_COMMAND, 66). */
 export const FW_1_19_COMMANDS: ReadonlySet<CommandType> = new Set([...commandCodecs.values()].map((c) => c.type));

@@ -14,7 +14,7 @@ import type { CommandType } from '../codec/index.js';
 // ---------------------------------------------------------------------------------------------
 
 /**
- * Companion-firmware behaviour that changed between releases. Every field defaults to the fw-1.18 behaviour
+ * Companion-firmware behaviour that changed between releases. Every field defaults to the fw-1.19 behaviour
  * (see `companionFeatures`), so a hand-written profile only lists what differs.
  */
 export interface CompanionFeatures {
@@ -55,6 +55,73 @@ export interface CompanionFeatures {
    * (radio-remote); payloads ≤ this value that the group builder still refuses answer TABLE_FULL.
    */
   readonly maxChannelDataLength: number;
+
+  // ---- fw-1.19 changes (fw-1.18 and fw-1.17 set the old behaviour explicitly) ----------------------------
+
+  /**
+   * CMD_SEND_CHANNEL_TXT_MSG needs `len >= 7` (code, txt_type, channel_idx, timestamp; the text may be empty): a
+   * shorter frame falls through the else-if chain to ERR UNSUPPORTED_CMD (fw-1.19: companion_radio-MyMesh.cpp:1167,
+   * :2052-2054). fw-1.18: false — no guard (fw: companion_radio-MyMesh.cpp:1178): the header is read past `len`
+   * (stale bytes, zero-filled by the mock) and the text length `len - 7` goes negative (firmware memcpy's it as a
+   * size_t; the mock sends an empty text). Same at upstream companion-v1.17.1 examples/companion_radio/MyMesh.cpp:1131.
+   */
+  readonly channelTxtLengthGuard: boolean;
+  /**
+   * ADD_UPDATE_CONTACT forces `contact.name[31] = 0`, so a 32-byte un-terminated name is stored as its first 31 bytes
+   * (fw-1.19: companion_radio-MyMesh.cpp:204-205). fw-1.18: false — the 32 bytes are memcpy'd as sent
+   * (fw: companion_radio-MyMesh.cpp:204; upstream companion-v1.17.1 examples/companion_radio/MyMesh.cpp:199). The CONTACT
+   * record is unaffected either way (`strzcpy(…, 32)` writes at most 31 bytes, fw: :181); the stored name differs.
+   */
+  readonly contactNameTerminated: boolean;
+  /**
+   * An inbound TXT_MSG whose text (from byte 5, or 9 for SIGNED_PLAIN) fails `isValidUtf8TextAndPadding` is dropped:
+   * no push, no ACK, no CLI handling, `lastmod` untouched (fw-1.19: helpers-BaseChatMesh.cpp:246-249,
+   * helpers-UTF8Helpers.h:56-100). fw-1.18: false — every text is accepted (fw: helpers-BaseChatMesh.cpp:236-239;
+   * upstream companion-v1.17.1 src/helpers/BaseChatMesh.cpp:220-240).
+   */
+  readonly txtMsgUtf8Validation: boolean;
+  /**
+   * Contact slots with an all-zero pub_key (`ContactInfo::isEmptySlot`, fw-1.19: helpers-ContactInfo.h:34-39) — the 8
+   * free reserved anon slots — are skipped by `lookupContactByPubKey`, `searchPeersByHash`, `onAdvertRecv` and
+   * `removeContact` (fw-1.19: helpers-BaseChatMesh.cpp:132, :212, :895, :913). fw-1.18: false — they match like any
+   * other entry: an all-zero key / prefix finds a reserved slot (GET_CONTACT_BY_KEY, REMOVE_CONTACT, SEND_TXT_MSG …)
+   * and src hash 0x00 tries them first (fw: helpers-BaseChatMesh.cpp:129-131, :203-211, :874-880, :892-895; same at
+   * upstream companion-v1.17.1 src/helpers/BaseChatMesh.cpp:120-130, :201-210, :843-849, :861-864).
+   */
+  readonly skipEmptyContactSlots: boolean;
+  /**
+   * A flooded ACK that matches one of ours, from a contact with a known out-path, triggers `handleReturnPathRetry`
+   * (a reciprocal PATH sent direct after 3 s): `markDoNotRetransmit()` now runs after the `isRouteFlood()` test
+   * (fw-1.19: helpers-BaseChatMesh.cpp:383-395). fw-1.18: false — the mark overwrites the header first, so the route
+   * test always fails and no retry is sent (fw: helpers-BaseChatMesh.cpp:372-383, Packet.h:89; same at upstream
+   * companion-v1.17.1 src/helpers/BaseChatMesh.cpp:347-358).
+   */
+  readonly ackReturnPathRetry: boolean;
+  /**
+   * Companion CLI `tz.offset` is a float: `set tz.offset` keeps fractions and `get tz.offset` prints "%.2f" for odd
+   * quarter hours, else "%.1f" (fw-1.19: companion_radio-MyMesh.cpp:2258-2273, helpers-CompanionNodePrefs.h:56).
+   * fw-1.18: false — `int8_t`: the value is truncated toward zero and printed with "%d"
+   * (fw: companion_radio-MyMesh.cpp:2194-2208). fw-1.17 has no companion CLI (`cliCommandTxtType` false, no
+   * RUN_CLI_COMMAND), so it is set like fw-1.18.
+   */
+  readonly cliTzOffsetFloat: boolean;
+  /**
+   * Companion CLI `get ble.name`, `set ble.name [<name>]` (fw-1.19: companion_radio-MyMesh.cpp:2144-2167). fw-1.18:
+   * false — "Unknown command" (fw: companion_radio-MyMesh.cpp:2079-2211 has no such branch).
+   */
+  readonly cliBleName: boolean;
+  /**
+   * Companion CLI `get adc.multiplier`, `set adc.multiplier <v>` (fw-1.19: companion_radio-MyMesh.cpp:2231-2256); the
+   * mock's board has no adjustable ADC (`MainBoard::setAdcMultiplier` → false, fw-1.19: MeshCore.h:49-50). fw-1.18:
+   * false — "Unknown command".
+   */
+  readonly cliAdcMultiplier: boolean;
+  /**
+   * Companion CLI `gps …` family from CommonGpsPrefs (fw-1.19: companion_radio-MyMesh.cpp:2085-2088,
+   * helpers-CommonGpsPrefs.cpp:81-319), answered as a build without a location provider. fw-1.18: false —
+   * "Unknown command" (fw: companion_radio-MyMesh.cpp:2089-2098 goes from radio prefs to the board hook).
+   */
+  readonly cliGpsCommands: boolean;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -207,7 +274,7 @@ export interface RadioProfile {
 
   /** SET_PATH_HASH_MODE values accepted (fw: companion_radio-MyMesh.cpp:1504-1510: 0..2). Undefined = [0, 1, 2]. */
   readonly pathHashModes?: readonly number[];
-  /** Behaviour switches; missing fields = fw-1.18 behaviour (resolve with `companionFeatures`). */
+  /** Behaviour switches; missing fields = fw-1.19 behaviour (resolve with `companionFeatures`). */
   readonly features?: Partial<CompanionFeatures>;
   /** Repeater section; undefined = the fw-1.18 repeater (resolve with `repeaterProfile`). */
   readonly repeater?: RepeaterProfile;

@@ -3,12 +3,14 @@
  * ADD_UPDATE_CONTACT, REMOVE_CONTACT, RESET_PATH, SHARE_CONTACT, EXPORT_CONTACT, IMPORT_CONTACT, GET_ADVERT_PATH.
  * Firmware: companion_radio-MyMesh.cpp (handleCmdFrame) + helpers-BaseChatMesh.cpp.
  */
-import { ADVERT_LOC, ERR_CODE } from '../../constants/companion.js';
+import { ADVERT_LOC, COMPANION_LIMITS, ERR_CODE } from '../../constants/companion.js';
 import { ADV_TYPE, MAX_ADVERT_DATA_SIZE, OUT_PATH_UNKNOWN, PAYLOAD_TYPE, ROUTE_TYPE } from '../../constants/packet.js';
 import { verifyAdvert } from '../../crypto/advert.js';
 import { createSelfAdvert } from '../../mesh/index.js';
 import { decodePacket, encodePacket, hasTransportCodes, type Packet } from '../../packet/packet.js';
 import { decodeAdvert } from '../../packet/payloads/advert.js';
+import { lossyBytes, nameBytesOf, strncpyBytes } from '../../packet/text.js';
+import { companionFeatures } from '../../profiles/index.js';
 import { bytesEqual } from '../../util/bytes.js';
 import type { RadioContext } from '../context.js';
 import { processAdvert } from '../receive/advert.js';
@@ -22,6 +24,9 @@ import {
   toE6,
 } from '../receive/shared.js';
 import type { ContactEntry, HandlerMap } from '../types.js';
+
+/** `char name[32]` of ContactInfo (fw: helpers-ContactInfo.h:10). */
+const NAME_SIZE = COMPANION_LIMITS.CONTACT_NAME_SIZE;
 
 /** Copy the client-supplied out-path, normalising "unknown" to an empty path (ContactEntry convention). */
 function outPathFrom(outPathLen: number, outPath: Uint8Array): Uint8Array {
@@ -106,14 +111,28 @@ export const handlers: HandlerMap = {
    * oldest non-favourite when AUTO_ADD_OVERWRITE_OLDEST is set (CONTACT_DELETED), else ERR TABLE_FULL.
    */
   ADD_UPDATE_CONTACT: (cmd, ctx) => {
+    const nameTerminated = companionFeatures(ctx.profile).contactNameTerminated;
     const lastMod = (cmd.lastmod ?? ctx.rtc.now()) >>> 0; // fw: :1331, :213-215
     const apply = (c: ContactEntry) => {
       c.type = cmd.advType; // fw: :199
       c.flags = cmd.flags; // fw: :200
       c.outPathLen = cmd.outPathLen; // fw: :201
       c.outPath = outPathFrom(cmd.outPathLen, cmd.outPath); // fw: :202-203
-      c.name = cmd.name; // fw: :204-205 — memcpy: the raw bytes are kept (and echoed by CONTACT)
-      if (cmd.nameBytes) c.nameBytes = cmd.nameBytes.slice();
+      // fw: :204 — memcpy: the raw bytes are kept (and echoed by CONTACT). fw-1.19 (`contactNameTerminated`) then sets
+      // name[31] = 0, so a 32-byte un-terminated name keeps only its first 31 bytes, a plain byte cut
+      // (fw-1.19: companion_radio-MyMesh.cpp:204-205).
+      let name = cmd.name;
+      let nameBytes = cmd.nameBytes;
+      if (nameTerminated) {
+        const raw = nameBytesOf(cmd.name, cmd.nameBytes);
+        if (raw.length >= NAME_SIZE) {
+          const cut = strncpyBytes(raw, NAME_SIZE);
+          name = new TextDecoder().decode(cut);
+          nameBytes = lossyBytes(cut);
+        }
+      }
+      c.name = name;
+      if (nameBytes) c.nameBytes = nameBytes.slice();
       else delete c.nameBytes;
       c.lastAdvertTimestamp = cmd.lastAdvertTimestamp >>> 0; // fw: :206-207
       if (cmd.lat !== undefined && cmd.lon !== undefined) {

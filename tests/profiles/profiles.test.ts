@@ -150,6 +150,16 @@ describe('fw-1.18 (vendored v1.18.0)', () => {
       maxSearchResults: 24, // fw: helpers-BaseChatMesh.h:12
       channelSearchSkipsEmpty: true, // fw: helpers-BaseChatMesh.cpp:396-401
       maxChannelDataLength: 165, // fw: companion_radio-MyMesh.cpp:1230 MAX_GROUP_DATA_LENGTH (MeshCore.h:21)
+      // fw-1.19 changes, off in fw-1.18 (tests/profiles/companion.test.ts covers each)
+      channelTxtLengthGuard: false, // fw: companion_radio-MyMesh.cpp:1178
+      contactNameTerminated: false, // fw: companion_radio-MyMesh.cpp:204
+      txtMsgUtf8Validation: false, // fw: helpers-BaseChatMesh.cpp:236-239
+      skipEmptyContactSlots: false, // fw: helpers-BaseChatMesh.cpp:874-880
+      ackReturnPathRetry: false, // fw: helpers-BaseChatMesh.cpp:376-381
+      cliTzOffsetFloat: false, // fw: companion_radio-MyMesh.cpp:2194-2208
+      cliBleName: false,
+      cliAdcMultiplier: false,
+      cliGpsCommands: false,
     });
   });
 
@@ -222,9 +232,28 @@ describe('fw-1.17 (upstream companion-v1.17.1 / repeater-v1.17.1)', () => {
       maxSearchResults: 8, // upstream companion-v1.17.1 BaseChatMesh.h:12
       channelSearchSkipsEmpty: false, // upstream companion-v1.17.1 BaseChatMesh.cpp:368-376
       maxChannelDataLength: COMPANION_LIMITS.MAX_CHANNEL_DATA_LENGTH, // upstream companion-v1.17.1 MyMesh.cpp:101, :1183
+      // fw-1.19 changes: fw-1.17 behaves like fw-1.18
+      channelTxtLengthGuard: false,
+      contactNameTerminated: false,
+      txtMsgUtf8Validation: false,
+      skipEmptyContactSlots: false,
+      ackReturnPathRetry: false,
+      cliTzOffsetFloat: false,
+      cliBleName: false,
+      cliAdcMultiplier: false,
+      cliGpsCommands: false,
     });
+    const v117 = [
+      'cliCommandTxtType',
+      'cliDataPathReturn',
+      'unhandledResponsePush',
+      'maxSearchResults',
+      'channelSearchSkipsEmpty',
+      'maxChannelDataLength',
+    ] as const;
     for (const k of Object.keys(FW_1_18_FEATURES) as (keyof typeof FW_1_18_FEATURES)[]) {
-      expect(FW_1_17_FEATURES[k], k).not.toEqual(FW_1_18_FEATURES[k]);
+      if ((v117 as readonly string[]).includes(k)) expect(FW_1_17_FEATURES[k], k).not.toEqual(FW_1_18_FEATURES[k]);
+      else expect(FW_1_17_FEATURES[k], k).toEqual(FW_1_18_FEATURES[k]);
     }
   });
 

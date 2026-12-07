@@ -13,7 +13,14 @@ import { bytesEqual } from '../../util/bytes.js';
 import type { RadioCoreContext } from '../context.js';
 import { RadioState } from '../state.js';
 import type { AdvertOutcome, AdvertRecvOptions, ContactEntry, RadioReceivers } from '../types.js';
-import { allocateContactSlot, blankContact, contactRecord, shouldAutoAddContactType } from './shared.js';
+import {
+  allocateContactSlot,
+  blankContact,
+  contactRecord,
+  isEmptyContactSlot,
+  shouldAutoAddContactType,
+  skipsEmptyContactSlots,
+} from './shared.js';
 
 interface ParsedAdvert {
   type: number;
@@ -99,8 +106,12 @@ export function processAdvert(
   }
   const timestamp = advert.timestamp >>> 0;
 
-  // fw: helpers-BaseChatMesh.cpp:129-139 — find in contacts[] (anon slots first), replay check.
-  let from: ContactEntry | undefined = state.contactTable.find((c) => bytesEqual(c.publicKey, advert.publicKey));
+  // fw: helpers-BaseChatMesh.cpp:129-139 — find in contacts[] (anon slots first), replay check. fw-1.19 skips
+  // all-zero-key slots (`skipEmptyContactSlots`, fw-1.19: helpers-BaseChatMesh.cpp:132).
+  const skipEmpty = skipsEmptyContactSlots(state);
+  let from: ContactEntry | undefined = state.contactTable.find(
+    (c) => !(skipEmpty && isEmptyContactSlot(c)) && bytesEqual(c.publicKey, advert.publicKey),
+  );
   if (from && timestamp <= from.lastAdvertTimestamp) return 'replay'; // fw: :133-136 replay protection
 
   // fw: helpers-BaseChatMesh.cpp:141-149 — raw copy with ROUTE_TYPE_FLOOD (transport codes not saved).
