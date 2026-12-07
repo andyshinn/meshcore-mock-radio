@@ -235,6 +235,59 @@ export function lppGetFloat(bytes: Uint8Array, size: number, multiplier: number,
   return sign * (value / multiplier); // fw: :139
 }
 
+/**
+ * C `1 << n` / `1ul << n` on a 32-bit int: a shift count of 32 or more is undefined behaviour; the mock takes it mod 32,
+ * as ESP32 (Xtensa `ssl`/`sll`, RISC-V `sll`) and x86 do — the mock's board is ESP32-like. (A Cortex-M `lsl` by
+ * register gives 0 instead.) Only reached for LPP fields over 4 bytes (GPS 9, accelerometer / gyrometer 6).
+ */
+function shl32(n: number): number {
+  return 2 ** (n & 31);
+}
+
+/**
+ * `LPPData::getFloat` exactly as firmware computes it (fw: helpers-sensors-LPPDataHelpers.h:125-139; same in fw-1.19):
+ * a `uint32_t` accumulator (bytes past the last 4 shift out), `bit = 1ul << (size * 8 - 1)` (see `shl32`), then
+ * `sign * ((float)value / multiplier)` in float32. Used where firmware compares values (subscription deltas); for
+ * fields of ≤ 3 bytes it equals `lppGetFloat` rounded to float32.
+ */
+export function lppGetFloatFw(bytes: Uint8Array, size: number, multiplier: number, isSigned: boolean): number {
+  let value = 0;
+  for (let i = 0; i < size; i++) value = ((value << 8) + (bytes[i] ?? 0)) >>> 0; // fw: :127-129
+  let sign = 1;
+  if (isSigned) {
+    const bit = shl32(size * 8 - 1); // fw: :133
+    if ((value & bit) >>> 0 === bit) {
+      value = ((bit * 2) % 2 ** 32) - value; // fw: :135 (bit << 1) - value, uint32
+      value = ((value % 2 ** 32) + 2 ** 32) % 2 ** 32;
+      sign = -1;
+    }
+  }
+  return Math.fround(sign * Math.fround(Math.fround(value) / multiplier)); // fw: :139
+}
+
+/**
+ * `LPPData::putFloat` exactly as firmware computes it (fw: helpers-sensors-LPPDataHelpers.h:142-163): like
+ * `lppPutFloat`, but the two's-complement mask is the `int` `(1 << (size * 8)) - 1` (see `shl32`) and every byte past
+ * the low 4 of the `uint32_t` is 0. Equal to `lppPutFloat` for fields of ≤ 3 bytes.
+ */
+export function lppPutFloatFw(value: number, size: number, multiplier: number, isSigned: boolean): Uint8Array {
+  let f = Math.fround(value);
+  const sign = f < 0; // fw: :144
+  if (sign) f = -f; // fw: :145
+  let v = floatToU32(Math.fround(f * multiplier)); // fw: :148
+  if (isSigned && sign) {
+    const mask = (shl32(size * 8) - 1 + 2 ** 32) % 2 ** 32; // fw: :152
+    v = (v & mask) >>> 0; // fw: :153
+    v = (mask - v + 1 + 2 ** 32) % 2 ** 32; // fw: :154
+  }
+  const out = new Uint8Array(size);
+  for (let i = 1; i <= size; i++) {
+    out[size - i] = v & 0xff; // fw: :158-161
+    v = Math.floor(v / 256);
+  }
+  return out;
+}
+
 // =============================================================================================
 // CayenneLPP library 1.6.1 (telemetry)
 // =============================================================================================

@@ -19,9 +19,11 @@ import {
   LppBuilder,
   lppDataSize,
   lppGetFloat,
+  lppGetFloatFw,
   lppIsSigned,
   lppMultiplier,
   lppPutFloat,
+  lppPutFloatFw,
   TELEM_CHANNEL_SELF,
 } from '../../src/world/lpp.js';
 
@@ -86,6 +88,20 @@ describe('LPPData tables (fw: helpers-sensors-LPPDataHelpers.h:68-123)', () => {
     expect(lppGetFloat(fromHex('ffc9'), 2, 10, true)).toBe(-5.5);
     expect(lppGetFloat(fromHex('019a'), 2, 100, false)).toBe(4.1);
     expect(lppGetFloat(fromHex('fffc19'), 3, 10000, true)).toBeCloseTo(-0.0999, 10);
+  });
+
+  it('putFloat / getFloat with firmware integer widths (fw: helpers-sensors-LPPDataHelpers.h:125-163)', () => {
+    // ≤ 3-byte fields: same as the double-precision helpers, rounded to float32
+    expect(lppGetFloatFw(fromHex('ffc9'), 2, 10, true)).toBe(-5.5);
+    expect(lppGetFloatFw(fromHex('019a'), 2, 100, false)).toBe(Math.fround(4.1));
+    expect(toHex(lppPutFloatFw(-5.5, 2, 10, true))).toBe('ffc9');
+    // 4 bytes: (float)uint32 rounds — 16777217 is not a float32
+    expect(lppGetFloatFw(fromHex('01000001'), 4, 1, false)).toBe(16777216);
+    // 9 bytes: only the last 4 survive the uint32 accumulator; `1ul << 71` = 0x80 (shift count mod 32)
+    expect(lppGetFloatFw(fromHex('002710000000000000'), 9, 10000, true)).toBe(0); // lat 1, lon 0, alt 0
+    expect(lppGetFloatFw(fromHex('0493e0f132f0003a98'), 9, 10000, true)).toBe(-26842.0703125);
+    expect(toHex(lppPutFloatFw(-26842.0703125, 9, 10000, true))).toBe('0000000000000000a0'); // mask (1 << 72) - 1 = 0xff
+    expect(toHex(lppPutFloatFw(26842.0703125, 9, 10000, true))).toBe('00000000000fffc660');
   });
 });
 

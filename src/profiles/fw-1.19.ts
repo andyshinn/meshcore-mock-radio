@@ -66,8 +66,6 @@ export const FW_1_19_COMMANDS: ReadonlySet<CommandType> = new Set([...commandCod
  *   default repeater build has no GPS_GUARD; those commands fall through to "Unknown command".
  * - A LocationProvider: `gps …` answers as a board without one; `applyGpsPrefs` and the gps prefs serialization
  *   (period, firstfix, fence, guard) have nothing to drive. `gps setloc` stays not implemented (SensorManager location).
- * - `LPPData::readGPS` and firmware's uint32 overflow in `getFloat` for LPP fields over 4 bytes (GPS min deltas):
- *   decoded in double precision instead.
  * - UITask / display changes and the FIRMWARE_ROLE removal (the role string is unchanged).
  * - The 60 s sensor read runs only while a subscription is active (no effect without a subscriber).
  * - simple_room_server (`room.post`, its echo guard and text checks): there is no room server node.
