@@ -382,6 +382,28 @@ describe('telemetry pushes to subscribers (fw: simple_sensor-SensorMesh.cpp:1031
     expect(s.client.got).toHaveLength(3);
   });
 
+  it('a push resolves the transport key of the region it was subscribed under, not the current default (fw-1.19: :1142-1147, :285-298)', async () => {
+    const { w, sensor, pushes } = await subscribed(FW_1_19_PROFILE, Uint8Array.of(1, LPP.VOLTAGE, 0, 10));
+    sensor.defaultRegion = 'hill'; // `region default hill`: the subscription still names region "metro"
+    await w.advance('61s');
+    expect(pushes()).toHaveLength(1);
+    const pkt = w.onAir.filter((e) => e.from === sensor.id).at(-1)?.packet as Packet;
+    expect(pkt.transportCodes).toEqual([calcTransportCode(hashtagKey('#metro'), pkt.payloadType, pkt.payload), 0]);
+  });
+
+  it('a $private region has no transport key without the key store: no push at all, not even direct (fw-1.19: :1147, helpers-RegionMap.cpp:175-176)', async () => {
+    const { w, client, sensor, pushes } = await subscribed(FW_1_19_PROFILE, Uint8Array.of(1, LPP.VOLTAGE, 0, 10), {
+      defaultRegion: '$private',
+    });
+    const entry = sensor.clients[0];
+    if (!entry) throw new Error('no client');
+    entry.outPath = new Uint8Array(0);
+    entry.outPathLen = 0; // a known (zero-hop) path: firmware would send direct, but only after getting a key
+    expect(new TextDecoder().decode(client.got[1]?.data.subarray(8, 16))).toBe('$private'); // accepted (:296-303)
+    await w.advance('130s');
+    expect(pushes()).toEqual([]);
+  });
+
   /** GPS reading helper: `lat` moves north from 30°. */
   const gpsAt = (lat: number) => [{ channel: 3, type: 'GPS' as const, value: { lat, lon: -97, alt: 150 } }];
 
