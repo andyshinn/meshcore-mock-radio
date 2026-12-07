@@ -425,6 +425,23 @@ describe('telemetry pushes to subscribers (fw: simple_sensor-SensorMesh.cpp:1031
     expect(pushes()).toHaveLength(2);
   });
 
+  it('re-subscribing with a shorter entry overwrites only its bytes of the fixed min_deltas[14]: [3, GPS, 0] keeps the 100 m threshold (fw-1.19: :296-298, helpers-ClientACL.h:35-36)', async () => {
+    let lat = 0;
+    const { w, client, sensor, pushes } = await subscribed(FW_1_19_PROFILE, gpsDelta(3, 100), {
+      telemetry: () => [{ channel: 3, type: 'GPS', value: { lat, lon: 0, alt: 0 } }],
+    });
+    // before the first read: three accepted bytes; min_deltas[2] is the 100 m entry's 0x00 already, [3..5] stay 01 86 a0
+    client.req(sensor, T0 + 2, REQ_TYPE.SUBSCRIBE, subscribe(0xc0ffee, 3600, Uint8Array.of(3, LPP.GPS, 0)));
+    await w.advance('2s');
+    expect(u32(client.got.at(-1)?.data ?? new Uint8Array(8), 4)).not.toBe(0); // accepted
+    expect(toHex(sensor.clients[0]?.sensor?.minDeltas.subarray(0, 6) ?? new Uint8Array())).toBe(
+      '038800 0186a0'.replace(' ', ''),
+    );
+    lat = 0.0004; // ≈ 44 m from the zeroed snapshot: under the 100 m threshold
+    await w.advance('60s');
+    expect(pushes().slice(1)).toEqual([]);
+  });
+
   it('gpsMovementDeltas fw-1.18: GPS is a plain value — the snapshot is putFloat of it, not the raw fix (fw: :115-119, :131-135)', async () => {
     const { w, sensor, pushes } = await subscribed(FW_1_18_PROFILE, gpsDelta(3, 100), { telemetry: () => gpsAt(30) });
     await w.advance('61s');

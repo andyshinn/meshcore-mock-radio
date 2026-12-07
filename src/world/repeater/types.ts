@@ -68,8 +68,13 @@ export interface SensorSubscription {
    * default region at subscription time — so a later `defaultRegion` change does not move the subscription).
    */
   scopeRegionName?: string;
-  /** LPP-encoded min deltas (≤ 14 bytes). */
+  /**
+   * `min_deltas[14]`: the LPP-encoded min deltas, a fixed 14-byte buffer. SUBSCRIBE overwrites only its
+   * `min_deltas_len` bytes, so bytes past a shorter request keep earlier values (fw-1.19: simple_repeater-MyMesh.cpp:482).
+   */
   minDeltas: Uint8Array;
+  /** `min_deltas_len`: how many bytes of `minDeltas` are monitored; 0 = not subscribed (UNSUBSCRIBE). */
+  minDeltasLen: number;
   /** LPP snapshot of the monitored values at the last push. */
   prevTelem: Uint8Array;
 }

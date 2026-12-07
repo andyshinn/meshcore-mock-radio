@@ -332,7 +332,8 @@ describe('SensorNode requests (fw: simple_sensor-SensorMesh.cpp:143-253, :604-64
     const s = sensor.clients[0]?.sensor;
     expect(s?.scopeRegionId).toBe(1);
     expect(s?.expiryTimestamp).toBe(rtcAtReq + 600); // fw: :228
-    expect(toHex(s?.minDeltas ?? new Uint8Array())).toBe(`02${LPP.TEMPERATURE.toString(16)}0005`);
+    expect(s?.minDeltasLen).toBe(4); // fw: :229
+    expect(toHex(s?.minDeltas ?? new Uint8Array())).toBe(`02${LPP.TEMPERATURE.toString(16)}0005${'00'.repeat(10)}`); // min_deltas[14]
     // direct request with no known scope → default scope: TRANSPORT_FLOOD with the region's transport code
     const out = w.onAir.filter((e) => e.from === sensor.id).at(-1);
     expect(out?.routeType).toBe('TRANSPORT_FLOOD');

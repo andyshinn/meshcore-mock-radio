@@ -631,7 +631,8 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
         sub.scopeRegionId = SENSOR_DEFAULTS.defaultRegionId; // fw: :227
         sub.scopeRegionName = region;
         sub.expiryTimestamp = (this.rtc.now() + timeoutSecs) >>> 0; // fw: :228
-        sub.minDeltas = payload.slice(8, 8 + minDeltasLen); // fw: :229-230
+        sub.minDeltasLen = minDeltasLen; // fw: :229; fw-1.19: :297
+        sub.minDeltas.set(payload.subarray(8, 8 + minDeltasLen)); // fw: :230 memcpy over the fixed min_deltas[14]
         w.u16(timeoutSecs).u16(0).bytes(utf8.encode(region)); // fw: :232-235
         this.scheduleReadLoop();
       } else {
@@ -641,7 +642,9 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
     }
     if (subscribe && reqType === REQ_TYPE.UNSUBSCRIBE && role >= PERM_ACL.READ_ONLY) {
       // fw: :242-251
-      from.sensor = { ...emptySubscription(), prevTelem: from.sensor?.prevTelem ?? new Uint8Array(14) }; // fw: :243-246
+      // fw: :243-246 scope, tag, expiry and min_deltas_len cleared; the min_deltas / prev_telem bytes stay
+      const sub = from.sensor ?? emptySubscription();
+      from.sensor = { ...sub, scopeRegionId: 0, pushTag: 0, expiryTimestamp: 0, minDeltasLen: 0 };
       return w.bytes(new Uint8Array(8)).bytes(this.prng.bytes(2)).finish(); // fw: :248-250
     }
     return undefined; // fw: :252 unknown command (incl. GET_STATUS, KEEP_ALIVE, not permitted)
@@ -780,7 +783,7 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
     return this.acl.clients.some((c) => {
       const s = c.sensor;
       return (
-        c.permissions !== 0 && s !== undefined && s.scopeRegionId !== 0 && s.minDeltas.length > 0 && now <= s.expiryTimestamp
+        c.permissions !== 0 && s !== undefined && s.scopeRegionId !== 0 && s.minDeltasLen > 0 && now <= s.expiryTimestamp
       );
     });
   }
@@ -837,7 +840,7 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
     const gpsMovement = this.profile.gpsMovementDeltas !== false;
     for (const c of this.acl.clients) {
       const sub = c.sensor;
-      if (c.permissions === 0 || !sub || sub.scopeRegionId === 0 || sub.minDeltas.length === 0) continue; // :1141
+      if (c.permissions === 0 || !sub || sub.scopeRegionId === 0 || sub.minDeltasLen === 0) continue; // :1141
       // :1142-1143 findById: the region named at subscription time; it is gone only when the sensor has no regions
       const name = sub.scopeRegionName;
       if (name === undefined || this.defaultRegion === undefined) continue;

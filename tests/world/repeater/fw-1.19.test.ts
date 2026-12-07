@@ -504,6 +504,30 @@ describe('subscription pushes (fw-1.19: simple_repeater-MyMesh.cpp:1458-1499)', 
   });
 });
 
+describe('min_deltas is a fixed 14-byte buffer with a separate length (fw-1.19: helpers-ClientACL.h:34-36, simple_repeater-MyMesh.cpp:481-482, :498)', () => {
+  it('a shorter re-subscribe overwrites only its own bytes; UNSUBSCRIBE clears just the length', async () => {
+    const { h, c } = await subscriber(FW119);
+    c.request(subscribeReq(1, 600, [1, LPP.VOLTAGE, 0, 10, 2, LPP.TEMPERATURE, 0, 5]));
+    await h.advance(1000);
+    c.request(subscribeReq(1, 600, [1, LPP.VOLTAGE, 0, 20]));
+    await h.advance(1000);
+    const sub = () => h.rpt.clients[0]?.sensor;
+    expect(sub()?.minDeltasLen).toBe(4);
+    expect(toHexBytes(sub()?.minDeltas.subarray(0, 8))).toBe(
+      toHexBytes(Uint8Array.of(1, LPP.VOLTAGE, 0, 20, 2, LPP.TEMPERATURE, 0, 5)),
+    );
+    c.request([REQ_TYPE.UNSUBSCRIBE]);
+    await h.advance(1000);
+    expect(sub()?.minDeltasLen).toBe(0);
+    expect(sub()?.minDeltas[3]).toBe(20); // the bytes stay (fw-1.19: :495-498)
+  });
+});
+
+const toHexBytes = (b: Uint8Array | undefined) =>
+  Array.from(b ?? [])
+    .map((x) => x.toString(16).padStart(2, '0'))
+    .join('');
+
 describe('subscription reads run on the node RTC (fw-1.19: simple_repeater-MyMesh.cpp:1458-1459, :1476)', () => {
   const pushCount = (c: TestClient) => c.opened().filter((o) => o.kind === 'response').length;
 
@@ -547,7 +571,9 @@ describe('telemHasChanged reads LPP values like LPPData::getFloat (uint32 accumu
 
 describe('telemHasChanged (fw-1.19: simple_repeater-MyMesh.cpp:253-290)', () => {
   it('compares with float32 |v - prev| > delta and snapshots every watched value on a change', () => {
-    const sub = { ...emptySubscription(), minDeltas: Uint8Array.from(VOLTAGE_DELTA) };
+    const sub = emptySubscription();
+    sub.minDeltas.set(VOLTAGE_DELTA);
+    sub.minDeltasLen = VOLTAGE_DELTA.length;
     const lpp = (v: number) => Uint8Array.of(1, LPP.VOLTAGE, (v >> 8) & 0xff, v & 0xff); // ×100
     expect(telemHasChanged(sub, lpp(400))).toBe(true);
     expect(Array.from(sub.prevTelem.subarray(0, 4))).toEqual([1, LPP.VOLTAGE, 1, 144]);
