@@ -19,6 +19,7 @@ import { splitPath } from '../packet/path.js';
 import { MockRadio } from '../radio/radio.js';
 import type { RadioOptions, RadioProfile } from '../radio/types.js';
 import { playScenario } from '../scenario/runner.js';
+import { DEFAULT_EXPECT_TIMEOUT_MS, ExpectationError } from '../testing/expect.js';
 import { toHex } from '../util/bytes.js';
 import { EventEmitter } from '../util/events.js';
 import { createPrng, type Prng } from '../util/prng.js';
@@ -28,6 +29,7 @@ import { RepeaterNode } from './nodes/repeater.js';
 import { SensorNode } from './nodes/sensor.js';
 import { ClockTimerScope } from './timers.js';
 import type {
+  AdvanceUntilOptions,
   CompanionOptions,
   DeliveryEvent,
   DropEvent,
@@ -89,6 +91,17 @@ function pathStrings(packet: Packet): string[] {
   } catch {
     return [toHex(packet.path)];
   }
+}
+
+/** Default `step` of `world.advanceUntil` (ms). */
+export const DEFAULT_ADVANCE_STEP_MS = 25;
+
+function isThenable(v: unknown): v is PromiseLike<unknown> {
+  return (
+    (typeof v === 'object' || typeof v === 'function') &&
+    v !== null &&
+    typeof (v as PromiseLike<unknown>).then === 'function'
+  );
 }
 
 /** Thrown by `world.warn` (and therefore by any warning site) when the world is `strict`. */
@@ -393,6 +406,67 @@ export class World extends EventEmitter<WorldEvents> implements WorldPort {
   /** Convenience: `clock.advance(by)`. */
   advance(by: Duration): Promise<void> {
     return this.clock.advance(by);
+  }
+
+  /**
+   * Move the clock in `step`s until `condition()` holds, or until `promise` settles (then resolve with its value or
+   * reject with its error). For the waiters (`radio.expectCommand`, `waitForPush`, `waitForFrame`) and for client
+   * calls whose reply or timeout sits behind a timer, which never move the clock themselves.
+   *
+   * The condition (or whether the promise settled) is checked before the first step, after one microtask so an
+   * already-settled promise counts, and after each `clock.advance(step)`. That works on every clock kind; on the
+   * real clock it waits in real time. The promise's handlers are attached at once, so a rejection while time moves
+   * is not reported as unhandled. When `timeout` of clock time passed first, rejects with an `ExpectationError`
+   * that names `what`; the clock then stands exactly `timeout` later. Errors thrown by the condition or by
+   * `clock.advance` (a timer callback that threw) reject it as they are.
+   */
+  advanceUntil(condition: () => boolean, opts?: AdvanceUntilOptions): Promise<void>;
+  advanceUntil<T>(promise: PromiseLike<T>, opts?: AdvanceUntilOptions): Promise<T>;
+  async advanceUntil(target: (() => boolean) | PromiseLike<unknown>, opts: AdvanceUntilOptions = {}): Promise<unknown> {
+    let outcome: { ok: true; value: unknown } | { ok: false; error: unknown } | undefined;
+    let done: () => boolean;
+    if (typeof target === 'function') {
+      done = () => {
+        const r: unknown = target();
+        if (isThenable(r)) {
+          throw new TypeError('world.advanceUntil: the condition returned a promise; pass the promise itself instead');
+        }
+        return Boolean(r);
+      };
+    } else if (isThenable(target)) {
+      target.then(
+        (value) => {
+          outcome = { ok: true, value };
+        },
+        (error: unknown) => {
+          outcome = { ok: false, error };
+        },
+      );
+      done = () => outcome !== undefined;
+    } else {
+      throw new TypeError(`world.advanceUntil: expected a condition function or a promise, got ${typeof target}`);
+    }
+    const timeoutMs = parseDuration(opts.timeout ?? DEFAULT_EXPECT_TIMEOUT_MS);
+    const stepMs = parseDuration(opts.step ?? DEFAULT_ADVANCE_STEP_MS);
+    if (!(timeoutMs >= 0)) throw new RangeError(`world.advanceUntil: timeout must be >= 0 (got ${String(opts.timeout)})`);
+    if (!(stepMs > 0)) throw new RangeError(`world.advanceUntil: step must be > 0 (got ${String(opts.step)})`);
+
+    await Promise.resolve();
+    let elapsed = 0;
+    while (!done()) {
+      if (elapsed >= timeoutMs) {
+        const what = typeof opts.what === 'function' ? opts.what() : opts.what;
+        const subject = what ?? (typeof target === 'function' ? 'the condition' : 'the promise');
+        throw new ExpectationError(
+          `world.advanceUntil: timed out after ${timeoutMs}ms of clock time waiting for ${subject}`,
+        );
+      }
+      const by = Math.min(stepMs, timeoutMs - elapsed);
+      await this.clock.advance(by);
+      elapsed += by;
+    }
+    if (outcome && !outcome.ok) throw outcome.error;
+    return outcome?.value;
   }
 
   /**

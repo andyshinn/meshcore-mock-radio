@@ -321,6 +321,7 @@ await world.play(s => s
 
 // expectations
 await radio.expectCommand('SEND_TXT_MSG', { text: 'hello' });
+await world.advanceUntil(radio.expectCommand('SET_DEVICE_TIME')); // fake clocks: step time until it settles
 const status = await radio.waitForPush('STATUS_RESPONSE');
 rpt.on('cli', 'neighbors', () => '-none-');       // override one CLI reply
 rpt.onCli('ver', { reply: 'v1', delay: '45s' });  // a late reply: lands after the client gave up
