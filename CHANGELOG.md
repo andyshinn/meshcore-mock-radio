@@ -8,6 +8,31 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **MeshCore firmware v1.19.0 support: the `fw-1.19` profile.** It is checked against the `companion-v1.19.0` sources,
+  now vendored under `docs/firmware/v1.19.0/` (the v1.18.0 copy stays in `docs/firmware/`). 1.19 adds no companion
+  command, response or push code and changes no frame layout (`FIRMWARE_VER_CODE` stays 14); every behaviour change
+  is a profile switch that `fw-1.18` and `fw-1.17` set to the old behaviour. `FW_1_19_PROFILE`, `FW_1_19_FEATURES`,
+  `FW_1_19_COMMANDS`, `FW_1_19_REPEATER` and `FW_1_19_SENSOR` are exported.
+  - Companion radio: a `SEND_CHANNEL_TXT_MSG` frame shorter than 7 bytes answers ERR UNSUPPORTED_CMD; an inbound DM
+    or CLI text that is not valid UTF-8 (or has control characters or non-zero padding) is dropped with no push and
+    no ACK; empty (all-zero key) contact slots no longer match lookups, hash searches or adverts; a flooded ACK from
+    a contact with a known path triggers the return-path retry (a direct PATH 3 s later); a 32-byte contact name is
+    cut to 31 bytes. Companion CLI: float `tz.offset`, `get/set ble.name`, `get/set adc.multiplier`, the `gps …`
+    family (answered as a board with no GPS), and 1.19-only "nan" rejection for `set af` / `set dutycycle` and signed
+    `get tx`.
+  - Repeater: read-only password logins (`roPassword` option, `get/set ro.password`), with read-only and guest logins
+    kept as unsaved shared logins that are evicted first and never change a saved entry; a client table full of
+    admins refuses new logins; `SUBSCRIBE` / `UNSUBSCRIBE` requests with telemetry pushes when a watched value
+    changes; requests use their own replay timestamp; GET_STATUS dup counters saturate at 0xFFFF; invalid UTF-8 CLI
+    text is dropped and sets `ERR_EVENT_DIAG1`; the repeater's own CLI replies coming back as commands are dropped;
+    CLI replies may be up to 162 bytes; the scope 0 rule for transport floods; new CLI texts (`gps …`,
+    `get/set advert.loc`, `sensor list` paging, password "must differ" checks).
+  - Sensor: admin, read-only and guest password logins (`guestPassword` / `roPassword` options) with the same
+    shared-login rules; telemetry limited by role (guests get base telemetry, read-only password logins get no
+    location); GPS-movement subscriptions (an LPP_GPS delta is a distance in metres); the UTF-8 and reply-echo
+    guards; the stricter `io` command (`gpio` option).
+  - The simulated remote `CompanionNode` follows the same 1.19 rules (ACK return-path retry, UTF-8 drop, empty
+    slots skipped).
 - `faults.replyTo(command, { delay } | { drop: true }, where?)` on every transport's `faults`: delay or drop the
   response frame(s) to the next matching command from that connection, without touching pushes, other commands or
   other connections ([#25](https://github.com/andyshinn/meshcore-mock-radio/issues/25)). `where` is a partial or a
@@ -107,6 +132,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **The default profile is now `fw-1.19`** (was `fw-1.18`): DEVICE_INFO reports `v1.19.0` / `3 Dec 2026`, repeaters
+  and sensors report `v1.19.0`, and the 1.19 behaviour listed under Added applies. Pass `profile: 'fw-1.18'` to keep
+  the previous behaviour. `companionFeatures()`, `repeaterProfile()` and `sensorProfile()` fill missing fields with
+  the fw-1.19 values, and `withoutCommands` ids start with `fw-1.19` for the default profile.
+- Sensor nodes now push telemetry to subscribers on every profile that has `SUBSCRIBE` (fw-1.18 too): a 60 s read
+  runs while a subscription is active and a changed value is sent as a RESPONSE with the subscription tag. Before,
+  subscriptions were stored but never pushed.
+- The remote `CompanionNode`'s peer search uses the profile's `maxSearchResults` (8 on fw-1.17) instead of 24.
 - **`clock: 'vitest'` fixtures start fake time at a fixed instant**
   ([#30](https://github.com/andyshinn/meshcore-mock-radio/issues/30)). When the fixture installs fake timers it
   passes `now: world.clockOptions.startTime ?? DEFAULT_VIRTUAL_START_TIME` (2026-01-01, the virtual clock's start),
