@@ -221,6 +221,42 @@ describe('CompanionNode inboxLimit (mock-only bound)', () => {
  * fw-1.19 BaseChatMesh changes on the remote companion, driven by the world profile's `CompanionFeatures`
  * (makeWorld defaults to FW_1_18_PROFILE). Cites: `fw-1.19:` = docs/firmware/v1.19.0/, `fw:` = the v1.18.0 copy.
  */
+describe('CompanionNode fw-1.17 CLI text types (cliCommandTxtType / cliDataPathReturn)', () => {
+  /** Alice floods one CLI_COMMAND and one CLI_DATA to Bob over a direct link; what Bob keeps and puts on air. */
+  async function cliTexts(profile: RadioProfile) {
+    const w = makeWorld({ seed: 5, profile });
+    const alice: CompanionNode = new Companion(w, { name: 'Alice' });
+    const bob: CompanionNode = new Companion(w, { name: 'Bob' });
+    w.link(alice, bob, L);
+    alice.dm(bob, 'get name', { txtType: TXT_TYPE.CLI_COMMAND });
+    alice.dm(bob, 'data', { txtType: TXT_TYPE.CLI_DATA });
+    await w.advance('5s');
+    return {
+      kept: bob.messages.map((m) => [m.txtType, m.text]),
+      bobTx: w.onAir.filter((e) => e.from === 'bob').map((e) => `${e.payloadType}:${e.routeType}`),
+      learnt: alice.peer(bob)?.outPathLen,
+    };
+  }
+
+  it('fw-1.17: a CLI_COMMAND is ignored; a flooded CLI_DATA is kept and answered with a flooded PATH (upstream companion-v1.17.1 src/helpers/BaseChatMesh.cpp:256-265, :287-289)', async () => {
+    const r = await cliTexts(FW_1_17_PROFILE);
+    expect(r.kept).toEqual([[TXT_TYPE.CLI_DATA, 'data']]);
+    expect(r.bobTx).toEqual(['PATH:FLOOD']);
+    expect(r.learnt).toBe(0); // Alice learnt the zero-hop path to Bob from it
+  });
+
+  it('fw-1.18 / fw-1.19: both are kept, no PATH return (fw: helpers-BaseChatMesh.cpp:258-261; fw-1.19: :268-271)', async () => {
+    for (const profile of [FW_1_18_PROFILE, FW_1_19_PROFILE]) {
+      const r = await cliTexts(profile);
+      expect(r.kept, profile.id).toEqual([
+        [TXT_TYPE.CLI_COMMAND, 'get name'],
+        [TXT_TYPE.CLI_DATA, 'data'],
+      ]);
+      expect(r.bobTx, profile.id).toEqual([]);
+    }
+  });
+});
+
 describe('CompanionNode fw-1.19 BaseChatMesh changes', () => {
   const air = (w: ReturnType<typeof makeWorld>) => w.onAir.map((e) => `${e.from}:${e.payloadType}:${e.routeType}`);
 

@@ -408,8 +408,29 @@ export class CompanionNode extends BaseNode<CompanionEvents, CompanionPeer, Reso
         if (this.options.ack !== false) this.replyAck(inbound, peer, signedTextAck(data, this.publicKey));
         return;
       }
-      case TXT_TYPE.CLI_DATA: // fw: :258-261 — no ACK.
-      case TXT_TYPE.CLI_COMMAND: // fw: :262-291 — base onCLICommandRecv leaves the reply empty → no reply.
+      case TXT_TYPE.CLI_DATA: {
+        this.record(m); // fw: :258-261 — no ACK.
+        if (m.flood && companionFeatures(this.world.profile).cliDataPathReturn) {
+          // fw-1.17 only (upstream companion-v1.17.1 src/helpers/BaseChatMesh.cpp:258-263): a flooded CLI_DATA is
+          // answered with a reciprocal PATH return (no extra), `sendFloodScoped(from, path)` with no delay.
+          const path = createPathReturn(
+            this.identity,
+            peer.publicKey,
+            peer.secret,
+            pkt.path,
+            packetPathLen(pkt),
+            0,
+            new Uint8Array(0),
+            this.prng,
+          );
+          if (path) this.mesh.sendFlood(path, { delayMs: 0, pathHashSize: this.floodPathHashSize() });
+        }
+        return;
+      }
+      case TXT_TYPE.CLI_COMMAND:
+        // fw: :262-291 — base onCLICommandRecv leaves the reply empty → no reply. fw-1.17 has no CLI_COMMAND branch:
+        // "unsupported message type", ignored (upstream companion-v1.17.1 src/helpers/BaseChatMesh.cpp:287-289).
+        if (!companionFeatures(this.world.profile).cliCommandTxtType) return;
         this.record(m);
         return;
       default:
