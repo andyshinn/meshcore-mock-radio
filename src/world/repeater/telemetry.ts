@@ -78,7 +78,8 @@ export function emptySubscription(): SensorSubscription {
     expiryTimestamp: 0,
     pushTag: 0,
     scopeRegionId: 0,
-    minDeltas: new Uint8Array(0),
+    minDeltas: new Uint8Array(MAX_MIN_DELTAS),
+    minDeltasLen: 0,
     prevTelem: new Uint8Array(MAX_MIN_DELTAS),
   };
 }
@@ -165,8 +166,12 @@ export interface TelemHasChangedOptions {
  * `opts.gpsMovement` (the fw-1.19 sensor) handles GPS entries as movement thresholds.
  */
 export function telemHasChanged(sub: SensorSubscription, telemetry: Uint8Array, opts: TelemHasChangedOptions = {}): boolean {
-  const deltas = sub.minDeltas;
-  const len = deltas.length;
+  // `min_deltas[14]` is followed by `prev_telem[14]` in the struct (fw-1.19: helpers-ClientACL.h:35-36): a delta read
+  // past byte 14 (a long last entry) runs into the snapshot, as in firmware.
+  const deltas = new Uint8Array(2 * MAX_MIN_DELTAS);
+  deltas.set(sub.minDeltas.subarray(0, MAX_MIN_DELTAS));
+  deltas.set(sub.prevTelem.subarray(0, MAX_MIN_DELTAS), MAX_MIN_DELTAS);
+  const len = sub.minDeltasLen;
   const gps = opts.gpsMovement === true;
   const at = (b: Uint8Array, from: number, size: number) => {
     const out = new Uint8Array(size);
@@ -256,8 +261,10 @@ export const handleSubscribeReq: RepeaterRequestHandlerSync = (req, node) => {
     if (timeoutSecs > TELEM_SUBSCRIBE_MAX_SECS) timeoutSecs = TELEM_SUBSCRIBE_MAX_SECS; // :478 impose max
     sub.scopeRegionId = r.id; // :479
     sub.expiryTimestamp = (ctx.rtc.now() + timeoutSecs) >>> 0; // :480
-    // :481-482 (firmware memcpys min_deltas_len bytes even when the request is shorter; the mock keeps what arrived)
-    sub.minDeltas = payload.slice(8, 8 + minDeltasLen);
+    // :481-482 memcpy over the fixed buffer: only the first min_deltas_len bytes change (firmware copies them even
+    // past a shorter request; the mock copies what arrived and leaves the rest)
+    sub.minDeltasLen = minDeltasLen;
+    sub.minDeltas.set(payload.subarray(8, 8 + minDeltasLen));
     scheduleTelemetryLoop(node);
     return new ByteWriter(4 + r.name.length * 4)
       .u16(timeoutSecs) // :484
@@ -270,14 +277,14 @@ export const handleSubscribeReq: RepeaterRequestHandlerSync = (req, node) => {
 
 /**
  * REQ_TYPE_UNSUBSCRIBE (fw-1.19: simple_repeater-MyMesh.cpp:494-503), role ≥ READ_ONLY: clears scope, tag, expiry and
- * the min deltas length (`prev_telem` / the delta bytes stay); reply 8 zero bytes + 2 random bytes.
+ * `min_deltas_len` (`prev_telem` and the delta bytes stay); reply 8 zero bytes + 2 random bytes.
  */
 export const handleUnsubscribeReq: RepeaterRequestHandlerSync = (req, node) => {
   const ctx = node.context;
   if (ctx.state.profile.subscribeRequests === false) return undefined;
   if (!mayMonitor(req.client)) return undefined;
   const sub = req.client.sensor ?? emptySubscription();
-  req.client.sensor = { ...sub, scopeRegionId: 0, pushTag: 0, expiryTimestamp: 0, minDeltas: new Uint8Array(0) }; // :495-498
+  req.client.sensor = { ...sub, scopeRegionId: 0, pushTag: 0, expiryTimestamp: 0, minDeltasLen: 0 }; // :495-498
   return new ByteWriter(10).bytes(new Uint8Array(8)).bytes(ctx.prng.bytes(2)).finish(); // :500-502
 };
 
@@ -285,7 +292,7 @@ export const handleUnsubscribeReq: RepeaterRequestHandlerSync = (req, node) => {
 function isActive(c: ClientInfo, nowSecs: number): boolean {
   const s = c.sensor;
   return (
-    c.permissions !== 0 && s !== undefined && s.scopeRegionId !== 0 && s.minDeltas.length > 0 && nowSecs <= s.expiryTimestamp
+    c.permissions !== 0 && s !== undefined && s.scopeRegionId !== 0 && s.minDeltasLen > 0 && nowSecs <= s.expiryTimestamp
   );
 }
 
@@ -368,7 +375,7 @@ export function telemetryLoopTick(ctx: RepeaterContext): void {
   const telemetry = buildRepeaterTelemetry(ctx, 0xff); // :1460-1468 querySensors(0xFF, …)
   for (const c of state.acl.clients) {
     const sub = c.sensor;
-    if (c.permissions === 0 || !sub || sub.scopeRegionId === 0 || sub.minDeltas.length === 0) continue; // :1473
+    if (c.permissions === 0 || !sub || sub.scopeRegionId === 0 || sub.minDeltasLen === 0) continue; // :1473
     const r = state.regions.findById(sub.scopeRegionId); // :1474
     if (!r) continue; // :1475 unknown region scope
     if (curr > sub.expiryTimestamp) continue; // :1476 subscription expired

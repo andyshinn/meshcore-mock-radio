@@ -149,7 +149,9 @@ All notable changes to this project are documented here. The format follows
   key of the region the subscription was made under (changing `defaultRegion` later does not move it), and a
   `$private` region, whose keys the mock does not model, gets no pushes. Subscription deltas and snapshots use
   firmware's 32-bit `LPPData` arithmetic (`lppGetFloatFw` / `lppPutFloatFw`), so a GPS, accelerometer or gyrometer
-  field keeps only its last 4 bytes as on the device (shift counts of 32 or more taken mod 32, as on ESP32). Before,
+  field keeps only its last 4 bytes as on the device (shift counts of 32 or more taken mod 32, as on ESP32).
+  `SensorSubscription.minDeltas` is the fixed 14-byte `min_deltas` buffer with a separate `minDeltasLen`: a shorter
+  re-subscribe overwrites only its own bytes, and UNSUBSCRIBE clears just the length. Before,
   subscriptions were stored but never pushed.
 - The remote `CompanionNode`'s peer search uses the profile's `maxSearchResults` (8 on fw-1.17) instead of 24.
 - **`clock: 'vitest'` fixtures start fake time at a fixed instant**
