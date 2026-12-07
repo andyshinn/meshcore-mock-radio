@@ -6,7 +6,7 @@ import { VirtualClock } from '../../src/clock/virtual.js';
 import { ADV_TYPE, PAYLOAD_TYPE, ROUTE_TYPE } from '../../src/constants/packet.js';
 import type { RxInfo } from '../../src/mesh/types.js';
 import { encodePacket, type Packet } from '../../src/packet/packet.js';
-import { FW_1_18_PROFILE } from '../../src/radio/profile.js';
+import { FW_1_18_PROFILE, type RadioProfile } from '../../src/radio/profile.js';
 import { BaseNode } from '../../src/world/node.js';
 import type { NodeOptions, WorldPort } from '../../src/world/types.js';
 import { World } from '../../src/world/world.js';
@@ -16,6 +16,8 @@ export interface MakeWorldOptions {
   strict?: boolean;
   hopLatencyMs?: number;
   clock?: VirtualClock;
+  /** Default FW_1_18_PROFILE (the tests here were written against v1.18.0); pass FW_1_19_PROFILE for 1.19. */
+  profile?: RadioProfile;
 }
 
 export function makeWorld(opts: MakeWorldOptions = {}): World {
@@ -24,7 +26,7 @@ export function makeWorld(opts: MakeWorldOptions = {}): World {
     clock,
     ownsClock: opts.clock === undefined,
     seed: opts.seed ?? 1,
-    profile: FW_1_18_PROFILE,
+    profile: opts.profile ?? FW_1_18_PROFILE,
     strict: opts.strict ?? false,
     hopLatencyMs: opts.hopLatencyMs ?? 300,
   });

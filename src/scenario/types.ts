@@ -201,6 +201,7 @@ export interface ScenarioRepeater extends ScenarioNodeBase {
   type: 'repeater';
   password?: string;
   guestPassword?: string;
+  roPassword?: string;
   acl?: ScenarioAclEntry[];
   owner?: string;
   regions?: RegionSeed[];

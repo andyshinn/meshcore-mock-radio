@@ -86,10 +86,16 @@ export class RegionMap {
    * `findMatch(packet, mask)` (fw: helpers-RegionMap.cpp:190-205): the wildcard when `transport_codes[0] == 0`;
    * else the first region allowed by `mask` whose key yields the packet's code; undefined when none.
    * `codeZeroWildcard` false = fw-1.17 (no :191 line; no key yields code 0, so code 0 matches nothing).
+   * `checkWildcardFlags` (default true = fw-1.19: helpers-RegionMap.cpp:191): code 0 yields the wildcard only when the
+   * wildcard's flags allow `mask`; false = fw-1.18 (always the wildcard).
    */
-  findMatch(packet: Packet, mask: number, codeZeroWildcard = true): RegionEntry | undefined {
+  findMatch(packet: Packet, mask: number, codeZeroWildcard = true, checkWildcardFlags = true): RegionEntry | undefined {
     const code = packet.transportCodes?.[0] ?? 0;
-    if (code === 0) return codeZeroWildcard ? this.wildcard : undefined; // fw: :191 (fw-1.17: none)
+    if (code === 0) {
+      if (!codeZeroWildcard) return undefined; // fw-1.17: none
+      if (checkWildcardFlags && (this.wildcard.flags & mask) !== 0) return undefined; // fw-1.19: :191
+      return this.wildcard; // fw: :191
+    }
     for (const region of this.regions) {
       if ((region.flags & mask) !== 0) continue; // fw: :194
       const key = this.transportKeyFor(region); // fw: :195-196

@@ -73,6 +73,20 @@ export const FW_1_19_REPEATER: RepeaterProfile = Object.freeze({
   discoverWhenHidden: false,
   transportCodeZeroWildcard: true,
   powerCommand: true,
+  readOnlyPassword: true, // fw-1.19: simple_repeater-MyMesh.cpp:117-149, helpers-ClientACL.cpp:97-124
+  aclKeepsAdmins: true, // fw-1.19: helpers-ClientACL.cpp:118-119
+  separateReqTimestamp: true, // fw-1.19: simple_repeater-MyMesh.cpp:804, :808
+  subscribeRequests: true, // fw-1.19: simple_repeater-MyMesh.cpp:461-503, :1458-1499
+  statusDupsSaturate: true, // fw-1.19: simple_repeater-MyMesh.cpp:313-314
+  textPayloadValidation: true, // fw-1.19: simple_repeater-MyMesh.cpp:837-839
+  replyEchoGuard: true, // fw-1.19: simple_repeater-MyMesh.cpp:840-841, :884
+  cliReplyMaxBytes: 163, // fw-1.19: simple_repeater-MyMesh.cpp:866-867 temp[169]
+  gpsPrefsCli: true, // fw-1.19: helpers-CommonCLI.cpp:360-361
+  advertLocCommands: true, // fw-1.19: helpers-CommonCLI.cpp:476-491, :706-719
+  sensorListPaging: true, // fw-1.19: helpers-CommonCLI.cpp:327-359
+  numericRadioArgs: true, // fw-1.19: helpers-CommonRadioPrefs.cpp:88, :106
+  signedTxPower: true, // fw-1.19: helpers-CommonRadioPrefs.cpp:153-155
+  scopeZeroUnscoped: true, // fw-1.19: helpers-RegionMap.cpp:191, helpers-RoutingPolicy.h:20
 });
 
 /** simple_sensor @ repeater-v1.19.0 (same tag family). */

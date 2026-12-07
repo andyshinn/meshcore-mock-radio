@@ -6,18 +6,44 @@
  * `get/set direct.txdelay`. Number formatting follows `StrHelper::ftoa` / `ftoa3` (./format.ts).
  *
  * The getters/setters are the repeater NodePrefs `RadioPrefs` adapter (fw: helpers-CommonCLI.h:100-135): floats
- * are stored as float32, `tx_power_dbm` is int8 behind a uint8 interface (so `get tx` after `set tx -9` prints
- * 247, like firmware), `agc_reset_interval` is stored as secs / 4. Also used by radio-remote for the companion's
- * own CLI (RUN_CLI_COMMAND).
+ * are stored as float32, `tx_power_dbm` is int8 — behind a uint8 interface in fw-1.18 (so `get tx` after `set tx -9`
+ * prints 247), an int8 one in fw-1.19 (prints -9; fw-1.19: helpers-CommonRadioPrefs.h:33-34), `agc_reset_interval` is
+ * stored as secs / 4. Also used by radio-remote for the companion's own CLI (RUN_CLI_COMMAND).
+ *
+ * fw-1.19 differences (`RadioPrefsBehaviour`, default fw-1.19): `set af` / `set dutycycle` refuse text that does not
+ * look like a number ("nan", "inf"; fw-1.19: helpers-CommonRadioPrefs.cpp:14-18, :88, :106) and `get tx` is signed.
  */
 import { cAtof, cAtoi, cStrtof, f32, ftoa, ftoa3, i8, parseTextParts, u8 } from './format.js';
 import type { RadioPrefsTarget } from './types.js';
+
+/**
+ * CommonRadioPrefs behaviour that changed in fw-1.19 (each field defaults to fw-1.19; the repeater passes its
+ * `RepeaterProfile` switches of the same names).
+ */
+export interface RadioPrefsBehaviour {
+  /** `looksLikeANumber` guard on `set af` / `set dutycycle` (fw-1.19: helpers-CommonRadioPrefs.cpp:88, :106). */
+  readonly numericRadioArgs?: boolean;
+  /** `get tx` prints int8 (fw-1.19: helpers-CommonRadioPrefs.cpp:154; fw-1.18 uint8, fw: helpers-CommonCLI.h:118). */
+  readonly signedTxPower?: boolean;
+}
+
+/**
+ * `looksLikeANumber(s)` (fw-1.19: helpers-CommonRadioPrefs.cpp:14-18): after optional white space and one sign, a
+ * digit or '.'.
+ */
+export function looksLikeANumber(s: string): boolean {
+  let i = 0;
+  while (i < s.length && /[ \t\n\v\f\r]/.test(s[i] as string)) i++; // isspace
+  if (s[i] === '+' || s[i] === '-') i++;
+  const c = s[i];
+  return c !== undefined && ((c >= '0' && c <= '9') || c === '.');
+}
 
 /** One radio-prefs command: firmware match + handler. `dirty` = a setter ran (`markDirty`, crp setters). */
 export interface RadioPrefsCommand {
   readonly name: string;
   match(command: string): boolean;
-  run(command: string, prefs: RadioPrefsTarget): { reply: string; dirty: boolean };
+  run(command: string, prefs: RadioPrefsTarget, behaviour?: RadioPrefsBehaviour): { reply: string; dirty: boolean };
   /** `crp:<line>`. */
   readonly fw: string;
   readonly rebootRequired?: boolean;
@@ -70,9 +96,11 @@ export const RADIO_PREFS_COMMANDS: readonly RadioPrefsCommand[] = [
     name: 'set af',
     fw: 'crp:69-79',
     match: prefix('set af '),
-    run: (c, p) => {
+    run: (c, p, b) => {
       const { value: af, consumed } = cStrtof(c.slice(7));
-      if (consumed === 0 || af < 0 || af > 9) return ok('ERROR: af must be 0-9'); // crp:72-73
+      const numeric = b?.numericRadioArgs === false || looksLikeANumber(c.slice(7)); // fw-1.19: crp :88
+      // crp:72-73 (a NaN passes the range check, so fw-1.18 accepts "nan"; fw-1.19 refuses it by the text)
+      if (consumed === 0 || !numeric || af < 0 || af > 9) return ok('ERROR: af must be 0-9');
       p.airtimeFactor = af;
       return ok('OK', true);
     },
@@ -87,9 +115,10 @@ export const RADIO_PREFS_COMMANDS: readonly RadioPrefsCommand[] = [
     name: 'set dutycycle',
     fw: 'crp:88-100',
     match: prefix('set dutycycle '),
-    run: (c, p) => {
+    run: (c, p, b) => {
       const dc = f32(cAtof(c.slice(14)));
-      if (dc < 1 || dc > 100) return ok('ERROR: dutycycle must be 1-100'); // crp:90-91
+      const numeric = b?.numericRadioArgs === false || looksLikeANumber(c.slice(14)); // fw-1.19: crp :106
+      if (!numeric || dc < 1 || dc > 100) return ok('ERROR: dutycycle must be 1-100'); // crp:90-91
       p.airtimeFactor = f32(f32(100 / dc) - 1); // crp:93
       return ok(`OK - ${dutyText(p.airtimeFactor)}`, true); // crp:94-97
     },
@@ -139,7 +168,8 @@ export const RADIO_PREFS_COMMANDS: readonly RadioPrefsCommand[] = [
     name: 'get tx',
     fw: 'crp:137-140',
     match: (c) => c.startsWith('get tx') && (c.length === 6 || c[6] === ' '),
-    run: (_c, p) => ok(`> ${u8(p.txPowerDbm)}`), // uint8_t getTxPower() over int8_t tx_power_dbm
+    // fw-1.18: uint8_t getTxPower() over int8_t tx_power_dbm; fw-1.19: (int32_t) of int8_t getTxPower() (crp :154)
+    run: (_c, p, b) => ok(`> ${b?.signedTxPower === false ? u8(p.txPowerDbm) : i8(p.txPowerDbm)}`),
   },
   {
     name: 'set tx',
@@ -251,10 +281,11 @@ export const RADIO_PREFS_COMMANDS: readonly RadioPrefsCommand[] = [
 export function runRadioPrefsCommand(
   command: string,
   prefs: RadioPrefsTarget,
+  behaviour?: RadioPrefsBehaviour,
 ): { reply: string; dirty: boolean; command: RadioPrefsCommand } | undefined {
   const cmd = RADIO_PREFS_COMMANDS.find((c) => c.match(command));
   if (!cmd) return undefined; // crp:231 not handled
-  return { ...cmd.run(command, prefs), command: cmd };
+  return { ...cmd.run(command, prefs, behaviour), command: cmd };
 }
 
 /**
@@ -266,7 +297,8 @@ export function handleRadioPrefsCommand(
   command: string,
   prefs: RadioPrefsTarget,
   senderTimestamp: number,
+  behaviour?: RadioPrefsBehaviour,
 ): string | undefined {
   void senderTimestamp; // crp:31 — accepted, never consulted
-  return runRadioPrefsCommand(command, prefs)?.reply;
+  return runRadioPrefsCommand(command, prefs, behaviour)?.reply;
 }

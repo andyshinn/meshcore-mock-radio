@@ -57,6 +57,24 @@ export const FW_1_18_REPEATER: RepeaterProfile = Object.freeze({
   discoverWhenHidden: false, // fw: simple_repeater-MyMesh.cpp:793 `!isHiddenNode()`, MyMesh.h:190-192
   transportCodeZeroWildcard: true, // fw: helpers-RegionMap.cpp:191
   powerCommand: true, // fw: helpers-CommonCLI.cpp:287-299
+  // ---- fw-1.19 switches set to the 1.18 behaviour (see `RepeaterProfile` for both cites) ----
+  readOnlyPassword: false, // fw: simple_repeater-MyMesh.cpp:101-124 vs fw-1.19: simple_repeater-MyMesh.cpp:117-149
+  aclKeepsAdmins: false, // fw: helpers-ClientACL.cpp:99, :112 vs fw-1.19: helpers-ClientACL.cpp:118-119
+  separateReqTimestamp: false, // fw: simple_repeater-MyMesh.cpp:676, :680 vs fw-1.19: simple_repeater-MyMesh.cpp:804, :808
+  subscribeRequests: false, // fw: simple_repeater-MyMesh.cpp:376 vs fw-1.19: simple_repeater-MyMesh.cpp:461-503
+  statusDupsSaturate: false, // fw: simple_repeater-MyMesh.cpp:232-233 vs fw-1.19: simple_repeater-MyMesh.cpp:313-314
+  textPayloadValidation: false, // fw: simple_repeater-MyMesh.cpp:707-709 vs fw-1.19: simple_repeater-MyMesh.cpp:837-839
+  replyEchoGuard: false, // fw: simple_repeater-MyMesh.cpp:707-709 vs fw-1.19: simple_repeater-MyMesh.cpp:840-841
+  cliReplyMaxBytes: 160, // fw: simple_repeater-MyMesh.cpp:733 temp[166] vs fw-1.19: simple_repeater-MyMesh.cpp:867 temp[169]
+  gpsPrefsCli: false, // fw: helpers-CommonCLI.cpp:346-437 (ENV_INCLUDE_GPS) vs fw-1.19: helpers-CommonCLI.cpp:360-361
+  advertLocCommands: false, // fw: helpers-CommonCLI.cpp:695-698, :832-834 vs fw-1.19: helpers-CommonCLI.cpp:476-491, :706-719
+  sensorListPaging: false, // fw: helpers-CommonCLI.cpp:319-343 vs fw-1.19: helpers-CommonCLI.cpp:327-359
+  // upstream src/helpers/CommonRadioPrefs.cpp:72, :90 @ repeater-v1.18.0 vs fw-1.19: helpers-CommonRadioPrefs.cpp:88, :106
+  numericRadioArgs: false,
+  signedTxPower: false, // fw: helpers-CommonCLI.h:118-119 (uint8_t) vs fw-1.19: helpers-CommonRadioPrefs.h:33-34 (int8_t)
+  // fw: helpers-RegionMap.cpp:191, upstream src/helpers/RoutingPolicy.h:15-22 @ repeater-v1.18.0 vs
+  // fw-1.19: helpers-RegionMap.cpp:191, helpers-RoutingPolicy.h:20
+  scopeZeroUnscoped: false,
 });
 
 /** simple_sensor @ repeater-v1.18.0 (same tag family). */

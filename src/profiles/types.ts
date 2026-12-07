@@ -183,6 +183,102 @@ export interface RepeaterProfile {
    * "Unknown command" (:444). Undefined = true (fw-1.18). Read by the repeater CLI table (`cli/commands.ts`).
    */
   readonly powerCommand?: boolean;
+
+  // ---- fw-1.19 additions (optional; undefined = the fw-1.19 behaviour, fw-1.18 / fw-1.17 set false) ----
+
+  /**
+   * `ro.password` (#4014): `NodePrefs.ro_password` (fw-1.19: helpers-CommonCLI.h:41, default blank); a login with it
+   * gets PERM_ACL_READ_ONLY (fw-1.19: simple_repeater-MyMesh.cpp:117-118, checked between admin and guest); guest and
+   * read-only logins are `shared_login` entries — RAM only, never saved (fw-1.19: helpers-ClientACL.cpp:64), evicted
+   * before saved entries and never evicting one (fw-1.19: helpers-ClientACL.cpp:97-121), never changing a saved
+   * entry's permissions (fw-1.19: simple_repeater-MyMesh.cpp:128-142); `last_activity` is updated for every successful
+   * login (fw-1.19: :149); CLI `get/set ro.password` and the "must differ" checks on `password`, `set guest.password`
+   * and `set ro.password` (fw-1.19: helpers-CommonCLI.cpp:269-280, :492-511, :722-723). fw-1.18: false — admin or
+   * guest only, the login overwrites the role bits of any entry, `last_activity` only on a password login, no
+   * `ro.password` key (fw: simple_repeater-MyMesh.cpp:101-124, helpers-CommonCLI.cpp:267-272, :513-516, :709-710).
+   * Read by `login.ts`, `ClientAcl` and the CLI table.
+   */
+  readonly readOnlyPassword?: boolean;
+  /**
+   * A full ACL whose entries are all admins (or, for a shared-password login, all saved) is not overwritten:
+   * `putClient` returns NULL, the login gets no reply and `setperm` answers "Err - invalid params"
+   * (fw-1.19: helpers-ClientACL.cpp:99, :118-119, :145-146; simple_repeater-MyMesh.cpp:130). fw-1.18: false — the last slot
+   * is overwritten even when it is an admin (fw: helpers-ClientACL.cpp:99, :112). Read by `ClientAcl`.
+   */
+  readonly aclKeepsAdmins?: boolean;
+  /**
+   * REQ replay protection uses its own `last_req_timestamp`, so a REQ and a CLI line / login no longer share one
+   * counter (fw-1.19: simple_repeater-MyMesh.cpp:804, :808; helpers-ClientACL.h:22). fw-1.18: false — `last_timestamp`
+   * for everything (fw: simple_repeater-MyMesh.cpp:676, :680). Read by `requests.ts`.
+   */
+  readonly separateReqTimestamp?: boolean;
+  /**
+   * REQ_TYPE_SUBSCRIBE (8) / REQ_TYPE_UNSUBSCRIBE (9) for clients with role ≥ READ_ONLY and the 60 s telemetry push to
+   * subscribers whose monitored values moved more than their min deltas (fw-1.19: simple_repeater-MyMesh.cpp:461-503,
+   * :1458-1499; #3892). fw-1.18: false — unknown request types, no reply (fw: simple_repeater-MyMesh.cpp:376).
+   * Read by `requests.ts` / `telemetry.ts`.
+   */
+  readonly subscribeRequests?: boolean;
+  /**
+   * GET_STATUS `n_direct_dups` / `n_flood_dups` saturate at 0xFFFF (fw-1.19: simple_repeater-MyMesh.cpp:313-314).
+   * fw-1.18: false — the uint32 counters wrap into the uint16 fields (fw: simple_repeater-MyMesh.cpp:232-233).
+   */
+  readonly statusDupsSaturate?: boolean;
+  /**
+   * A CLI text whose bytes after the header are not valid UTF-8 text plus zero padding is dropped and sets
+   * ERR_EVENT_DIAG1 (1 << 8) in `err_events` (fw-1.19: simple_repeater-MyMesh.cpp:837-839, helpers-UTF8Helpers.h:56-100,
+   * Dispatcher.h:113). fw-1.18: false — any bytes run as a command (fw: simple_repeater-MyMesh.cpp:707-709).
+   */
+  readonly textPayloadValidation?: boolean;
+  /**
+   * `ReplyEchoGuard`: a CLI text equal to one of the last 16 CLI replies this node sent (FNV-1a of timestamp + flags +
+   * text) is dropped (fw-1.19: simple_repeater-MyMesh.cpp:840-841, :884; helpers-ReplyEchoGuard.h). fw-1.18: false.
+   */
+  readonly replyEchoGuard?: boolean;
+  /**
+   * Longest CLI reply (incl. a reflected `XX|` prefix) the reply buffer holds: `temp[169]` = header 5 + prefix 3 +
+   * 160 + NUL (fw-1.19: simple_repeater-MyMesh.cpp:866-867) = 163. fw-1.18: 160 (`temp[166]`, fw:
+   * simple_repeater-MyMesh.cpp:733). Longer replies are cut with a warning (mock). Undefined = 163.
+   */
+  readonly cliReplyMaxBytes?: number;
+  /**
+   * The `gps …` commands go through `CommonGpsPrefs::handleCommand`, compiled into every build, before `region`
+   * (fw-1.19: helpers-CommonCLI.cpp:360-361, helpers-CommonGpsPrefs.cpp:81-319): the mock has no LocationProvider,
+   * so they answer "Error, gps provider not found" / "Error, gps toggle not found" (`gps period` reads the saved
+   * period), and `gps advert` answers "OK" / "Error, invalid policy" (fw-1.19: helpers-CommonCLI.cpp:371-400).
+   * fw-1.18: false — the ENV_INCLUDE_GPS-only branches (fw: helpers-CommonCLI.cpp:346-437), flagged not implemented.
+   */
+  readonly gpsPrefsCli?: boolean;
+  /**
+   * `get advert.loc` / `set advert.loc none|share|prefs` (fw-1.19: helpers-CommonCLI.cpp:476-491, :706-719).
+   * fw-1.18: false — "??: advert.loc" / "unknown config: …" (fw: helpers-CommonCLI.cpp:832-834, :695-698).
+   */
+  readonly advertLocCommands?: boolean;
+  /**
+   * `sensor list` pages within a 160-byte reply (16 bytes kept for "... next:N"; one oversized entry is cut;
+   * fw-1.19: helpers-CommonCLI.cpp:327-359). fw-1.18: false — entries are added while fewer than 134 bytes were
+   * written (fw: helpers-CommonCLI.cpp:319-343).
+   */
+  readonly sensorListPaging?: boolean;
+  /**
+   * `set af` / `set dutycycle` refuse a value that does not start (after spaces and a sign) with a digit or '.',
+   * e.g. "nan" / "inf" (`looksLikeANumber`, fw-1.19: helpers-CommonRadioPrefs.cpp:14-18, :88, :106). fw-1.18: false
+   * (upstream src/helpers/CommonRadioPrefs.cpp:72, :90 @ repeater-v1.18.0).
+   */
+  readonly numericRadioArgs?: boolean;
+  /**
+   * `get tx` prints the int8 tx power signed (#3615; fw-1.19: helpers-CommonRadioPrefs.h:33-34,
+   * helpers-CommonRadioPrefs.cpp:153-155). fw-1.18: false — through `uint8_t getTxPower()`, so -9 reads 247
+   * (fw: helpers-CommonCLI.h:118-119).
+   */
+  readonly signedTxPower?: boolean;
+  /**
+   * Scope 0 rule (#3682): a TRANSPORT_FLOOD with `transport_codes[0] == 0` maps to the wildcard only when the wildcard
+   * allows flood (fw-1.19: helpers-RegionMap.cpp:191) and counts as unscoped for `flood.max.unscoped`
+   * (fw-1.19: helpers-RoutingPolicy.h:20). fw-1.18: false — always the wildcard, only `flood.max` applies
+   * (fw: helpers-RegionMap.cpp:191; upstream src/helpers/RoutingPolicy.h:15-22 @ repeater-v1.18.0).
+   */
+  readonly scopeZeroUnscoped?: boolean;
 }
 
 /** What a simple_sensor build of this release reports (fw: simple_sensor-SensorMesh.cpp:51). */

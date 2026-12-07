@@ -408,7 +408,7 @@ export type RepeaterEvents = BaseNodeEvents & {
 
 /**
  * Repeater options (DESIGN §5.1, docs/M3-CONTRACTS.md §2.1). Precedence: the dedicated top-level options
- * (`password`, `guestPassword`, `owner`, `disableForward`, `floodMax*`) override the same fields in `prefs`, which
+ * (`password`, `guestPassword`, `roPassword`, `owner`, `disableForward`, `floodMax*`) override the same fields in `prefs`, which
  * override firmware defaults.
  */
 export interface RepeaterOptions extends NodeOptions, RepeaterIdentityOptions {
@@ -416,6 +416,11 @@ export interface RepeaterOptions extends NodeOptions, RepeaterIdentityOptions {
   password?: string;
   /** Guest password (fw default "" — blank-password logins succeed as guest). */
   guestPassword?: string;
+  /**
+   * fw-1.19 read-only password (`set ro.password`, fw-1.19: helpers-CommonCLI.h:41): logins with it get the read-only
+   * role and are never saved. Default "" (disabled). Ignored by the fw-1.18 / fw-1.17 profiles.
+   */
+  roPassword?: string;
   /** fw: simple_repeater-MyMesh.cpp:435 `disable_fwd`. Default false. */
   disableForward?: boolean;
   /** fw: simple_repeater-MyMesh.cpp:906-908 defaults 64 / 64 / 8 (helpers/RoutingPolicy.h isFloodHopLimitExceeded). */

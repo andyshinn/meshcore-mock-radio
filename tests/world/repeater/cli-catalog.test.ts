@@ -1,14 +1,16 @@
 /**
  * Repeater CLI catalog cross-check (DESIGN §5.3, docs/M3-CONTRACTS.md §2.8): every command keyword of the
- * v1.18.0 grammar is extracted from the vendored firmware (helpers-CommonCLI.cpp `handleCommand` / `handleGetCmd` /
+ * v1.18.0 and v1.19.0 grammars is extracted from the vendored firmware (helpers-CommonCLI.cpp `handleCommand` / `handleGetCmd` /
  * `handleSetCmd` / `handleRegionCmd`, simple_repeater-MyMesh.cpp `handleCommand`) plus the CommonRadioPrefs table
  * (upstream, not vendored — fixture below), and each must dispatch to a `CLI_COMMANDS` entry that is implemented
  * or replies `mock: not implemented: <cmd>` with a warning. Build-flag branches the mock board does not have
- * (`WITH_*_BRIDGE`, `USE_LR2021`) must fall through exactly like such a build.
+ * (`WITH_*_BRIDGE`, `USE_LR2021`, fw-1.19 `GPS_GUARD`) must fall through exactly like such a build. The v1.19.0 grammar
+ * adds `CommonGpsPrefs::handleCommand` (fw-1.19: helpers-CommonGpsPrefs.cpp:81-319) and its CommonRadioPrefs is vendored.
  */
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { FW_1_18_PROFILE, FW_1_19_PROFILE, type RadioProfile } from '../../../src/profiles/index.js';
 import {
   CLI_COMMANDS,
   createCliContext,
@@ -19,12 +21,13 @@ import {
 } from '../../../src/world/repeater/cli/index.js';
 import { makeWorld } from '../helpers.js';
 
-function firmwareLines(file: string): string[] {
-  return readFileSync(fileURLToPath(new URL(`../../../docs/firmware/${file}`, import.meta.url)), 'utf8').split('\n');
+/** `dir` '' = the v1.18.0 copy (docs/firmware/), 'v1.19.0/' = docs/firmware/v1.19.0/. */
+function firmwareLines(file: string, dir = ''): string[] {
+  return readFileSync(fileURLToPath(new URL(`../../../docs/firmware/${dir}${file}`, import.meta.url)), 'utf8').split('\n');
 }
 
 type Kind = 'top' | 'get' | 'set' | 'region' | 'repeater' | 'radio';
-type Build = 'base' | 'gps' | 'bridge' | 'lr2021';
+type Build = 'base' | 'gps' | 'bridge' | 'lr2021' | 'guard';
 
 interface FwKeyword {
   kind: Kind;
@@ -56,14 +59,15 @@ function buildAt(lines: string[], n: number): Build {
     else if (/^#endif/.test(l)) stack.pop();
   }
   const active = stack.join(' ');
+  if (active.includes('GPS_GUARD')) return 'guard';
   if (active.includes('ENV_INCLUDE_GPS')) return 'gps';
   if (active.includes('BRIDGE')) return 'bridge';
   if (active.includes('USE_LR2021')) return 'lr2021';
   return 'base';
 }
 
-function extract(file: string, signature: string, kind: Kind, re: RegExp): FwKeyword[] {
-  const lines = firmwareLines(file);
+function extract(file: string, signature: string, kind: Kind, re: RegExp, dir = ''): FwKeyword[] {
+  const lines = firmwareLines(file, dir);
   const [start, end] = functionRange(lines, signature);
   const out: FwKeyword[] = [];
   for (let n = start; n <= end; n++) {
@@ -102,6 +106,49 @@ const FIRMWARE_KEYWORDS: FwKeyword[] = [
   ...extract(CLI, 'void CommonCLI::handleRegionCmd(', 'region', /strcmp\(parts\[1\], "([^"]+)"\)/g),
 ];
 
+const V119 = 'v1.19.0/';
+
+/** The v1.19.0 grammar (fw-1.19: same functions; plus CommonGpsPrefs and the vendored CommonRadioPrefs). */
+const FIRMWARE_KEYWORDS_119: FwKeyword[] = [
+  ...extract(RPT, 'void MyMesh::handleCommand(', 'repeater', /(?:memcmp|strcmp)\(command, "([^"]+)"/g, V119),
+  ...extract(CLI, 'void CommonCLI::handleCommand(', 'top', /(?:memcmp|strcmp)\(command, "([^"]+)"/g, V119).filter(
+    (k) => k.literal !== 'get ' && k.literal !== 'set ',
+  ),
+  ...extract(
+    'helpers-CommonGpsPrefs.cpp',
+    'bool CommonGpsPrefs::handleCommand(',
+    'top',
+    /(?:memcmp|strcmp)\(command, "([^"]+)"/g,
+    V119,
+  ),
+  ...extract(CLI, 'void CommonCLI::handleGetCmd(', 'get', /memcmp\(config, "([^"]+)"/g, V119),
+  // `set ro.password` is matched without the trailing space (fw-1.19: helpers-CommonCLI.cpp:502)
+  ...extract(CLI, 'void CommonCLI::handleSetCmd(', 'set', /memcmp\(config, "([^"]+ |ro\.password)"/g, V119),
+  ...extract(CLI, 'void CommonCLI::handleRegionCmd(', 'region', /strncmp\(cmd, "region (def)"/g, V119),
+  ...extract(CLI, 'void CommonCLI::handleRegionCmd(', 'region', /strcmp\(parts\[1\], "([^"]+)"\)/g, V119),
+  ...extract(
+    'helpers-CommonRadioPrefs.cpp',
+    'bool CommonRadioPrefs::handleCommand(',
+    'radio',
+    /(?:memcmp|strcmp)\(command, "([^"]+)"/g,
+    V119,
+  ),
+];
+
+/** Commands the mock answers `mock: not implemented: <cmd>` per release (the GPS ones: no LocationProvider model). */
+const NOT_IMPLEMENTED_118 = [
+  'start ota',
+  'erase',
+  'gps on',
+  'gps off',
+  'gps sync',
+  'gps diag',
+  'gps setloc',
+  'gps advert',
+  'gps',
+];
+const NOT_IMPLEMENTED_119 = ['start ota', 'erase', 'gps setloc'];
+
 /**
  * `CommonRadioPrefs::handleCommand` (upstream src/helpers/CommonRadioPrefs.cpp @ repeater-v1.18.0, not vendored):
  * literal and line of each branch.
@@ -139,6 +186,7 @@ const RADIO_PREFS_FIXTURE: [string, number][] = [
 /** The table entry name a firmware keyword maps to. */
 function entryName(k: FwKeyword): string {
   const lit = k.literal.trim();
+  if (k.kind === 'radio') return lit;
   if (k.kind === 'get') return `get ${lit}`;
   if (k.kind === 'set') return `set ${lit}`;
   if (k.kind === 'region') return `region ${lit}`;
@@ -148,14 +196,15 @@ function entryName(k: FwKeyword): string {
 /** A command line that reaches the keyword's branch. */
 function sample(k: FwKeyword): string {
   if (k.kind === 'get') return `get ${k.literal}`;
-  if (k.kind === 'set') return `set ${k.literal}1`;
+  if (k.kind === 'radio') return k.literal.endsWith(' ') ? `${k.literal}1` : k.literal;
+  if (k.kind === 'set') return k.literal.endsWith(' ') ? `set ${k.literal}1` : `set ${k.literal} 1`;
   if (k.kind === 'region') return `region ${k.literal} x`;
   return k.literal.endsWith(' ') ? `${k.literal}1` : k.literal;
 }
 
 /** A fresh repeater and a console (or remote) CLI context on it. */
-function freshContext(senderTimestamp = 0) {
-  const world = makeWorld();
+function freshContext(senderTimestamp = 0, profile: RadioProfile = FW_1_18_PROFILE) {
+  const world = makeWorld({ profile });
   const node = world.repeater({ name: 'Hilltop' });
   return { world, node, ctx: createCliContext(node, { senderTimestamp }) };
 }
@@ -251,7 +300,7 @@ describe('every firmware command dispatches to an implementation or an explicit 
     expect(entry?.name).toBe(entryName(k));
     expect(entry?.fw, entry?.name).toBeTruthy();
     if (k.serial) expect(entry?.flags?.serialOnly, entry?.name).toBe(true);
-    if (entry?.flags?.notImplemented) {
+    if (NOT_IMPLEMENTED_118.includes(entryName(k))) {
       expect(reply).toBe(`${NOT_IMPLEMENTED_PREFIX}${cmd}`);
       expect(world.warnings.some((w) => w.message.includes(`not implemented: ${cmd}`))).toBe(true);
     } else {
@@ -259,7 +308,7 @@ describe('every firmware command dispatches to an implementation or an explicit 
       expect(reply).not.toBe(UNKNOWN_COMMAND_REPLY);
       expect(world.warnings).toEqual([]);
     }
-    if (k.build === 'gps') expect(entry?.flags?.notImplemented).toBe(true); // no LocationProvider in the mock
+    if (k.build === 'gps') expect(NOT_IMPLEMENTED_118).toContain(entryName(k)); // no LocationProvider in the mock
   });
 
   it.each(RADIO_PREFS_FIXTURE)('CommonRadioPrefs %s (crp:%i)', (literal, line) => {
@@ -290,9 +339,10 @@ describe('every firmware command dispatches to an implementation or an explicit 
     }
   });
 
-  it('the table holds nothing but firmware commands', () => {
+  it('the table holds nothing but firmware commands (v1.18.0 ∪ v1.19.0)', () => {
     const known = new Set([
       ...FIRMWARE_KEYWORDS.filter((k) => k.build === 'base' || k.build === 'gps').map(entryName),
+      ...FIRMWARE_KEYWORDS_119.filter((k) => k.build === 'base' || k.build === 'gps').map(entryName),
       ...RADIO_PREFS_FIXTURE.map(([l]) => l.trim()),
       'get', // fw: helpers-CommonCLI.cpp:276-277 + the handleGetCmd fallback
       'set', // fw: helpers-CommonCLI.cpp:278-279 + the handleSetCmd fallback
@@ -303,10 +353,57 @@ describe('every firmware command dispatches to an implementation or an explicit 
     expect([...known].filter((n) => !names.includes(n))).toEqual([]);
   });
 
-  it('notImplementedCommands() lists exactly the gaps', () => {
-    expect([...notImplementedCommands()].sort()).toEqual(
-      ['start ota', 'erase', 'gps on', 'gps off', 'gps sync', 'gps diag', 'gps setloc', 'gps advert', 'gps'].sort(),
-    );
+  it('notImplementedCommands() lists the gaps of every release (the fw-1.18-only GPS gaps answer per profile)', () => {
+    expect([...notImplementedCommands()].sort()).toEqual([...NOT_IMPLEMENTED_119].sort());
+  });
+});
+
+describe('fw-1.19: every v1.19.0 command dispatches to an implementation or an explicit not-implemented reply', () => {
+  it('finds the v1.19.0 additions', () => {
+    const lits = (kind: Kind) => FIRMWARE_KEYWORDS_119.filter((k) => k.kind === kind).map((k) => k.literal.trim());
+    const top = lits('top');
+    for (const c of ['gps', 'gps fix', 'gps once', 'gps on', 'gps off', 'gps period', 'gps firstfix', 'gps sync']) {
+      expect(top).toContain(c);
+    }
+    expect(top).toContain('gps fix_stats');
+    expect(top).toContain('gps diag');
+    expect(top).not.toContain('gps on '); // fw-1.18's catch-all `gps` prefix is gone
+    expect(lits('get')).toEqual(expect.arrayContaining(['advert.loc', 'ro.password']));
+    expect(lits('set')).toEqual(expect.arrayContaining(['advert.loc', 'ro.password', 'guest.password']));
+    expect(lits('radio')).toHaveLength(27);
+    const builds = new Set(FIRMWARE_KEYWORDS_119.map((k) => `${k.literal.trim()}:${k.build}`));
+    expect(builds).toContain('gps setloc:gps');
+    expect(builds).toContain('gps advert:gps');
+    expect(builds).toContain('gps guard:guard');
+    expect(builds).toContain('gps diag:base'); // CommonGpsPrefs is compiled into every build
+  });
+
+  const cases = FIRMWARE_KEYWORDS_119.map((k) => [`fw-1.19: ${k.file}:${k.line} ${entryName(k)} [${k.build}]`, k] as const);
+
+  it.each(cases)('%s', (_label, k) => {
+    const cmd = sample(k);
+    const { world, ctx } = freshContext(0, FW_1_19_PROFILE);
+    const entry = findCliCommand(cmd, ctx);
+    if (k.build === 'bridge' || k.build === 'lr2021') {
+      expect(entry?.name).toBe(k.kind);
+      return;
+    }
+    if (k.build === 'guard') {
+      // no GPS_GUARD build: CommonGpsPrefs returns false, nothing else matches (fw-1.19: helpers-CommonGpsPrefs.cpp:261-307)
+      expect(entry, cmd).toBeUndefined();
+      return;
+    }
+    expect(entry, cmd).toBeDefined();
+    expect(entry?.name).toBe(entryName(k));
+    const reply = entry?.run(cmd, ctx);
+    if (k.serial) expect(entry?.flags?.serialOnly, entry?.name).toBe(true);
+    if (NOT_IMPLEMENTED_119.includes(entryName(k))) {
+      expect(reply).toBe(`${NOT_IMPLEMENTED_PREFIX}${cmd}`);
+    } else {
+      expect(reply ?? '').not.toContain(NOT_IMPLEMENTED_PREFIX);
+      expect(reply).not.toBe(UNKNOWN_COMMAND_REPLY);
+      expect(world.warnings).toEqual([]);
+    }
   });
 });
 
@@ -325,6 +422,14 @@ describe('fw cites', () => {
   }
 
   const vendored = CLI_COMMANDS.filter((c) => /^(helpers-CommonCLI|simple_repeater-MyMesh)\.cpp:\d+/.test(c.fw ?? ''));
+  const vendored119 = CLI_COMMANDS.filter((c) => /fw-1\.19: [\w-]+\.cpp:\d+/.test(c.fw ?? ''));
+
+  it.each(vendored119.map((c) => [c.name, c.fw] as const))('fw-1.19: %s → %s', (name, fw) => {
+    const m = /fw-1\.19: ([\w-]+\.cpp):(\d+)/.exec(fw ?? '');
+    const lines = firmwareLines(m?.[1] as string, V119);
+    const lit = name === 'set ro.password' ? '"ro.password"' : literalFor(name);
+    expect(lines[Number(m?.[2]) - 1]).toContain(lit);
+  });
 
   it('cover every vendored-firmware entry', () => {
     expect(vendored.length).toBeGreaterThan(80);

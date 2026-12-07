@@ -645,6 +645,9 @@
         "guestPassword": {
           "type": "string"
         },
+        "roPassword": {
+          "type": "string"
+        },
         "ownerInfo": {
           "type": "string"
         },
@@ -885,6 +888,10 @@
         "guestPassword": {
           "type": "string",
           "description": "Guest password. Default \"\" (blank logins are guests)."
+        },
+        "roPassword": {
+          "type": "string",
+          "description": "fw-1.19 read-only password (read-only role, never saved). Default \"\" (disabled)."
         },
         "acl": {
           "type": "array",

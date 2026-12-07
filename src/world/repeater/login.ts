@@ -1,5 +1,6 @@
 /**
- * Repeater login (fw: simple_repeater-MyMesh.cpp:90-145 `handleLoginReq`; DESIGN §5.2 row SEND_LOGIN).
+ * Repeater login (fw: simple_repeater-MyMesh.cpp:90-145 `handleLoginReq`; fw-1.19: simple_repeater-MyMesh.cpp:103-162;
+ * DESIGN §5.2 row SEND_LOGIN).
  *
  * Owned by repeater-core (docs/M3-CONTRACTS.md §2.4).
  */
@@ -33,11 +34,18 @@ export const LOGIN_REPLY_SIZE = 13;
  */
 export const LEGACY_LOGIN_REPLY_SIZE = 12;
 
-/** fw: :113-124 — the success bookkeeping on a (new or existing) ACL entry. */
-function admit(ctx: RepeaterContext, req: LoginRequest, client: ClientInfo, perms: number): void {
-  client.lastTimestamp = req.senderTimestamp >>> 0; // fw: :120
-  client.lastActivity = ctx.rtc.now(); // fw: :121
-  client.permissions = ((client.permissions & ~PERM_ACL.ROLE_MASK) | (perms & PERM_ACL.ROLE_MASK)) & 0xff; // fw: :122-123
+/**
+ * fw: :113-124 (fw-1.19: :137-143) — the success bookkeeping on a (new or existing) ACL entry. fw-1.19 (`sharedLogin`
+ * given): a guest / read-only login only sets the role of an unsaved entry (permissions 0 or already a shared login),
+ * never of a saved one (fw-1.19: :138-142); `last_activity` is set by the caller for every login path (fw-1.19: :149).
+ */
+function admit(ctx: RepeaterContext, req: LoginRequest, client: ClientInfo, perms: number, sharedLogin?: boolean): void {
+  client.lastTimestamp = req.senderTimestamp >>> 0; // fw: :120 / fw-1.19: :137
+  if (sharedLogin === undefined) client.lastActivity = ctx.rtc.now(); // fw: :121 (fw-1.18)
+  if (sharedLogin === undefined || !sharedLogin || client.permissions === 0 || client.sharedLogin) {
+    client.permissions = ((client.permissions & ~PERM_ACL.ROLE_MASK) | (perms & PERM_ACL.ROLE_MASK)) & 0xff; // fw: :122-123
+    if (sharedLogin !== undefined) client.sharedLogin = sharedLogin; // fw-1.19: :141
+  }
   client.sharedSecret = req.secret.slice(); // fw: :124
 }
 
@@ -61,10 +69,13 @@ export type LoginHookResult = LoginDecision | null | undefined | PromiseLike<Log
  *    it settles, a rejection is a warning and a fail). The hook path skips the replay check (the hook decides);
  * 2. blank password → `acl.getClient(pub)` (fw: :92-99) — an ACL hit logs in WITHOUT a replay check and without
  *    touching `lastTimestamp` (firmware);
- * 3. else admin password → PERM_ACL.ADMIN, guest password → PERM_ACL.GUEST, else fail (fw: :101-111) — note the
+ * 3. else admin password → PERM_ACL.ADMIN, (fw-1.19, profile `readOnlyPassword`) a non-blank `ro.password` →
+ *    PERM_ACL.READ_ONLY (fw-1.19: :117-118), guest password → PERM_ACL.GUEST, else fail (fw: :101-111) — note the
  *    default guest password is "" so a blank password from a non-ACL client logs in as guest;
- * 4. `acl.putClient(pub, 0)`; replay check `senderTimestamp <= lastTimestamp` → fail (fw: :113-118); set
- *    lastTimestamp, lastActivity, role bits (`permissions &= ~3; |= perms`), secret (fw: :120-124);
+ * 4. `acl.putClient(pub, 0, shared)` (shared = not admin, fw-1.19: :128-129); a full table that may not be evicted →
+ *    fail (fw-1.19: :130); replay check `senderTimestamp <= lastTimestamp` → fail (fw: :113-118); set lastTimestamp,
+ *    role bits (`permissions &= ~3; |= perms`; fw-1.19: not over a saved entry for a shared login), secret
+ *    (fw: :120-124); lastActivity (fw-1.18: here only; fw-1.19: every successful login incl. step 2, :149);
  * 5. flood → outPathLen = OUT_PATH_UNKNOWN (fw: :131-133);
  * 6. reply (fw: :135-144): `rtc.nowUnique()` u32 LE, RESP_SERVER_LOGIN_OK, 0 (legacy keep-alive), isAdmin ? 1 : 0,
  *    permissions, 4 random bytes (`ctx.prng`), FIRMWARE_VER_LEVEL (`state.profile.fwLevel`) — 13 bytes. With
@@ -111,7 +122,11 @@ export function handleLoginReq(ctx: RepeaterContext, req: LoginRequest, send: (r
         throw new TypeError('loginHook: expected { permissions, delay? }, null or undefined');
       }
       const delayMs = parseReplyDelay(value.delay, 'loginHook');
-      const client = state.acl.putClient(req.senderPublicKey, 0);
+      const client = state.acl.tryPutClient(req.senderPublicKey, 0);
+      if (!client) {
+        fail(); // the table cannot take it (fw-1.19: helpers-ClientACL.cpp:119)
+        return;
+      }
       admit(ctx, req, client, value.permissions);
       client.permissions = value.permissions & 0xff; // the hook sets the whole byte (role + model flags)
       succeed(client, delayMs);
@@ -128,26 +143,35 @@ export function handleLoginReq(ctx: RepeaterContext, req: LoginRequest, send: (r
     return;
   }
 
+  const ro = state.profile.readOnlyPassword !== false;
   let client: ClientInfo | undefined;
   if (req.password === '') client = state.acl.getClient(req.senderPublicKey); // fw: :92-99
   if (!client) {
     let perms: number;
     if (req.password === state.prefs.password) {
       perms = PERM_ACL.ADMIN; // fw: :102-103
+    } else if (ro && state.prefs.roPassword !== '' && req.password === state.prefs.roPassword) {
+      perms = PERM_ACL.READ_ONLY; // fw-1.19: :117-118
     } else if (req.password === state.prefs.guestPassword) {
       perms = PERM_ACL.GUEST; // fw: :104-105
     } else {
       fail(); // fw: :106-110 invalid password → no reply
       return;
     }
-    const c = state.acl.putClient(req.senderPublicKey, 0); // fw: :113
+    const shared = ro ? perms !== PERM_ACL.ADMIN : undefined; // fw-1.19: :128
+    const c = state.acl.tryPutClient(req.senderPublicKey, 0, shared === true); // fw: :113 / fw-1.19: :129
+    if (!c) {
+      fail(); // fw-1.19: :130 table full of admins (or saved entries, for a shared login)
+      return;
+    }
     if (req.senderTimestamp >>> 0 <= c.lastTimestamp) {
       fail(); // fw: :114-117 possible replay
       return;
     }
-    admit(ctx, req, c, perms);
+    admit(ctx, req, c, perms, shared);
     client = c;
   }
+  if (ro) client.lastActivity = ctx.rtc.now(); // fw-1.19: :149 every successful login
   succeed(client, 0);
 }
 
