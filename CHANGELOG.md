@@ -27,7 +27,10 @@ All notable changes to this project are documented here. The format follows
     changes; requests use their own replay timestamp; GET_STATUS dup counters saturate at 0xFFFF; invalid UTF-8 CLI
     text is dropped and sets `ERR_EVENT_DIAG1`; the repeater's own CLI replies coming back as commands are dropped;
     CLI replies may be up to 162 bytes; the scope 0 rule for transport floods; new CLI texts (`gps …`,
-    `get/set advert.loc`, `sensor list` paging, password "must differ" checks).
+    `get/set advert.loc`, `sensor list` paging, password "must differ" checks). On every profile, passwords
+    (CLI and options) and CLI reply text are cut at the byte like `StrHelper::strncpy` / `snprintf`, so a cut
+    multi-byte character keeps its lead byte: logins compare and replies carry the raw bytes, and `cli()` shows such
+    a byte as U+FFFD.
   - Sensor: admin, read-only and guest password logins (`guestPassword` / `roPassword` options) with the same
     shared-login rules; telemetry limited by role (guests get base telemetry, read-only password logins get no
     location); GPS-movement subscriptions (an LPP_GPS delta is a distance in metres); the UTF-8 and reply-echo

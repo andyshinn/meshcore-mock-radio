@@ -9,7 +9,7 @@ import { createDatagram, createPathReturn } from '../../mesh/builders.js';
 import type { InboundPacket } from '../../mesh/types.js';
 import { isRouteDirect, isRouteFlood, packetPathLen } from '../../packet/packet.js';
 import { decodePathLen, isValidPathLen } from '../../packet/path.js';
-import { cString, utf8 } from '../../packet/text.js';
+import { cStringBytes, decodeRaw, utf8 } from '../../packet/text.js';
 import { ByteWriter } from '../../util/bytes.js';
 import { handleLoginReq } from './login.js';
 import { REGION_DENY_FLOOD } from './regions.js';
@@ -111,7 +111,13 @@ export function onAnonData(
 
   if (kind === 0 || kind >= 0x20) {
     // fw: :582-583 a password, i.e. a login request; a late `loginHook` decision sends its reply later
-    const req = { senderPublicKey, secret, senderTimestamp: timestamp, password: cString(data.subarray(4)), isFlood };
+    const req = {
+      senderPublicKey,
+      secret,
+      senderTimestamp: timestamp,
+      password: decodeRaw(cStringBytes(data.subarray(4))),
+      isFlood,
+    }; // raw bytes, strcmp'd as such
     handleLoginReq(ctx, req, (reply) => {
       if (reply.length > 0) sendAnonReply(ctx, inbound, secret, senderPublicKey, reply, OUT_PATH_UNKNOWN, new Uint8Array(0));
     });

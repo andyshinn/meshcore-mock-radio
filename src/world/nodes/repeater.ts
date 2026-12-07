@@ -14,6 +14,7 @@ import type { Identity } from '../../crypto/identity.js';
 import type { AdvertRecv, InboundPacket, PathRecv, PeerMatch } from '../../mesh/types.js';
 import { calculatePacketHash, isRouteFlood, type Packet, pathHashCount } from '../../packet/packet.js';
 import type { PathHashSize } from '../../packet/path.js';
+import { displayRaw } from '../../packet/text.js';
 import { repeaterProfile } from '../../profiles/index.js';
 import { estAirtimeMs } from '../../radio/airtime.js';
 import { bytesEqual, fromHex, toHex } from '../../util/bytes.js';
@@ -21,7 +22,7 @@ import type { Unsubscribe } from '../../util/events.js';
 import { BaseNode } from '../node.js';
 import { aclRoleBits } from '../repeater/acl.js';
 import { onAnonData } from '../repeater/anon.js';
-import { fwStrncpy } from '../repeater/cli/format.js';
+import { fwStrncpyBytes } from '../repeater/cli/format.js';
 import { runCli, runCliResult } from '../repeater/cli/index.js';
 import type { CliOverride } from '../repeater/cli/types.js';
 import { onControlData } from '../repeater/control.js';
@@ -224,10 +225,10 @@ export class RepeaterNode extends BaseNode<RepeaterEvents, ClientInfo> {
     };
     // fw: simple_repeater-MyMesh.cpp:898 StrHelper::strncpy into `char password[16]` / `guest_password[16]`
     // (fw: helpers-CommonCLI.h:31,39): at most 15 bytes are kept, so a longer option logs in with its first 15.
-    if (opts.password !== undefined) prefs.password = fwStrncpy(opts.password, 16);
-    if (opts.guestPassword !== undefined) prefs.guestPassword = fwStrncpy(opts.guestPassword, 16);
+    if (opts.password !== undefined) prefs.password = fwStrncpyBytes(opts.password, 16);
+    if (opts.guestPassword !== undefined) prefs.guestPassword = fwStrncpyBytes(opts.guestPassword, 16);
     // fw-1.19: helpers-CommonCLI.h:41 `char ro_password[16]` (profile `readOnlyPassword`)
-    if (opts.roPassword !== undefined) prefs.roPassword = fwStrncpy(opts.roPassword, 16);
+    if (opts.roPassword !== undefined) prefs.roPassword = fwStrncpyBytes(opts.roPassword, 16);
     if (opts.owner !== undefined) prefs.ownerInfo = ownerInfo(opts.owner);
     if (opts.disableForward !== undefined) prefs.disableFwd = opts.disableForward;
     if (opts.floodMax !== undefined) prefs.floodMax = opts.floodMax;
@@ -369,7 +370,8 @@ export class RepeaterNode extends BaseNode<RepeaterEvents, ClientInfo> {
 
   /** `cli()` that also awaits an override returning a promise (its `delay` still does not apply on the console). */
   async cliAsync(text: string, opts: { senderTimestamp?: number } = {}): Promise<string | undefined> {
-    return (await runCliResult(this, text, { senderTimestamp: opts.senderTimestamp ?? 0 })).reply;
+    const reply = (await runCliResult(this, text, { senderTimestamp: opts.senderTimestamp ?? 0 })).reply;
+    return reply === undefined ? undefined : displayRaw(reply); // raw bytes shown as U+FFFD
   }
 
   /**

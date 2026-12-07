@@ -6,6 +6,7 @@
  * Only reply strings come from here; transport (ACK, replay checks, the CLI_DATA reply datagram and its delay) is
  * repeater-core's `src/world/repeater/text.ts`.
  */
+import { displayRaw } from '../../../packet/text.js';
 import type { RepeaterNode } from '../../nodes/repeater.js';
 import { isPromiseLike, type ReplyValue, unwrapReply } from '../deferred.js';
 import type { RepeaterContext } from '../types.js';
@@ -162,8 +163,8 @@ export function runCliResult(node: RepeaterNode, text: string, inv: CliInvocatio
   const result = executeCli(text, createCliContext(node, inv));
   const emit = (r: CliResult): CliResult => {
     node.emit('cli', {
-      command: r.command,
-      reply: r.reply,
+      command: displayRaw(r.command),
+      reply: r.reply === undefined ? undefined : displayRaw(r.reply),
       senderTimestamp: inv.senderTimestamp,
       ...(inv.client ? { client: inv.client } : {}),
       ...(r.delayMs > 0 ? { delayMs: r.delayMs } : {}),
@@ -192,7 +193,7 @@ export function runCli(node: RepeaterNode, text: string, inv: CliInvocation): st
     result.then(undefined, () => {}); // the TypeError below is the report
     throw new TypeError(`repeater CLI: the override for "${text}" returned a promise; use cliAsync() instead of cli()`);
   }
-  return result.reply;
+  return result.reply === undefined ? undefined : displayRaw(result.reply); // raw bytes shown as U+FFFD
 }
 
 /** Names of every table entry flagged `notImplemented` (for catalog cross-checks). */

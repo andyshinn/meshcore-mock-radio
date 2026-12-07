@@ -30,7 +30,7 @@ import { snrToTraceByte } from '../../mesh/router.js';
 import type { InboundPacket, PathRecv, PeerMatch } from '../../mesh/types.js';
 import { isRouteFlood, type Packet, packetPathLen } from '../../packet/packet.js';
 import type { PathHashSize } from '../../packet/path.js';
-import { validUtf8PrefixLength } from '../../packet/text.js';
+import { encodeRaw, validUtf8PrefixLength } from '../../packet/text.js';
 import { sensorProfile } from '../../profiles/index.js';
 import type { SensorProfile } from '../../profiles/types.js';
 import { ByteWriter, bytesEqual, concatBytes, fromHex } from '../../util/bytes.js';
@@ -500,7 +500,7 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
     } else {
       // fw: :378 strcmp against NodePrefs.password[16] (fw: helpers-CommonCLI.h:31); fw-1.19: :447-458 then a
       // non-blank ro_password → READ_ONLY, a non-blank guest_password → GUEST.
-      const matches = (pw: string) => bytesEqual(password, utf8.encode(pw).subarray(0, SENSOR_DEFAULTS.maxPasswordLen));
+      const matches = (pw: string) => bytesEqual(password, encodeRaw(pw).subarray(0, SENSOR_DEFAULTS.maxPasswordLen));
       let perms: number | undefined;
       if (matches(this.password)) perms = PERM_ACL.ADMIN;
       else if (shared && this.roPassword !== '' && matches(this.roPassword))

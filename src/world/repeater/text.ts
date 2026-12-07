@@ -9,7 +9,7 @@ import { ackHash } from '../../crypto/ack.js';
 import { createAck, createDatagram } from '../../mesh/builders.js';
 import type { InboundPacket } from '../../mesh/types.js';
 import type { Packet } from '../../packet/packet.js';
-import { cString, cStrLen, utf8, validUtf8PrefixLength } from '../../packet/text.js';
+import { cStringBytes, cStrLen, decodeRaw, encodeRaw, validUtf8PrefixLength } from '../../packet/text.js';
 import { ByteWriter } from '../../util/bytes.js';
 import { isValidUtf8TextAndPadding } from '../utf8.js';
 import { isAdmin } from './acl.js';
@@ -106,7 +106,8 @@ export function onTextMessage(
     sendToClient(ctx, inbound, client, ack, REPEATER_TXT_ACK_DELAY_MS);
   }
 
-  const command = cString(data.subarray(5)); // fw: :734
+  // fw: :734 the raw char* — bytes that are not UTF-8 (fw-1.18 has no text check) survive as `decodeRaw` escapes
+  const command = decodeRaw(cStringBytes(data.subarray(5)));
   if (isRetry) return; // fw: :736-742 a retry runs nothing: text_len == 0 → nothing sent
   const result = runCliResult(ctx.node, command, { senderTimestamp, client }); // fw: :739
   const send = (r: CliResult): void => {
@@ -132,7 +133,7 @@ function sendCliReply(
   command: string,
   reply: string,
 ): void {
-  let text = utf8(reply);
+  let text = encodeRaw(reply); // raw bytes (a byte-cut password, `sensor list` entry) go out as they are
   const max = cliReplyMaxBytes(ctx);
   if (text.length > max) {
     // Firmware would overflow `temp[166]` / `temp[169]`; the mock cuts the reply and warns.

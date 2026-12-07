@@ -4,6 +4,8 @@
  * `StrHelper::ftoa` / `ftoa3` (float32 emulation), RTClib `DateTime` UTC fields, and `RegionMap::is_name_char`.
  */
 
+import { decodeRaw, encodeRaw } from '../../../packet/text.js';
+
 const F32 = new DataView(new ArrayBuffer(4));
 
 /** Round to float32 (every `float` store / operation in firmware). */
@@ -127,14 +129,28 @@ export function fwToHex(b: Uint8Array): string {
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-/** UTF-8 byte length. */
+/** Byte length on the air (`encodeRaw`: UTF-8, a raw-byte escape counts 1). */
 export function byteLength(s: string): number {
-  return encoder.encode(s).length;
+  return encodeRaw(s).length;
+}
+
+/**
+ * `StrHelper::strncpy(dest, src, buf_sz)` / `snprintf(dest, buf_sz, "%s", src)` byte for byte (upstream
+ * src/helpers/TxtDataHelpers.cpp:3-9 @ repeater-v1.18.0; fw-1.19: helpers-TxtDataHelpers.h:16 unchanged): at most
+ * `bufSz - 1` bytes, cut wherever that falls — a multi-byte character can lose its tail. The kept lead bytes stay as
+ * `decodeRaw` escapes, so comparisons see them and `encodeRaw` puts them back on the air. Used for the passwords and
+ * CLI reply text; names and owner info use `fwStrncpy`.
+ */
+export function fwStrncpyBytes(src: string, bufSz: number): string {
+  const bytes = encodeRaw(src);
+  if (bytes.length <= bufSz - 1) return src;
+  return decodeRaw(bytes.subarray(0, Math.max(0, bufSz - 1)));
 }
 
 /**
  * `StrHelper::strncpy(dest, src, buf_sz)` (upstream src/helpers/TxtDataHelpers.cpp:3-9 @ repeater-v1.18.0): at
- * most `bufSz - 1` bytes. Mock: never splits a UTF-8 sequence.
+ * most `bufSz - 1` bytes. Mock: never splits a UTF-8 sequence — for `node_name` / `owner_info`, whose bytes go into
+ * adverts and owner replies as plain UTF-8 (see `fwStrncpyBytes` for the byte-exact cut).
  */
 export function fwStrncpy(src: string, bufSz: number): string {
   const bytes = encoder.encode(src);

@@ -15,6 +15,65 @@ export function cString(b: Uint8Array): string {
   return dec.decode(nul >= 0 ? b.subarray(0, nul) : b);
 }
 
+/** Length of the well-formed UTF-8 sequence at `b[i]` (RFC 3629: no overlongs, surrogates or > U+10FFFF), else 0. */
+function utf8SeqLen(b: Uint8Array, i: number): number {
+  const b0 = b[i] as number;
+  if (b0 < 0x80) return 1;
+  const cont = (k: number, lo = 0x80, hi = 0xbf) => {
+    const x = b[i + k];
+    return x !== undefined && x >= lo && x <= hi;
+  };
+  if (b0 >= 0xc2 && b0 <= 0xdf) return cont(1) ? 2 : 0;
+  if (b0 >= 0xe0 && b0 <= 0xef) {
+    const ok1 = b0 === 0xe0 ? cont(1, 0xa0) : b0 === 0xed ? cont(1, 0x80, 0x9f) : cont(1);
+    return ok1 && cont(2) ? 3 : 0;
+  }
+  if (b0 >= 0xf0 && b0 <= 0xf4) {
+    const ok1 = b0 === 0xf0 ? cont(1, 0x90) : b0 === 0xf4 ? cont(1, 0x80, 0x8f) : cont(1);
+    return ok1 && cont(2) && cont(3) ? 4 : 0;
+  }
+  return 0;
+}
+
+/**
+ * Bytes → string without loss (Python's "surrogateescape"): well-formed UTF-8 decodes as usual and every byte that is
+ * not part of one becomes the lone surrogate U+DC80..U+DCFF (`0xDC00 | byte`; bytes < 0x80 are always well-formed).
+ * `encodeRaw` reverses it, so firmware `char` buffers that a byte cut left mid-character (e.g. `StrHelper::strncpy`)
+ * keep their exact bytes through string handling, comparisons and back onto the air. Show them with `displayRaw`.
+ */
+export function decodeRaw(b: Uint8Array): string {
+  let out = '';
+  let run = 0; // start of the current well-formed run
+  let i = 0;
+  while (i < b.length) {
+    const n = utf8SeqLen(b, i);
+    if (n > 0) {
+      i += n;
+      continue;
+    }
+    out += dec.decode(b.subarray(run, i)) + String.fromCharCode(0xdc00 | (b[i] as number));
+    run = ++i;
+  }
+  return out + dec.decode(b.subarray(run));
+}
+
+/** `decodeRaw`'s inverse: UTF-8, except that a lone U+DC80..U+DCFF is the raw byte it stands for. */
+export function encodeRaw(s: string): Uint8Array {
+  if (!/[\uDC80-\uDCFF]/.test(s)) return enc.encode(s);
+  const parts: number[] = [];
+  for (const ch of s) {
+    const cp = ch.codePointAt(0) as number;
+    if (cp >= 0xdc80 && cp <= 0xdcff) parts.push(cp & 0xff);
+    else for (const x of enc.encode(ch)) parts.push(x);
+  }
+  return Uint8Array.from(parts);
+}
+
+/** A `decodeRaw` string for display: each raw byte becomes U+FFFD, as `TextDecoder` shows the same bytes. */
+export function displayRaw(s: string): string {
+  return s.replace(/(?<![\uD800-\uDBFF])[\uDC80-\uDCFF]/g, '\uFFFD');
+}
+
 /** The bytes of a C string: `b` up to (not including) the first NUL, as a subarray (no decoding). */
 export function cStringBytes(b: Uint8Array): Uint8Array {
   const nul = b.indexOf(0);
