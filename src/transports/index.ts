@@ -18,6 +18,7 @@ export type {
   InProcessOptions,
   ListenHandle,
   ListenOptions,
+  OnDropped,
   RadioLink,
   ReplyFault,
   TcpConnectionInfo,

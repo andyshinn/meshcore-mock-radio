@@ -16,14 +16,24 @@
  *   spreads one framed chunk over several messages.
  *
  * Faults (src/transports/faults.ts): `refuse` → the upgrade is answered with HTTP 503; `disconnect()` drops the
- * socket abruptly (no close frame, client sees 1006); `dropNext` / `dropNextIn` / `delay` as for TCP.
+ * socket abruptly (no close frame, client sees 1006); `dropNext` / `dropNextIn` / `delay` as for TCP. `'serial'` only:
+ * `cutNext` sends the first N bytes of the next framed chunk, then drops the socket like `disconnect()` (reason
+ * `'fault: cut'`).
  * `connectWsClient` is a client-side helper for tests / examples (a meshcore-ts `Ports.Transport`-shaped object).
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { type RawData, WebSocket, WebSocketServer } from 'ws';
 import { COMPANION_LIMITS } from '../constants/companion.js';
-import { connectionSettings, createFaults, frameDelayMs, OrderedDelivery, takeDrop, takeReplyFault } from './faults.js';
+import {
+  connectionSettings,
+  createFaults,
+  frameDelayMs,
+  OrderedDelivery,
+  takeCut,
+  takeDrop,
+  takeReplyFault,
+} from './faults.js';
 import {
   encodeClientSerialFrame,
   encodeRadioSerialFrame,
@@ -35,6 +45,7 @@ import {
 import type {
   ClientConnection,
   Faults,
+  OnDropped,
   RadioLink,
   ReplyFault,
   Transport,
@@ -121,7 +132,7 @@ class WsConnection implements WsConnectionInfo {
       () => this.shutdown('fault: disconnect', 'abort'),
       listenerFaults,
     );
-    this.delivery = new OrderedDelivery(link.clock, (bytes) => this.send(bytes));
+    this.delivery = new OrderedDelivery(link.clock, (bytes, onDropped) => this.send(bytes, onDropped));
     const self = this;
     this.connection = {
       id: link.allocConnectionId('ws'),
@@ -193,7 +204,7 @@ class WsConnection implements WsConnectionInfo {
     }
   }
 
-  private radioWrite(frame: Uint8Array, fault?: ReplyFault, onDropped?: () => void): void {
+  private radioWrite(frame: Uint8Array, fault?: ReplyFault, onDropped?: OnDropped): void {
     if (!this.isOpen) return;
     const delay = frameDelayMs(this.faults, fault);
     // faults.replyTo drop (dropNext is not consumed), then dropNext
@@ -213,7 +224,7 @@ class WsConnection implements WsConnectionInfo {
     }
   }
 
-  private send(bytes: Uint8Array): void {
+  private send(bytes: Uint8Array, onDropped?: OnDropped): void {
     if (!this.isOpen || this.socket.readyState !== WebSocket.OPEN) return;
     const buffered = this.socket.bufferedAmount;
     if (buffered > this.maxBuffered) {
@@ -221,17 +232,30 @@ class WsConnection implements WsConnectionInfo {
       this.shutdown(overflowReason(buffered, this.maxBuffered), 'abort');
       return;
     }
+    const cut = this.framing === 'serial' ? takeCut(this.faults) : 0;
+    const out = cut > 0 ? bytes.subarray(0, cut) : bytes;
     const n = this.framing === 'serial' ? this.faults.splitWrites : 0;
-    if (n > 0 && bytes.length > n) {
-      for (let i = 0; i < bytes.length; i += n) this.socket.send(bytes.subarray(i, i + n), { binary: true });
+    const pieces: Uint8Array[] = [];
+    if (n > 0 && out.length > n) {
+      for (let i = 0; i < out.length; i += n) pieces.push(out.subarray(i, i + n));
     } else {
-      this.socket.send(bytes, { binary: true });
+      pieces.push(out);
+    }
+    // cutNext: drop the TCP socket like disconnect(), but only once the cut bytes are written (terminate() right away
+    // would discard what Node has not yet handed to the kernel).
+    const last = pieces.length - 1;
+    pieces.forEach((piece, i) => {
+      this.socket.send(piece, { binary: true }, cut > 0 && i === last ? () => this.socket.terminate() : undefined);
+    });
+    if (cut > 0) {
+      if (out.length < bytes.length) onDropped?.(out.length);
+      this.shutdown('fault: cut', 'none');
     }
   }
 
   /**
    * Close once. `code`: a close code → close handshake; `'abort'` → drop the TCP socket without a close frame;
-   * `'none'` → the client already closed.
+   * `'none'` → leave the socket alone (the client already closed, or a `cutNext` terminates it once flushed).
    */
   shutdown(reason: string, code: number | 'abort' | 'none'): void {
     if (!this.isOpen) return;

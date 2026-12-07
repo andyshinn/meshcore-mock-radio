@@ -366,6 +366,48 @@ describe('listenWs (serial framing)', () => {
     expect(c.messages.map((m) => m.length)).toEqual([...Array(21).fill(2), 1, 2, 2]);
   });
 
+  it('cutNext sends the first N bytes of the next framed chunk, then drops the socket (1006)', async () => {
+    const { link, handle } = await server({ framing: 'serial' });
+    const c = await rawClient(handle);
+    const conn = handle.connections[0];
+    if (!conn) throw new Error('no connection');
+    link.push(u8(0x81));
+    await waitFor(() => c.messages.length === 1);
+    conn.faults.cutNext = 4;
+    link.push(u8(0x82, 1, 2, 3));
+    link.push(u8(0x83)); // never sent
+    await waitFor(() => c.closed);
+    expect(c.messages.map(toHex)).toEqual(['3e010081', '3e040082']);
+    expect(c.closeCode).toBe(1006);
+    expect(conn.faults.cutNext).toBe(0);
+    expect(link.detached).toEqual([{ id: 'ws-1', reason: 'fault: cut' }]);
+    expect(handle.connections).toEqual([]);
+  });
+
+  it('cutNext reports the cut frame to onDropped with the byte count, the frame behind it without', async () => {
+    const { handle } = await server({ framing: 'serial' });
+    const c = await rawClient(handle);
+    const conn = handle.connections[0];
+    if (!conn) throw new Error('no connection');
+    const reports: [string, number | undefined][] = [];
+    conn.faults.cutNext = 4;
+    conn.connection.write(u8(0x81, 1, 2), undefined, (n) => reports.push(['cut', n]));
+    conn.connection.write(u8(0x82), undefined, (n) => reports.push(['behind', n]));
+    await waitFor(() => c.closed);
+    expect(reports).toEqual([
+      ['cut', 4],
+      ['behind', undefined],
+    ]);
+  });
+
+  it('cutNext bytes are split by splitWrites', async () => {
+    const { link, handle } = await server({ framing: 'serial', faults: { splitWrites: 2, cutNext: 5 } });
+    const c = await rawClient(handle);
+    link.push(u8(0x81, 1, 2, 3));
+    await waitFor(() => c.closed);
+    expect(c.messages.map(toHex)).toEqual(['3e04', '0081', '01']);
+  });
+
   it('connectWsClient in serial mode round-trips whole frames', async () => {
     const { link, handle } = await server({ framing: 'serial', faults: { splitWrites: 1 } });
     const t = await connectWsClient(handle.url, { framing: 'serial' });
@@ -461,6 +503,16 @@ describe('listenWs faults', () => {
     await clock.advance('1s');
     await waitFor(() => c.messages.length === 2);
     expect(c.messages).toEqual([u8(0x82), u8(0x83)]);
+  });
+
+  it("cutNext is ignored with 'frame' framing and left set", async () => {
+    const { link, handle } = await server({ faults: { cutNext: 1 } });
+    const c = await rawClient(handle);
+    link.push(u8(0x81, 1));
+    await waitFor(() => c.messages.length === 1);
+    expect(c.messages).toEqual([u8(0x81, 1)]);
+    expect(handle.connections[0]?.faults.cutNext).toBe(1);
+    expect(c.closed).toBe(false);
   });
 
   it('per-connection disconnect() and listener disconnect() drop sockets abruptly (1006)', async () => {
