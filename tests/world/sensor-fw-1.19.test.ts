@@ -5,6 +5,7 @@
  * Firmware: docs/firmware/v1.19.0/simple_sensor-SensorMesh.cpp (`fw-1.19: :<line>`) vs the v1.18.0 copy (`fw: :<line>`).
  */
 import { describe, expect, it } from 'vitest';
+import type { VirtualClock } from '../../src/clock/virtual.js';
 import { PAYLOAD_TYPE, PERM_ACL, REQ_TYPE, TXT_TYPE } from '../../src/constants/packet.js';
 import { calcTransportCode, hashtagKey } from '../../src/crypto/hash.js';
 import type { Packet } from '../../src/packet/packet.js';
@@ -354,6 +355,30 @@ describe('telemetry pushes to subscribers (fw: simple_sensor-SensorMesh.cpp:1031
     expect(s.client.got).toHaveLength(3); // login, subscribe reply, first push
     temp = 30;
     await s.w.advance('120s');
+    expect(s.client.got).toHaveLength(3);
+  });
+
+  it('reads run on the node RTC: a fast RTC (skew 0.5) reads after 40 s of world time, inside a 72 s subscription (fw-1.19: :1126-1127, :1144)', async () => {
+    const s = setup(FW_1_19_PROFILE, { defaultRegion: 'metro', rtc: { skew: 0.5 } });
+    s.client.login(s.sensor, 'password', T0, 'direct');
+    s.client.req(s.sensor, T0 + 1, REQ_TYPE.SUBSCRIBE, subscribe(1, 72, Uint8Array.of(1, LPP.VOLTAGE, 0, 10)));
+    await s.w.advance('2s');
+    expect(s.client.got).toHaveLength(2); // login, subscribe reply
+    await s.w.advance('37s'); // world 39 s → RTC +58.5 s
+    expect(s.client.got).toHaveLength(2);
+    await s.w.advance('2s');
+    expect(s.client.got).toHaveLength(3); // the voltage push
+  });
+
+  it('a frozen RTC (skew -1) leaves no read timer (runAll terminates); setting the RTC re-evaluates the read', async () => {
+    const s = setup(FW_1_19_PROFILE, { defaultRegion: 'metro', rtc: { skew: -1 } });
+    s.client.login(s.sensor, 'password', T0, 'direct');
+    s.client.req(s.sensor, T0 + 1, REQ_TYPE.SUBSCRIBE, subscribe(1, 600, Uint8Array.of(1, LPP.VOLTAGE, 0, 10)));
+    await s.w.advance('2s');
+    await (s.w.clock as VirtualClock).runAll({ maxTimers: 12 });
+    expect(s.client.got).toHaveLength(2);
+    s.sensor.rtc.set(s.sensor.rtc.now() + 60);
+    await (s.w.clock as VirtualClock).runAll({ maxTimers: 12 });
     expect(s.client.got).toHaveLength(3);
   });
 

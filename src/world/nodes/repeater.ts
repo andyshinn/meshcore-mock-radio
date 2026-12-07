@@ -39,7 +39,7 @@ import {
   rebootRepeaterState,
   resolveRepeaterProfile,
 } from '../repeater/state.js';
-import { cancelTelemetryLoop } from '../repeater/telemetry.js';
+import { cancelTelemetryLoop, onTelemetryRtcSet } from '../repeater/telemetry.js';
 import { onTextMessage } from '../repeater/text.js';
 import type {
   AclRole,
@@ -259,6 +259,7 @@ export class RepeaterNode extends BaseNode<RepeaterEvents, ClientInfo> {
       this.seedRegions(opts.regions ?? [], opts.defaultRegion, opts.homeRegion);
     }
     establishDefaultScope(this.state); // first boot: fw: simple_repeater-MyMesh.cpp:954-972
+    this.rtc.onSet((prevSecs) => onTelemetryRtcSet(this, prevSecs)); // subscription reads wait for RTC times
   }
 
   // ---- M2 relay fields, now views over the prefs ---------------------------------------------

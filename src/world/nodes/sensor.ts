@@ -38,7 +38,7 @@ import { encodeMinMaxAvg, LPP, LppBuilder, type LppReading, lppDataSize, lppType
 import { BaseNode } from '../node.js';
 import { aclRoleBits, ClientAcl, isAdmin } from '../repeater/acl.js';
 import { chooseReplyScope } from '../repeater/routing.js';
-import { emptySubscription, telemHasChanged } from '../repeater/telemetry.js';
+import { emptySubscription, idleReadTime, telemHasChanged } from '../repeater/telemetry.js';
 import { ERR_EVENT_DIAG1 } from '../repeater/text.js';
 import type { ClientInfo } from '../repeater/types.js';
 import { ReplyEchoGuard } from '../replyEchoGuard.js';
@@ -233,6 +233,7 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
     this.roPassword = opts.roPassword ?? '';
     this.gpio = (opts.gpio ?? 0) >>> 0;
     this.lastReadTime = this.rtc.now(); // fw: :792 last_read_time = 0 → the first loop() reads at boot
+    this.rtc.onSet((prevSecs) => this.onRtcSet(prevSecs)); // subscription reads wait for RTC times
     this.battMv = opts.battMv ?? 4100;
     this.mcuTemperature = opts.mcuTemperature;
     this.readings = opts.telemetry;
@@ -776,22 +777,39 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
 
   /**
    * Keep the SENSOR_READ_INTERVAL_SECS read timer running while a subscription is active (the read has no observable
-   * effect otherwise, so worlds without subscribers stay timer-free). Reads stay on the boot-aligned 60 s grid.
+   * effect otherwise, so worlds without subscribers stay timer-free). Reads stay on the boot-aligned 60 s grid of RTC
+   * time: the timer waits the world time the RTC needs to reach the next read (`worldDelayUntil`) and is not armed
+   * when a frozen RTC never does (`onRtcSet` re-evaluates). `catchUp: false` (after an RTC set) keeps a due read.
    */
-  private scheduleReadLoop(): void {
+  private scheduleReadLoop(opts: { catchUp?: boolean } = {}): void {
     if (this.readLoop || this.profile.subscribeRequests === false) return;
     const now = this.rtc.now();
     if (!this.hasActiveSubscription(now)) return;
     const interval = SENSOR_DEFAULTS.readIntervalSecs;
-    if (now >= this.lastReadTime + interval) {
-      this.lastReadTime += Math.floor((now - this.lastReadTime) / interval) * interval;
-    }
-    const delay = Math.max(0, Math.ceil((this.lastReadTime + interval) * 1000 - this.rtc.nowMs()));
+    if (opts.catchUp !== false) this.lastReadTime = idleReadTime(this.lastReadTime, now, interval);
+    const delay = this.rtc.worldDelayUntil((this.lastReadTime + interval) * 1000);
+    if (delay === undefined) return;
     this.readLoop = this.world.timers.setTimeout(() => {
       this.readLoop = undefined;
       this.readTick();
       this.scheduleReadLoop();
     }, delay);
+  }
+
+  /**
+   * The RTC was set: reads before it moved the grid; after it the next `loop()` reads at once when
+   * `curr >= last_read_time + 60` (fw: :1031-1032; fw-1.19: :1126-1127) — pushing to live subscribers, or with nobody
+   * subscribed restarting the grid at `curr` (fw-1.19: :1173).
+   */
+  private onRtcSet(prevSecs: number): void {
+    if (this.profile.subscribeRequests === false) return;
+    this.readLoop?.cancel();
+    this.readLoop = undefined;
+    const interval = SENSOR_DEFAULTS.readIntervalSecs;
+    if (!this.hasActiveSubscription(prevSecs)) this.lastReadTime = idleReadTime(this.lastReadTime, prevSecs, interval);
+    const now = this.rtc.now();
+    if (!this.hasActiveSubscription(now) && now >= this.lastReadTime + interval) this.lastReadTime = now;
+    this.scheduleReadLoop({ catchUp: false });
   }
 
   /**

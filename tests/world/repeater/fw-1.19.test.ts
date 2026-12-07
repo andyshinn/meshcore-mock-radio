@@ -504,6 +504,34 @@ describe('subscription pushes (fw-1.19: simple_repeater-MyMesh.cpp:1458-1499)', 
   });
 });
 
+describe('subscription reads run on the node RTC (fw-1.19: simple_repeater-MyMesh.cpp:1458-1459, :1476)', () => {
+  const pushCount = (c: TestClient) => c.opened().filter((o) => o.kind === 'response').length;
+
+  it('a fast RTC (skew 0.5) reaches the 60 s read after 40 s of world time, before a 72 s subscription expires', async () => {
+    const { h, c } = await subscriber(FW119, { rtc: { skew: 0.5 } });
+    c.request(subscribeReq(1, 72, VOLTAGE_DELTA));
+    await h.advance(1000);
+    h.sent.length = 0;
+    await h.advance(38_000); // world 39 s → RTC +58.5 s
+    expect(pushCount(c)).toBe(0);
+    await h.advance(2_000); // world 41 s → RTC +61.5 s: the read is due
+    expect(pushCount(c)).toBe(1);
+  });
+
+  it('a frozen RTC (skew -1) never reaches the next read: no timer is left, runAll terminates', async () => {
+    const { h, c } = await subscriber(FW119, { rtc: { skew: -1 } });
+    c.request(subscribeReq(1, 600, VOLTAGE_DELTA));
+    await h.advance(1000);
+    h.sent.length = 0;
+    await h.clock.runAll({ maxTimers: 12 });
+    expect(pushCount(c)).toBe(0);
+    // setting the RTC re-evaluates the read: now due
+    h.rpt.rtc.set(h.rpt.rtc.now() + 60);
+    await h.clock.runAll({ maxTimers: 12 });
+    expect(pushCount(c)).toBe(1);
+  });
+});
+
 describe('telemHasChanged (fw-1.19: simple_repeater-MyMesh.cpp:253-290)', () => {
   it('compares with float32 |v - prev| > delta and snapshots every watched value on a change', () => {
     const sub = { ...emptySubscription(), minDeltas: Uint8Array.from(VOLTAGE_DELTA) };
