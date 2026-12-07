@@ -6,13 +6,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
+import { REQ_TYPE } from '../../src/constants/packet.js';
 import { createWorldFromScenario, loadScenario, parseScenario, ScenarioValidationError } from '../../src/scenario/index.js';
 import type { ScenarioFile, ScenarioWorld } from '../../src/scenario/types.js';
-import { toHex } from '../../src/util/bytes.js';
+import { ByteWriter, toHex } from '../../src/util/bytes.js';
 import { createWorld } from '../../src/world/createWorld.js';
+import { LPP } from '../../src/world/lpp.js';
 import type { CompanionNode } from '../../src/world/nodes/companion.js';
 import type { RepeaterNode } from '../../src/world/nodes/repeater.js';
 import type { SensorNode } from '../../src/world/nodes/sensor.js';
+import type { WorldPort } from '../../src/world/types.js';
+import { Client } from '../world/sensorClient.js';
 
 const worlds: ScenarioWorld[] = [];
 afterEach(async () => {
@@ -213,6 +217,30 @@ describe('createWorldFromScenario', () => {
     const a2 = byHand.companion({ id: 'alice' });
     expect(toHex(a2.publicKey)).toBe(toHex(alice.publicKey));
     void byHand.stop();
+  });
+
+  it('a sensor takes defaultRegion and gpio, so a scenario sensor accepts a telemetry subscription (fw-1.19: simple_sensor-SensorMesh.cpp:285-305)', async () => {
+    const file = parseScenario(
+      ['nodes:', '  - { id: temp, type: sensor, defaultRegion: metro, gpio: 1, password: pw }'].join('\n'),
+    );
+    const sw = createWorldFromScenario(file, { clock: 'virtual' });
+    const temp = sw.nodes.temp as SensorNode;
+    expect(temp.defaultRegion).toBe('metro');
+    expect(temp.gpio).toBe(1);
+    expect(temp.cli('io')).toBe('1');
+    const client = new Client(sw.world as unknown as WorldPort, 'Sub');
+    client.know(temp);
+    sw.world.link(client, temp, { snr: 5, rssi: -80 });
+    client.login(temp, 'pw', 1_750_000_000, 'direct');
+    await sw.world.advance('2s');
+    const deltas = Uint8Array.of(1, LPP.VOLTAGE, 0, 10);
+    const req = new ByteWriter().u32(7).u16(600).u8(0).u8(deltas.length).bytes(deltas).finish();
+    client.req(temp, 1_750_000_001, REQ_TYPE.SUBSCRIBE, req);
+    await sw.world.advance('2s');
+    const reply = client.got[1]?.data ?? new Uint8Array(8);
+    expect(toHex(reply.subarray(4, 8))).toBe('58020000'); // accepted: 600 s, not the zero-expiry error
+    expect(new TextDecoder().decode(reply.subarray(8, 13))).toBe('metro');
+    await sw.world.stop();
   });
 
   it('what validates builds: channels, regions and channelPost accepted by the validator resolve', async () => {

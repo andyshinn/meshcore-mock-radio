@@ -228,6 +228,10 @@ export interface ScenarioSensor extends ScenarioNodeBase {
   guestPassword?: string;
   roPassword?: string;
   acl?: ScenarioAclEntry[];
+  /** Default scope region name: SUBSCRIBE needs a region; flood replies use its key. */
+  defaultRegion?: string;
+  /** Initial GPIO register for the `io` command. */
+  gpio?: number;
   battMv?: number;
   mcuTemperature?: number;
   telemetry?: LppReading[];

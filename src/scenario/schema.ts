@@ -457,6 +457,16 @@ export const SCENARIO_SCHEMA = {
           description: 'fw-1.19 read-only password: no location telemetry, never saved. Default "" (disabled).',
         },
         acl: { type: 'array', items: ref('aclEntry') },
+        defaultRegion: {
+          type: 'string',
+          description: 'Default scope region: SUBSCRIBE needs one, flood replies use its key. Default none.',
+        },
+        gpio: {
+          type: 'integer',
+          minimum: 0,
+          maximum: 4294967295,
+          description: 'Initial GPIO register read and written by the `io` command. Default 0.',
+        },
         battMv: { type: 'integer', minimum: 0, maximum: 65535 },
         mcuTemperature: { type: 'number' },
         telemetry: { type: 'array', items: ref('lppReading') },
