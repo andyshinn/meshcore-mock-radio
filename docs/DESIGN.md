@@ -332,7 +332,8 @@ world.clock.advance('30s');
   `getState`. That is structurally meshcore-ts's `Ports.Transport`, so no import is needed. A
   small `toMeshcoreJsConnection()` adapter covers meshcore.js.
 - `radio.frames` is a typed log of every command and response/push, decoded,
-  for assertions and debugging. `world.onAir` logs every packet with its path.
+  for assertions and debugging. `world.onAir` logs every packet with its path;
+  `world.delivered` logs every copy that reached a node.
 - Errors and unimplemented paths emit `warning` events; a `strict: true` option
   turns them into test failures.
 
@@ -414,9 +415,10 @@ The core stays runner-agnostic; thin adapters ship as subpath exports.
     each test, so tests read `test('…', async ({ radio, world }) => …)`.
   - `expect.extend` matchers: `toHaveReceivedCommand(name, partial?, opts?)`,
     `toHavePushed(name, partial?, opts?)`, `toHaveResponded(name, partial?, opts?)`,
-    `toHaveSentOnAir(payloadType, partial?)`. `opts.since` (`'start'` default,
-    `'mark'`, or a `FrameLogMark`) limits the radio matchers to the frames after a
-    `radio.frameLog.mark()`.
+    `toHaveSentOnAir(payloadType, partial?)`, `toHaveHeard(payloadType, partial?)`.
+    `opts.since` (`'start'` default, `'mark'`, or a `FrameLogMark`) limits the
+    radio matchers to the frames after a `radio.frameLog.mark()`; the on-air
+    matchers take no `since` (marks belong to a radio's frame log).
   - `onTestFailed` hook that attaches the decoded frame log and on-air log to
     the failure, which turns "timed out" into a readable transcript. Repeated
     command / response runs (a 40-slot `GET_CHANNEL` sweep) collapse to one

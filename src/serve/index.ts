@@ -78,8 +78,8 @@ export interface ServeOptions {
    */
   closeOnStdinEnd?: boolean;
   /**
-   * Keep at most this many entries in each of `radio.frameLog`, `world.onAir`, `world.warnings` and every companion's
-   * `messages` / `channelMessages` (the oldest are dropped) so a long-running server has bounded memory. Default
+   * Keep at most this many entries in each of `radio.frameLog`, `world.onAir`, `world.delivered`, `world.warnings` and
+   * every companion's `messages` / `channelMessages` (the oldest are dropped) so a long-running server has bounded memory. Default
    * 10000; `Infinity` keeps everything.
    */
   retain?: number;
@@ -298,6 +298,9 @@ export async function serve(opts: ServeOptions): Promise<ServeHandle> {
   world.on('transmit', () => {
     if (over(world.onAir.length)) world.onAir.splice(0, world.onAir.length - retain);
   });
+  world.on('deliver', () => {
+    if (over(world.delivered.length)) world.delivered.splice(0, world.delivered.length - retain);
+  });
   world.on('warning', () => {
     if (over(world.warnings.length)) world.warnings.splice(0, world.warnings.length - retain);
   });
@@ -423,7 +426,7 @@ export async function serve(opts: ServeOptions): Promise<ServeHandle> {
     );
     lines.push(`clock: ${world.clock.kind} ${new Date(world.clock.now()).toISOString()}`);
     lines.push(
-      `frames: ${radio.frameLog.entries.length}  on-air: ${world.onAir.length}  warnings: ${world.warnings.length}`,
+      `frames: ${radio.frameLog.entries.length}  on-air: ${world.onAir.length}  delivered: ${world.delivered.length}  warnings: ${world.warnings.length}`,
     );
     return lines.join('\n');
   };

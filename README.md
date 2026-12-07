@@ -69,11 +69,14 @@ test('my client receives a DM', async ({ world, radio, transport }) => {
   await world.play((s) => s.dm({ from: alice, text: 'psst' }).wait('2s'));
 
   expect(alice).toHaveSentOnAir('TXT_MSG');
+  expect(radio).toHaveHeard('TXT_MSG', { from: alice.id });
   expect(radio).toHavePushed('MSG_WAITING');
   expect(radio).toHaveReceivedCommand('SYNC_NEXT_MESSAGE');
   session.stop();
 });
 ```
+
+`toHaveSentOnAir` checks `world.onAir` (what a node transmitted); `toHaveHeard` checks `world.delivered` (what reached a node over a link). Dropped copies (link loss, receiver offline) were not heard, and the sender never hears itself, so `expect(farNode).not.toHaveHeard('ADVERT')` asserts that a zero-hop advert stayed local. A partial matches the transmission (`OnAirEntry`); a predicate gets the whole delivery: `expect(hill).toHaveHeard('ADVERT', (d) => d.entry.from === radio.id && d.snr > 5)`. Both matchers take a node or the `world` and check only what already happened, so advance the clock first. Unlike the frame-log matchers below, they take no `since`: marks belong to a radio's frame log, not to `world.onAir` / `world.delivered`.
 
 If it fails, the error carries a transcript: every companion frame decoded, every packet on air, every warning. To assert on a command's reply, use `expect(radio).toHaveResponded('ERR', { errCode: ERR_CODE.NOT_FOUND })` (add `{ since: 'mark' }` as a third argument to check only the replies after `radio.frameLog.mark()`, see below). More matchers, fixtures and options: [`/vitest`](src/integrations/vitest.ts).
 
@@ -129,6 +132,7 @@ await world.play((s) =>
 );
 console.log(radio.frameLog.format()); // every companion frame, decoded
 console.log(world.onAir.map((p) => `${p.from} ${p.payloadType} hops=${p.hops} relays=${p.relays}`)); // every packet on air
+console.log(world.delivered.map((d) => `${d.entry.from} → ${d.to} ${d.entry.payloadType} snr=${d.snr}`)); // every copy heard
 await world.stop();
 ```
 

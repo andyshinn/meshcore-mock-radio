@@ -587,7 +587,7 @@ otherwise time stands still. Logs: frames (`FrameLog` formatting), warnings, ste
 at `/steps` before listening). On the real clock, errors thrown by world timer callbacks (e.g. a `StrictModeError`
 from a delivery or a repeater reply) are caught, logged as `error: …` and kept in `handle.errors` — nothing awaits a
 real timer, so they would otherwise crash the process. Memory is bounded: `frameLog`, `world.onAir`,
-`world.warnings`, `handle.errors` and every companion's `messages` / `channelMessages` (also for nodes added later)
+`world.delivered`, `world.warnings`, `handle.errors` and every companion's `messages` / `channelMessages` (also for nodes added later)
 keep the newest `retain` entries (each trimmed in batches, at most `retain` + slack). Stdin: lines run in order. On a
 TTY, Ctrl-D closes serve, and `quit` / Ctrl-D typed while a `wait` runs close at once (the wait reports `cut short`);
 the end of a piped / redirected / already-ended stdin only stops command input (the notice is printed after the queued
@@ -626,7 +626,7 @@ createMockRadioTest(defaults?): TestAPI<MockRadioFixtures>;   const test = creat
 interface LogMatcherOptions { since?: 'start' /* default */ | 'mark' | FrameLogMark }
 interface MeshcoreMatchers<R> { toHaveReceivedCommand(type, match?, opts?: LogMatcherOptions);
   toHavePushed(type, match?, opts?: LogMatcherOptions); toHaveResponded(type, match?, opts?: LogMatcherOptions);
-  toHaveSentOnAir(payloadType, match?) }   // augment vitest `Matchers` (Vitest 5 type params)
+  toHaveSentOnAir(payloadType, match?); toHaveHeard(payloadType, match?) }   // augment vitest `Matchers` (Vitest 5 type params)
 const meshcoreMatchers; installMatchers(): void;
 createGlobalSetup(scenarioPath, opts?): (project: GlobalSetupProject) => Promise<() => Promise<void>>;
 injectMockRadio(): ProvidedMockRadio;      // ProvidedContext.meshcoreMockRadio { host, tcpPort?, wsPort?, wsUrl? }
@@ -654,9 +654,13 @@ predicate, three or more consecutive repeats of a 1–4 frame unit (same dir, ki
 frames adds a `… ` note. `radio` = `world.radio(opts.radio ?? { name: 'Base' })`; `transport` =
 `radio.connectInProcess()` (closed in teardown). Matchers are synchronous over the logs and print the decoded
 entries of that type on failure; `since: 'mark'` (the radio's latest `frameLog.mark()`, `TypeError` when there is
-none) or a `FrameLogMark` (`TypeError` when the radio's `frameLog.marks` does not hold it) restricts `toHaveReceivedCommand` / `toHavePushed` to frames with `seq > mark.seq`, and the
-failure message names the window and counts the matching frames before it; a `match` object whose `since` is
-`'start'`, `'mark'` or a mark, with no `opts`, is a `TypeError` (options passed as the second argument); `toHaveSentOnAir` receivers: `World` or any node (filters `from`). Global setup:
+none) or a `FrameLogMark` (`TypeError` when the radio's `frameLog.marks` does not hold it) restricts
+`toHaveReceivedCommand` / `toHavePushed` / `toHaveResponded` to frames with `seq > mark.seq`, and the failure message
+names the window and counts the matching frames before it; a `match` object whose `since` is `'start'`, `'mark'` or a
+mark, with no `opts`, is a `TypeError` (options passed as the second argument);
+`toHaveSentOnAir` receivers: `World` or any node (filters `from`); `toHaveHeard` checks `world.delivered` with the same
+receivers (filters `to`), a partial matches the copy's `OnAirEntry` and a predicate gets the `DeliveryEvent`. Neither
+on-air matcher takes `since` (`world.onAir` / `world.delivered` have no marks). Global setup:
 `serve({ scenario, clock: 'real', tcp: 0, ...opts })`, `project.provide('meshcoreMockRadio', …)`.
 
 ### 7.5 `/playwright` (src/integrations/playwright.ts) — integrations
