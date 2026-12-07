@@ -260,6 +260,129 @@ describe('matchers', () => {
     );
   });
 
+  test('toHaveReceivedCommand since: whole log by default, after the latest mark or a given mark', async ({
+    radio,
+    transport,
+  }) => {
+    await transport.send(encodeCommand({ type: 'GET_CONTACTS' }));
+    const handshake = radio.frameLog.mark('handshake done');
+    await transport.send(encodeCommand({ type: 'APP_START', appName: 'after' }));
+
+    // default 'start': handshake traffic counts
+    expect(radio).toHaveReceivedCommand('GET_CONTACTS');
+    expect(radio).toHaveReceivedCommand('GET_CONTACTS', undefined, { since: 'start' });
+    expect(radio).not.toHaveReceivedCommand('GET_CONTACTS', undefined, { since: 'mark' });
+    expect(radio).toHaveReceivedCommand('APP_START', { appName: 'after' }, { since: 'mark' });
+    expect(radio).toHaveReceivedCommand('APP_START', undefined, { since: handshake });
+
+    // a later mark: `'mark'` follows it, the earlier mark object still selects from where it was set
+    radio.frameLog.mark();
+    await transport.send(encodeCommand({ type: 'GET_CONTACTS' }));
+    expect(radio).not.toHaveReceivedCommand('APP_START', undefined, { since: 'mark' });
+    expect(radio).toHaveReceivedCommand('GET_CONTACTS', undefined, { since: 'mark' });
+    expect(radio).toHaveReceivedCommand('APP_START', undefined, { since: handshake });
+  });
+
+  test('toHaveReceivedCommand since: failure messages name the window', async ({ radio, transport }) => {
+    await transport.send(encodeCommand({ type: 'GET_CONTACTS' }));
+    radio.frameLog.mark('handshake done');
+    await transport.send(encodeCommand({ type: 'APP_START', appName: 'a' }));
+
+    expect(() => expect(radio).toHaveReceivedCommand('GET_CONTACTS', undefined, { since: 'mark' })).toThrowError(
+      'expected radio "Base" to have received command GET_CONTACTS after mark "handshake done", but there were no ' +
+        'GET_CONTACTS commands.\nCommands received after mark "handshake done": APP_START ×1\n' +
+        '(1 earlier GET_CONTACTS commands before the mark not checked)',
+    );
+    expect(() => expect(radio).not.toHaveReceivedCommand('APP_START', undefined, { since: 'mark' })).toThrowError(
+      /^expected radio "Base" not to have received command APP_START after mark "handshake done", but 1 did:\n {2}#4 /,
+    );
+    expect(() => expect(radio).toHaveReceivedCommand('APP_START', { appName: 'b' }, { since: 'mark' })).toThrowError(
+      /^expected radio "Base" to have received command APP_START matching \{"appName":"b"\} after mark "handshake done", but none of the 1 APP_START commands matched:\n {2}#4 [^\n]+$/,
+    );
+    const unlabeled = radio.frameLog.mark();
+    expect(() => expect(radio).toHaveReceivedCommand('APP_START', undefined, { since: unlabeled })).toThrowError(
+      'expected radio "Base" to have received command APP_START after the mark at #5, but there were no APP_START ' +
+        'commands.\nCommands received after the mark at #5: none\n(1 earlier APP_START commands before the mark not checked)',
+    );
+  });
+
+  test('toHavePushed since: only pushes after the mark', async ({ world, radio, transport }) => {
+    const alice = world.companion({ name: 'Alice' });
+    world.link(radio, alice, { snr: 8, rssi: -80 });
+    radio.knows(alice);
+    alice.knows(radio);
+    await transport.send(encodeCommand({ type: 'APP_START', appName: 't' }));
+    alice.dm(radio, 'first');
+    await world.advance('2s');
+    radio.frameLog.mark('first read');
+
+    expect(radio).toHavePushed('MSG_WAITING');
+    expect(radio).not.toHavePushed('MSG_WAITING', undefined, { since: 'mark' });
+    expect(() => expect(radio).toHavePushed('MSG_WAITING', undefined, { since: 'mark' })).toThrowError(
+      /after mark "first read", but there were no MSG_WAITING pushes\.\nPushes sent after mark "first read": none\n\(1 earlier MSG_WAITING pushes before the mark not checked\)$/,
+    );
+
+    alice.dm(radio, 'second');
+    await world.advance('2s');
+    expect(radio).toHavePushed('MSG_WAITING', { type: 'MSG_WAITING' }, { since: 'mark' });
+  });
+
+  test('since misuse throws a TypeError', ({ radio }) => {
+    expect(() => expect(radio).toHaveReceivedCommand('APP_START', undefined, { since: 'mark' })).toThrowError(
+      new TypeError(`toHaveReceivedCommand: since: 'mark' but radio "Base" has no mark; call radio.frameLog.mark() first`),
+    );
+    expect(() => expect(radio).not.toHavePushed('MSG_WAITING', undefined, { since: 'mark' })).toThrowError(
+      /^toHavePushed: since: 'mark' but radio "Base" has no mark/,
+    );
+    // ExpectOptions.since values are not matcher windows
+    // @ts-expect-error 'now' belongs to ExpectOptions.since
+    expect(() => expect(radio).toHavePushed('MSG_WAITING', undefined, { since: 'now' })).toThrowError(
+      `toHavePushed: unknown since "now" (expected 'start', 'mark' or a mark from radio.frameLog.mark())`,
+    );
+    // a frame-log-like holder without a frameLog cannot use 'mark'
+    expect(() =>
+      toHaveReceivedCommand({ id: 'x', name: 'X', frames: [] }, 'APP_START', undefined, false, { since: 'mark' }),
+    ).toThrowError(/has no mark/);
+  });
+
+  test('since passed as the second argument throws instead of matching as a partial', async ({ radio, transport }) => {
+    const mark = radio.frameLog.mark();
+    await transport.send(encodeCommand({ type: 'GET_CONTACTS', since: 5 }));
+
+    // read as a partial, `.not` would pass: no GET_CONTACTS has since === 'mark'
+    expect(() =>
+      expect(radio).not.toHaveReceivedCommand('GET_CONTACTS', { since: 'mark' } as unknown as { since: number }),
+    ).toThrowError(
+      new TypeError(
+        `toHaveReceivedCommand: { since } looks like options; pass them as the third argument: (type, undefined, { since: 'mark' })`,
+      ),
+    );
+    expect(() => expect(radio).toHavePushed('MSG_WAITING', { since: mark } as never)).toThrowError(
+      /^toHavePushed: \{ since \} looks like options; pass them as the third argument/,
+    );
+    // a real `since` field still matches as a partial
+    expect(radio).toHaveReceivedCommand('GET_CONTACTS', { since: 5 });
+    expect(radio).toHaveReceivedCommand('GET_CONTACTS', { since: 5 }, { since: mark });
+  });
+
+  test('since: a mark from another radio throws; a hand-built mark on a holder without a frameLog works', async ({
+    world,
+    radio,
+    transport,
+  }) => {
+    const other = world.radio({ id: 'other', name: 'Other' });
+    const foreign = other.frameLog.mark('other');
+    await transport.send(encodeCommand({ type: 'GET_CONTACTS' }));
+
+    expect(() => expect(radio).toHaveReceivedCommand('GET_CONTACTS', undefined, { since: foreign })).toThrowError(
+      new TypeError(
+        `toHaveReceivedCommand: since is a mark from another radio's frameLog (radio "Base" did not set it); pass a mark from this radio's frameLog.mark()`,
+      ),
+    );
+    const holder = { id: 'x', name: 'X', frames: radio.frames };
+    expect(toHaveReceivedCommand(holder, 'GET_CONTACTS', undefined, false, { since: { seq: 0, at: 0 } }).pass).toBe(true);
+  });
+
   test('toHaveSentOnAir: world or node receiver, partial or predicate', ({ world, radio }) => {
     const alice = world.companion({ name: 'Alice' });
     const bob = world.companion({ name: 'Bob' });
@@ -330,6 +453,10 @@ describe('matchers', () => {
       // @ts-expect-error no such field on LOGIN_SUCCESS
       expect(radio).toHavePushed('LOGIN_SUCCESS', { nope: 3 });
       expect(world).toHaveSentOnAir('TXT_MSG', { routeType: 'FLOOD' });
+      expect(radio).toHaveReceivedCommand('GET_CONTACTS', undefined, { since: radio.frameLog.mark() });
+      expect(radio).toHavePushed('MSG_WAITING', undefined, { since: 'start' });
+      // @ts-expect-error `since` takes 'start' | 'mark' | FrameLogMark
+      expect(radio).toHavePushed('MSG_WAITING', undefined, { since: 'unclaimed' });
     }
   });
 });

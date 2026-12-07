@@ -57,6 +57,16 @@ export class FrameLog extends EventEmitter<FrameLogEvents> {
     return mark;
   }
 
+  /**
+   * Entries after `mark` (`seq > mark.seq`), oldest first; after the latest {@link mark} when none is given. Throws
+   * when no mark is given and none has been set (so a forgotten `mark()` fails instead of returning the whole log).
+   */
+  since(mark?: FrameLogMark): FrameLogEntry[] {
+    const from = mark ?? this.lastMark;
+    if (from === undefined) throw new Error('frameLog.since(): no mark given and none set; call frameLog.mark() first');
+    return this.entries.filter((e) => e.seq > from.seq);
+  }
+
   /** Append, assign `seq` (1-based) and `at` (`clock.now()`), emit `'frame'`. Returns the stored entry. */
   append(input: FrameLogInput): FrameLogEntry {
     const entry: FrameLogEntry = { seq: this.lastSeq + 1, at: this.clock.now(), ...input };
