@@ -7,7 +7,8 @@
  * fw-1.19: :1126-1174; same mock timing as the repeater, see src/world/repeater/telemetry.ts).
  *
  * Not modelled (docs/M3-CONTRACTS.md §9): alerts (`alertIf` / `sendAlert`, fw: :262-313, :1075-1109); advert timers;
- * the sensor CLI beyond `io` (lines are answered by `cliHandler` — firmware's `handleCustomCommand` — then `io`, else
+ * the sensor CLI beyond `io` and the CommonCLI password commands (lines are answered by `cliHandler` — firmware's
+ * `handleCustomCommand` — then `io`, then `password` / `get|set guest.password` / fw-1.19 `get|set ro.password`, else
  * `mock: not implemented: <cmd>` plus a warning); a region map beyond one optional default region; reboot / ACL
  * persistence.
  */
@@ -37,6 +38,7 @@ import { ByteWriter, bytesEqual, concatBytes, fromHex } from '../../util/bytes.j
 import { encodeMinMaxAvg, LPP, LppBuilder, type LppReading, lppDataSize, lppTypeId, TELEM_CHANNEL_SELF } from '../lpp.js';
 import { BaseNode } from '../node.js';
 import { aclRoleBits, ClientAcl, isAdmin } from '../repeater/acl.js';
+import { passwordCommand } from '../repeater/cli/passwords.js';
 import { chooseReplyScope } from '../repeater/routing.js';
 import { emptySubscription, idleReadTime, telemHasChanged } from '../repeater/telemetry.js';
 import { ERR_EVENT_DIAG1 } from '../repeater/text.js';
@@ -192,7 +194,7 @@ function pushRegionKey(name: string): Uint8Array | undefined {
 export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
   readonly options: Readonly<SensorOptions>;
   readonly profile: ResolvedSensorProfile;
-  /** Admin password (mutable). */
+  /** Admin password (mutable; also the `password` CLI command). */
   password: string;
   /**
    * fw-1.19 guest password (`guest.password`, blank = disabled; profile `sharedPasswordLogins`). Mutable. The fw-1.18 /
@@ -717,7 +719,10 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
     this.mesh.sendFlood(packet, { delayMs, pathHashSize, transportCodes: codes });
   }
 
-  /** `handleCommand` (fw: :416-521), reduced to the prefix reflection and the `cliHandler` hook. */
+  /**
+   * `handleCommand` (fw: :416-521), reduced to the prefix reflection, the `cliHandler` hook, `io` and the CommonCLI
+   * password commands (src/world/repeater/cli/passwords.ts).
+   */
   private runCli(command: string, senderTimestamp: number, client: ClientInfo | undefined): string {
     let cmd = command.replace(/^ +/, ''); // fw: :451
     let prefix = '';
@@ -726,8 +731,12 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
       prefix = cmd.slice(0, 3);
       cmd = cmd.slice(3);
     }
-    // fw: :460-462 handleCustomCommand first (the mock's `cliHandler`), then the sensor commands (`io`, fw: :499-517)
-    let reply = this.cliHandler?.(cmd, { senderTimestamp, client, node: this }) ?? this.ioCommand(cmd);
+    // fw: :460-462 handleCustomCommand first (the mock's `cliHandler`), then the sensor commands (`io`, fw: :499-517),
+    // then CommonCLI (fw: :519; fw-1.19: :608) — of which only the password commands are modelled
+    let reply =
+      this.cliHandler?.(cmd, { senderTimestamp, client, node: this }) ??
+      this.ioCommand(cmd) ??
+      passwordCommand(cmd, this, this.profile.sharedPasswordLogins !== false);
     if (reply === undefined) {
       reply = `mock: not implemented: ${cmd}`;
       this.world.warn(this.id, `sensor CLI not implemented: ${cmd}`, { command: cmd });

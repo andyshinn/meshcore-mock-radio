@@ -107,10 +107,13 @@ export const FW_1_19_REPEATER: RepeaterProfile = Object.freeze({
  * to a shared helper and the `getRole()` / FIRMWARE_ROLE tidy-up (fw-1.19: simple_sensor-SensorMesh.h:58, main.cpp —
  * UI only, the role string is unchanged); `applyGpsPrefs` / `gps_interval` (fw-1.19: simple_sensor-SensorMesh.h:175-182,
  * GPS hardware); `ClientACL::save` skipping shared logins (fw-1.19: helpers-ClientACL.cpp:64 — the sensor has no
- * reboot / persistence model); the CommonCLI changes (`ro.password`, `guest.password` checks, `gps …`, `advert.loc`,
- * fw-1.19: helpers-CommonCLI.cpp) — the sensor's CommonCLI is not modelled (lines go to `cliHandler`, else "mock: not
- * implemented"); set the passwords with the `guestPassword` / `roPassword` options or fields instead; `_err_flags` is
- * kept (`SensorNode.errFlags`) but the `stats-core` CLI that reports it (fw-1.19: :1070) is not modelled.
+ * reboot / persistence model). Of the sensor's CommonCLI (fw-1.19: simple_sensor-SensorMesh.cpp:608) only the password
+ * commands are routed — `password`, `get|set guest.password` with the must-differ checks and `get|set ro.password`
+ * (fw-1.19: helpers-CommonCLI.cpp:269-280, :492-511, :720-723; fw-1.18 / fw-1.17 via `sharedPasswordLogins` = false:
+ * `password` and `get|set guest.password` without checks, no `ro.password`); the rest of CommonCLI (`gps …`,
+ * `advert.loc`, radio / region / ACL commands, `get|set` of other keys) is not routed and answers "mock: not
+ * implemented"; `_err_flags` is kept (`SensorNode.errFlags`) but the `stats-core` CLI that reports it (fw-1.19: :1070)
+ * is not modelled.
  */
 export const FW_1_19_SENSOR: SensorProfile = Object.freeze({
   fwVersion: 'v1.19.0', // fw-1.19: simple_sensor-SensorMesh.h:41-43

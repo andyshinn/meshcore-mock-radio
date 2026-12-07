@@ -362,7 +362,10 @@ export interface SensorProfile {
    * every successful login, blank-password ones included (fw-1.19: :482). fw-1.18: false — admin password only, the
    * entry is put with both alert bits and only gains ADMIN, `last_activity` only on a password login
    * (fw: simple_sensor-SensorMesh.cpp:377-397). Same in fw-1.17 (upstream repeater-v1.17.1
-   * examples/simple_sensor/SensorMesh.cpp:333-361).
+   * examples/simple_sensor/SensorMesh.cpp:333-361). Also selects the sensor's CommonCLI password commands: fw-1.19
+   * has `get|set ro.password` and the must-differ checks (fw-1.19: helpers-CommonCLI.cpp:269-280, :492-511, :720-723);
+   * false — `password` and `get|set guest.password` only, unchecked (fw: helpers-CommonCLI.cpp:267-272, :513-516,
+   * :709-710).
    */
   readonly sharedPasswordLogins?: boolean;
   /**
