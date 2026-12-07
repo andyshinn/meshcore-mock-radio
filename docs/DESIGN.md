@@ -390,6 +390,9 @@ docs/M3-CONTRACTS.md §6.2). 1.17 can't be told apart from
 - All transports support injected faults: disconnect, delay, frame drop,
   partial/split writes (TCP), a cut partway through a frame (TCP, WS serial
   framing), and refusing connections.
+- The in-process transport can `reconnect()` after a disconnect: a new
+  connection on the same transport object, announced through `onStateChange`,
+  so a client session is tested across a reconnect on the same timeline.
 
 ## 12. Testing the package
 

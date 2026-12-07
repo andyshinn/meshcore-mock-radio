@@ -346,3 +346,31 @@ it('fake timeline sanity: Date.now() starts at START_MS under the session timers
   expect(Date.now()).toBeGreaterThan(START_MS);
   expect(e.world.clock.kind).toBe('vitest');
 });
+
+it('reconnect: the same session and transport re-run the handshake on the new in-process link', {
+  timeout: E2E_TIMEOUT_MS,
+}, async () => {
+  const e = await setup('in-process');
+  const { radio, session } = e;
+  const t = e.inProcess;
+  if (!t) throw new Error('no in-process transport');
+  const commandsOn = (id: string) => radio.frames.filter((f) => f.dir === 'in' && f.conns.includes(id)).map((f) => f.type);
+  expect(commandsOn('in-process-1').slice(0, 2)).toEqual(['DEVICE_QUERY', 'APP_START']);
+
+  t.faults.disconnect();
+  expect(session.getTransportState()).toBe('idle');
+  await e.advance(1000);
+  expect(commandsOn('in-process-2')).toEqual([]);
+
+  t.reconnect();
+  expect(t.connection.id).toBe('in-process-2');
+  expect(radio.connections).toEqual([t.connection]);
+  await e.until(
+    () => session.getSyncProgress().phase === 'done' && commandsOn('in-process-2').includes('GET_BATT_AND_STORAGE'),
+  );
+  const again = commandsOn('in-process-2');
+  expect(again.slice(0, 3)).toEqual(['DEVICE_QUERY', 'APP_START', 'GET_CONTACTS']);
+  expect(again.filter((c) => c === 'GET_CHANNEL')).toHaveLength(40);
+  expect(session.getTransportState()).toBe('connected');
+  expect(e.world.warnings).toEqual([]);
+});
