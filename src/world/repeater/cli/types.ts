@@ -10,6 +10,7 @@ import type { Clock } from '../../../clock/types.js';
 import type { Identity } from '../../../crypto/identity.js';
 import type { MeshStats } from '../../../mesh/types.js';
 import type { NodeRtc } from '../../node.js';
+import type { RepeaterNode } from '../../nodes/repeater.js';
 import type { AdvertOptions } from '../../types.js';
 import type { ReplyResult } from '../deferred.js';
 import type { ClientInfo, RepeaterContext, RepeaterState } from '../types.js';
@@ -57,8 +58,8 @@ export interface CliNode {
   offline(): unknown;
   /** `sendSelfAdvertisement(delay, flood)`. */
   advert(opts?: AdvertOptions): unknown;
-  /** Per-test overrides by key (`onCli`). */
-  readonly cliHandlers: ReadonlyMap<string, CliOverride>;
+  /** Per-test overrides by key (`onCli`); typed for this node's override context. */
+  readonly cliHandlers: ReadonlyMap<string, (args: string, ctx: never) => ReplyResult<string>>;
 }
 
 /**
@@ -97,9 +98,9 @@ export interface CliCallbacks {
   clearStats(): void;
 }
 
-/** What a command runs with. */
-export interface CliContext {
-  readonly node: CliNode;
+/** What a command runs with. `N` is the node type (`CliNode` in the shared table, the concrete node in overrides). */
+export interface CliContext<N extends CliNode = CliNode> {
+  readonly node: N;
   readonly state: CliState;
   /** Node-specific CommonCLI callbacks. */
   readonly callbacks: CliCallbacks;
@@ -107,7 +108,7 @@ export interface CliContext {
    * The repeater's send primitives and timers (`discover.neighbors`). Undefined on a sensor, whose table has no
    * command needing it.
    */
-  readonly repeater: RepeaterContext | undefined;
+  readonly repeater: N extends RepeaterNode ? RepeaterContext : RepeaterContext | undefined;
   /** The command's sender timestamp; 0 = serial console (enables `serialOnly` commands). */
   readonly senderTimestamp: number;
   /** The admin client that sent it (undefined for the console / `rpt.cli()`). */
@@ -134,7 +135,7 @@ export interface CliContext {
 }
 
 /** Context of a per-test override: the command text and the built-in behaviour. */
-export interface CliOverrideContext extends CliContext {
+export interface CliOverrideContext<N extends CliNode = RepeaterNode> extends CliContext<N> {
   /** The full command (prefix stripped). */
   readonly command: string;
   /** Run the built-in table for this command and return its reply (lets an override wrap the default). */
@@ -148,7 +149,10 @@ export interface CliOverrideContext extends CliContext {
  * (the reply goes out once it settles; a rejection is a warning and no reply). Delays and promises only matter
  * for remote commands: the console (`rpt.cli()`) returns the reply at once.
  */
-export type CliOverride = (args: string, ctx: CliOverrideContext) => ReplyResult<string>;
+export type CliOverride<N extends CliNode = RepeaterNode> = (
+  args: string,
+  ctx: CliOverrideContext<N>,
+) => ReplyResult<string>;
 
 /** How `runCli` was invoked. */
 export interface CliInvocation {

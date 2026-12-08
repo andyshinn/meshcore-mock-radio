@@ -127,8 +127,8 @@ export type SensorCliHandler = (
   ctx: { senderTimestamp: number; client: ClientInfo | undefined; node: SensorNode },
 ) => string | undefined;
 
-/** CLI override (`sensor.onCli(key, fn)`), the same type as the repeater's (see `CliOverride`). */
-export type SensorCliOverride = CliOverride;
+/** CLI override (`sensor.onCli(key, fn)`): the repeater's `CliOverride`, with `ctx.node` the sensor. */
+export type SensorCliOverride = CliOverride<SensorNode>;
 
 /**
  * NodePrefs of a fresh simple_sensor (fw: simple_sensor-SensorMesh.cpp:799-824; fw-1.19: :895-920) over the NodePrefs
@@ -305,7 +305,7 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
   /** RTC seconds of the last subscription telemetry read (`last_read_time`; the first `loop()` reads at boot). */
   private lastReadTime: number;
   private readLoop: TimerHandle | undefined;
-  /** `location` as last synced with `prefs.nodeLat/nodeLon` (detects a direct `node.location = …`). */
+  /** `location` as last synced with `prefs.nodeLat/nodeLon`, copied (detects a direct `node.location` change). */
   private syncedLocation: GeoLocation | undefined;
   /** Late CLI replies (`{ reply, delay }` / promise overrides) on the world timers. */
   private readonly deferred: DeferredReplies;
@@ -341,6 +341,8 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
     prefs.password = opts.password ?? SENSOR_DEFAULT_PASSWORD;
     prefs.guestPassword = opts.guestPassword ?? ''; // NodePrefs memset 0: blank = disabled
     prefs.roPassword = opts.roPassword ?? '';
+    // NodeOptions.pathHashSize is the `path.hash.mode` option (own floods use mode + 1, as on the repeater)
+    if (opts.pathHashSize !== undefined) prefs.pathHashMode = opts.pathHashSize - 1;
     prefs.nodeLat = opts.location?.lat ?? 0;
     prefs.nodeLon = opts.location?.lon ?? 0;
     // `set name` / `get name` read and write the node's name (what adverts carry)
@@ -387,7 +389,7 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
     };
     this.cliCommands = sensorCommands(this);
     for (const [key, reply] of Object.entries(opts.cli ?? {})) this.onCli(key, reply);
-    this.syncedLocation = this.location;
+    this.syncedLocation = this.location ? { ...this.location } : undefined;
     for (const seed of opts.acl ?? []) {
       let key: Uint8Array;
       if (seed.node !== undefined) {
@@ -577,15 +579,23 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
    */
   override buildAdvert(timestamp?: number | Duration): ReturnType<BaseNode['buildAdvert']> {
     const p = this.state.prefs;
-    if (this.location !== this.syncedLocation) {
+    const loc = this.location;
+    const synced = this.syncedLocation;
+    if (loc?.lat !== synced?.lat || loc?.lon !== synced?.lon) {
       p.nodeLat = this.location?.lat ?? 0;
       p.nodeLon = this.location?.lon ?? 0;
     }
     if (p.advertLocPolicy === 0) this.location = undefined;
     else if (p.advertLocPolicy === 1) this.location = { lat: 0, lon: 0 };
     else this.location = p.nodeLat === 0 && p.nodeLon === 0 ? undefined : { lat: p.nodeLat, lon: p.nodeLon };
-    this.syncedLocation = this.location;
+    this.syncedLocation = this.location ? { ...this.location } : undefined;
     return super.buildAdvert(timestamp);
+  }
+
+  /** Own floods use `prefs.pathHashMode + 1` byte hashes (`sendFloodScoped(…, _prefs.path_hash_mode + 1)`, fw: :945). */
+  protected override floodPathHashSize(): PathHashSize {
+    const size = this.state.prefs.pathHashMode + 1;
+    return (size >= 1 && size <= 3 ? size : 1) as PathHashSize;
   }
 
   protected advertType(): number {
@@ -1006,7 +1016,6 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
   /** The `CliContext` one CLI line runs with. */
   private cliContext(inv: CliInvocation): CliContext {
     const warn = (message: string, details?: unknown) => this.world.warn(this.id, message, details);
-    const handler = this.cliHandler;
     return {
       node: this,
       state: this.state,
@@ -1025,12 +1034,9 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
         return `${NOT_IMPLEMENTED_PREFIX}${cmd}`;
       },
       commands: this.cliCommands,
-      ...(handler
-        ? {
-            customCommand: (cmd: string) =>
-              handler(cmd, { senderTimestamp: inv.senderTimestamp, client: inv.client, node: this }),
-          }
-        : {}),
+      // called as a method, so a legacy `function () { this… }` handler keeps the sensor as `this`
+      customCommand: (cmd: string) =>
+        this.cliHandler?.(cmd, { senderTimestamp: inv.senderTimestamp, client: inv.client, node: this }),
     };
   }
 

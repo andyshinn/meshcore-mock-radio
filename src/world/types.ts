@@ -13,6 +13,7 @@ import type { RadioProfile } from '../radio/types.js';
 import type { Prng } from '../util/prng.js';
 import type { LppReading, LppTypeName } from './lpp.js';
 import type { BaseNode } from './node.js';
+import type { SensorNode } from './nodes/sensor.js';
 import type { CliOverride } from './repeater/cli/types.js';
 import type { DelayedReply } from './repeater/deferred.js';
 import type {
@@ -544,7 +545,7 @@ export interface SensorOptions extends NodeOptions {
    * CLI overrides installed at creation: key → reply text, null (no reply), `{ reply, delay }` (a late reply) or a
    * handler (see `SensorNode.onCli`, the same as `RepeaterNode.onCli`).
    */
-  cli?: Readonly<Record<string, string | null | DelayedReply<string> | CliOverride>>;
+  cli?: Readonly<Record<string, string | null | DelayedReply<string> | CliOverride<SensorNode>>>;
 }
 
 // ---------------------------------------------------------------------------------------------
