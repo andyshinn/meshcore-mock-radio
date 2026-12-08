@@ -92,6 +92,22 @@ describe('MockRadio construction', () => {
     expect(world.radio().id).toBe('radio-2');
   });
 
+  it('a later radio gets the identity its generated id seeds, like an explicit id (#20)', () => {
+    const a = makeWorld();
+    a.radio({ name: 'Base' });
+    const b = makeWorld();
+    b.radio({ name: 'Base' });
+    expect(a.radio({ name: 'Peer' }).publicKey).toEqual(b.radio({ name: 'Peer', id: 'peer' }).publicKey);
+  });
+
+  it('a radio whose channels fail to resolve is not registered and leaves its id free', () => {
+    const world = makeWorld();
+    world.radio({ name: 'Base' });
+    expect(() => world.radio({ name: 'Peer', channels: ['missing-secret'] })).toThrow();
+    expect(world.node('peer')).toBeUndefined();
+    expect(world.radio({ name: 'Peer' }).id).toBe('peer');
+  });
+
   it('options: name, location, channels, prefs, limits, battery, custom vars', () => {
     const { radio } = setup({
       name: 'Base',

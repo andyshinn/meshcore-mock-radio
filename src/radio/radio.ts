@@ -160,6 +160,9 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
   constructor(world: WorldPort, opts: RadioOptions = {}) {
     // The first radio defaults to id 'radio'; a later one takes the BaseNode rule (name slug, else `radio-<n>`).
     const id = opts.id ?? (world.nodes.some((n) => n.kind === 'radio') ? undefined : 'radio');
+    // Resolved before `super()` registers the node, so a bad channel throws without taking the id.
+    // fw: companion_radio-MyMesh.cpp:1002 addChannel("Public", PUBLIC_GROUP_PSK)
+    const channels = (opts.channels ?? ['Public']).map((c) => resolveChannel(c));
     super(world, 'radio', { ...opts, id }, { name: (identity) => defaultRadioPrefs(identity.publicKey).nodeName });
     const prefs = {
       ...defaultRadioPrefs(this.publicKey),
@@ -173,8 +176,7 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
       prefs,
       limits: opts.limits,
       battery: opts.battery,
-      // fw: companion_radio-MyMesh.cpp:1002 addChannel("Public", PUBLIC_GROUP_PSK)
-      channels: (opts.channels ?? ['Public']).map((c) => resolveChannel(c)),
+      channels,
       customVars: opts.customVars,
     });
     // First boot: `begin()` sanitises the stored prefs (fw: companion_radio-MyMesh.cpp:984-995). No contacts are
