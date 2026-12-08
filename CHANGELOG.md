@@ -186,6 +186,9 @@ All notable changes to this project are documented here. The format follows
   constructor. The copy is also taken when `send` / `handleFrame` is called, not later: a `Buffer`'s `slice()` is a
   view, so changing the client's buffer after `send` used to change what the radio read
   ([#38](https://github.com/andyshinn/meshcore-mock-radio/issues/38)).
+- A second `world.radio({ name })` without an `id` threw `World: duplicate node id "radio"`. The world's first radio
+  still defaults to id `'radio'`; a later radio now defaults like the other node kinds, to the slug of its name
+  (`'peer'`), else `radio-<n>` ([#20](https://github.com/andyshinn/meshcore-mock-radio/issues/20)).
 
 ## [0.1.2] - 2026-11-29
 

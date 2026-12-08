@@ -126,7 +126,7 @@ Every node (radio included) has: `id`, `kind`, `name` (mutable), `identity`, `pu
 **Timestamp convention** for `sentAt` / `timestamp` options: a number ≥ 1 000 000 000 is absolute unix seconds;
 any smaller number or a string is a `Duration` relative to the node RTC (`'-90s'`).
 
-Node ids: `opts.id`, else slug of `opts.name`, else `${kind}-${n}`. Radio default id `'radio'`. Identities:
+Node ids: `opts.id`, else slug of `opts.name`, else `${kind}-${n}`. Radio default id `'radio'` for the world's first radio; a later radio uses the rule above. Identities:
 `opts.identity ?? createIdentity(world.forkPrng('identity:' + id))` — the same id gives the same key regardless
 of creation order.
 

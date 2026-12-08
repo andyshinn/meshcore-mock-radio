@@ -158,7 +158,9 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
   private replyFault: { conn: ClientConnection; fault: ReplyFault } | undefined;
 
   constructor(world: WorldPort, opts: RadioOptions = {}) {
-    super(world, 'radio', { ...opts, id: opts.id ?? 'radio' }, { name: (id) => defaultRadioPrefs(id.publicKey).nodeName });
+    // The first radio defaults to id 'radio'; a later one takes the BaseNode rule (name slug, else `radio-<n>`).
+    const id = opts.id ?? (world.nodes.some((n) => n.kind === 'radio') ? undefined : 'radio');
+    super(world, 'radio', { ...opts, id }, { name: (identity) => defaultRadioPrefs(identity.publicKey).nodeName });
     const prefs = {
       ...defaultRadioPrefs(this.publicKey),
       nodeName: this.name,
