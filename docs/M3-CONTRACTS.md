@@ -344,7 +344,9 @@ PATH return, direct → RESPONSE via `sendFloodReply`), REQ (snr:604-641 → `ha
 (≥ read-only, `series` option, reply `tag, now, {ch, type, min, max, avg}*`), GET_ACCESS_LIST (admin), SUBSCRIBE /
 UNSUBSCRIBE (≥ read-only; store in `ClientInfo.sensor`; no alert pushes in M3), `onPeerPathRecv` (:745-768),
 `telemetry(permMask)` (voltage on `TELEM_CHANNEL_SELF`, readings / `telemetry` option, MCU temp). Admin CLI on a
-sensor replies `mock: not implemented: <cmd>` (+ warning). `SensorNode.advert(opts)` overrides the base: a flood
+sensor runs the repeater's `executeCli` (overrides via `onCli`, the deprecated `cliHandler`, then `setperm`, serial
+`get acl`, `io` and the shared CommonCLI table over the sensor's NodePrefs in `SensorNode.state`; issue #23); the
+`region …` commands and `reboot` / `clkreboot` reply `mock: not implemented: <cmd>` (+ warning). `SensorNode.advert(opts)` overrides the base: a flood
 advert with `defaultRegion` set is a TRANSPORT_FLOOD with codes `[calcTransportCode(regionKey(defaultRegion), …), 0]`
 (`sendFloodScoped(default_scope, …)`, snr:941-952, :909-918); no default region → plain FLOOD; `flood: false` →
 zero-hop. Flood replies use `sendFloodReply` / `chooseReplyScope` (snr:920-939). Both are unscoped when
@@ -728,8 +730,8 @@ your report, additive type changes listed.
 ## 9. Gaps (explicitly out of M3)
 
 RoomServerNode; sensor alerts (telemetry pushes to subscribers were added later: sensors on fw-1.18 and fw-1.19,
-repeaters on fw-1.19 — `SensorProfile.subscribeRequests`, `RepeaterProfile.subscribeRequests`); sensor CLI beyond `io` and the password commands (`password`, `get/set guest.password`, fw-1.19 `get/set ro.password`;
-the rest replies `mock: not implemented`);
+repeaters on fw-1.19 — `SensorProfile.subscribeRequests`, `RepeaterProfile.subscribeRequests`); sensor `region …` and `reboot` / `clkreboot` CLI commands (`mock: not implemented`; the rest of CommonCLI is shared
+with the repeater since issue #23);
 advert timers on repeaters (stored prefs only); `$private` regions / transport key store; `region load` / `region def`
 may be not-implemented; GPS / bridge / OTA / power-management hardware commands; companion keep-alive traffic (firmware
 has it disabled); the `DEFAULT_FLOOD_SCOPE_NAME` build flag that auto-creates a default region at boot (rpt:961-970);

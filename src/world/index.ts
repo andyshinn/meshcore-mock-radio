@@ -23,11 +23,13 @@ export {
   type RepeaterRequestHandlerSync,
 } from './nodes/repeater.js';
 export {
+  defaultSensorPrefs,
   type ResolvedSensorProfile,
   SENSOR_DEFAULT_PASSWORD,
   SENSOR_DEFAULTS,
   SENSOR_PERM,
   type SensorCliHandler,
+  type SensorCliOverride,
   SensorNode,
 } from './nodes/sensor.js';
 export * from './repeater/index.js';

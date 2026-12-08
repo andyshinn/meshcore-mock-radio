@@ -369,7 +369,7 @@ describe('SensorNode requests (fw: simple_sensor-SensorMesh.cpp:143-253, :604-64
 });
 
 describe('SensorNode CLI text (fw: simple_sensor-SensorMesh.cpp:642-700, :416-521)', () => {
-  it('admin CLI_DATA → TXT_MSG CLI_DATA reply after 1 s; "XX|" prefix reflected; not-implemented warning', async () => {
+  it('admin CLI_DATA → TXT_MSG CLI_DATA reply after 1 s; "XX|" prefix reflected; CommonCLI answers (issue #23)', async () => {
     const { w, client, sensor } = await loggedIn();
     const cli: unknown[] = [];
     sensor.on('cli', (e) => cli.push([e.command, e.reply, e.senderTimestamp]));
@@ -384,12 +384,13 @@ describe('SensorNode CLI text (fw: simple_sensor-SensorMesh.cpp:642-700, :416-52
       expect(g.data[4]).toBe(TXT_TYPE.CLI_DATA << 2);
       return new TextDecoder().decode(g.data.subarray(5)).replace(/\0+$/, '');
     });
-    expect(texts).toEqual(['mock: not implemented: ver', '01|mock: not implemented: get name']);
+    const ver = `${sensor.profile.fwVersion} (Build: ${sensor.profile.buildDate})`; // fw: helpers-CommonCLI.cpp:283-284
+    expect(texts).toEqual([ver, `01|> ${sensor.name}`]);
     expect(cli).toEqual([
-      ['ver', 'mock: not implemented: ver', T0 + 10],
-      ['get name', '01|mock: not implemented: get name', T0 + 11],
+      ['ver', ver, T0 + 10],
+      ['get name', `01|> ${sensor.name}`, T0 + 11],
     ]);
-    expect(w.warnings.filter((x) => x.source === sensor.id)).toHaveLength(2);
+    expect(w.warnings.filter((x) => x.source === sensor.id)).toHaveLength(0);
   });
 
   it('cliHandler answers; PLAIN text and non-admins get nothing', async () => {

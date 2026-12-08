@@ -139,6 +139,14 @@ All notable changes to this project are documented here. The format follows
   ([#26](https://github.com/andyshinn/meshcore-mock-radio/issues/26)).
 - `radio.frameLog.since(mark?)`: the entries after a mark (the latest one by default), e.g. to check their order.
 
+- `SensorNode.onCli(key, reply)`, `sensor.on('cli', key, fn)` and the `cli` sensor option: the repeater's CLI
+  overrides on a sensor, with the same semantics (longest whole-word key, a string, `null` for no reply,
+  `{ reply, delay }` for a late reply on top of the sensor's 1 s CLI reply delay, a function that may return a promise,
+  `ctx.runDefault()`), so a sensor command that never answers or answers late can be scripted. Also
+  `sensor.cliAsync()`, `sensor.pendingReplies` and `sensor.cli(text, { senderTimestamp })`. `cliHandler` is
+  deprecated; it still runs after the overrides, before the built-in commands
+  ([#23](https://github.com/andyshinn/meshcore-mock-radio/issues/23)).
+
 ### Changed
 
 - **The MeshCore firmware sources are no longer checked in** (the v1.18.0 copy in `docs/firmware/` and the v1.19.0
@@ -174,6 +182,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Sensors answer the CommonCLI command set (`ver`, `board`, `get/set name`, `get/set owner.info`, the radio prefs,
+  `advert`, `clock`, `stats-*`, …) with the repeater's reply strings, as `SensorMesh::handleCommand` falls through to
+  `_cli.handleCommand`; they used to reply `mock: not implemented` and record a warning. The sensor runs the repeater's
+  CLI table over its own NodePrefs (sensor defaults: `repeat` off, no flood adverts, `direct.txdelay` 0.2), with
+  `setperm`, serial `get acl` and `io` first, and the sensor's callbacks (`neighbors` → "not supported",
+  `neighbor.remove` / `clear stats` do nothing). `set name`, `set lat` / `set lon` and `set advert.loc` change the
+  sensor's adverts. The `region …` commands and `reboot` / `clkreboot` still answer `mock: not implemented` (the
+  sensor models one default region and no reboot). `SensorNode.state` holds the prefs; `password`, `guestPassword`,
+  `roPassword`, `battMv` and `errFlags` are views over it
+  ([#23](https://github.com/andyshinn/meshcore-mock-radio/issues/23)).
 - With `clock: 'vitest'`, the failure transcript header showed the real time at teardown above frames stamped in
   fake time: `onTestFailed` runs after the fixture has restored real timers. The fixture now stamps the header with
   the world time when the test and its `afterEach` hooks ended. If the test's own `afterEach` already restored real
