@@ -141,6 +141,8 @@ export interface RepeaterStateInit {
   noiseFloor?: number;
   telemetry?: readonly LppReading[];
   sensors?: SensorSettings;
+  /** Shorthand for `sensors: sensorSettingsFromRecord(sensorSettings)`; ignored when `sensors` is given. */
+  sensorSettings?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -170,7 +172,7 @@ export function createRepeaterState(init: RepeaterStateInit): RepeaterState {
     discoverLimiter: new RateLimiter(4, 120), // fw: simple_repeater-MyMesh.cpp:868
     pendingDiscover: { tag: 0, until: 0 },
     telemetry: [...(init.telemetry ?? [])],
-    sensors: init.sensors ?? sensorSettingsFromRecord(),
+    sensors: init.sensors ?? sensorSettingsFromRecord(init.sensorSettings),
     regionLoad: undefined,
     defaultScopeKey: undefined, // fw: simple_repeater-MyMesh.cpp:942 memset(default_scope.key, 0, …)
     replyEcho: new ReplyEchoGuard(),

@@ -128,14 +128,25 @@ describe('MockRadio construction', () => {
     expect(radio.sensors.get()).toEqual([{ name: 'gps', value: '0' }]);
   });
 
-  it('sensors: a hook replaces customVars, is mutable as radio.sensors, and not both (issue #21)', () => {
+  it('sensors: a hook replaces customVars, is mutable as radio.sensors, and not both (issue #21)', async () => {
     const gps = gpsSensorSettings({ active: true });
-    const { radio } = setup({ sensors: gps });
+    const { radio, conn, send } = setup({ sensors: gps });
     expect(radio.sensors).toBe(gps);
-    expect(radio.state.sensors).toBe(gps);
-    const other = sensorSettingsFromRecord({ mode: 'eco' });
-    radio.sensors = other;
-    expect(radio.state.sensors).toBe(other);
+    await send({ type: 'GET_CUSTOM_VARS' });
+    expect(conn.frames.at(-1)).toEqual({ type: 'CUSTOM_VARS', vars: [{ name: 'gps', value: '1' }] });
+    // a swap reaches the already-connected client's next commands
+    radio.sensors = sensorSettingsFromRecord({ mode: 'eco' });
+    await send({ type: 'SET_CUSTOM_VAR', name: 'mode', value: 'max' });
+    await send({ type: 'SET_CUSTOM_VAR', name: 'gps', value: '0' });
+    await send({ type: 'GET_CUSTOM_VARS' });
+    expect(conn.frames.slice(-3)).toEqual([
+      { type: 'OK' },
+      { type: 'ERR', errCode: ERR_CODE.ILLEGAL_ARG },
+      { type: 'CUSTOM_VARS', vars: [{ name: 'mode', value: 'max' }] },
+    ]);
+    expect(gps.active).toBe(true);
+    const init = { profile: FW_1_18_PROFILE, prefs: radio.state.prefs };
+    expect(new RadioState({ ...init, customVars: { mode: 'eco' } }).sensors.get()).toEqual([{ name: 'mode', value: 'eco' }]);
     expect(() => setup({ sensors: gps, customVars: { gps: '0' } })).toThrow(TypeError);
   });
 });

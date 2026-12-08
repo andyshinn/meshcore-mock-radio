@@ -51,6 +51,8 @@ export interface RadioStateInit {
   channels?: readonly ResolvedChannel[];
   /** SensorManager settings (GET/SET_CUSTOM_VAR); see `RadioOptions.sensors`. Default none. */
   sensors?: SensorSettings;
+  /** Shorthand for `sensors: sensorSettingsFromRecord(customVars)`; ignored when `sensors` is given. */
+  customVars?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -190,7 +192,7 @@ export class RadioState {
     this.battery = { mv: 4100, storageUsedKb: 0, storageTotalKb: 1024, ...init.battery };
     this.channels = Array.from({ length: this.limits.maxGroupChannels }, (_, i) => emptyChannel(i));
     for (const [i, ch] of (init.channels ?? []).entries()) this.setChannel(i, ch);
-    this.sensors = init.sensors ?? sensorSettingsFromRecord();
+    this.sensors = init.sensors ?? sensorSettingsFromRecord(init.customVars);
     this.expectedAcks = Array.from({ length: COMPANION_LIMITS.EXPECTED_ACK_TABLE_SIZE }, () => ({
       ack: 0,
       msgSent: 0,
