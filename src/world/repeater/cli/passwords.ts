@@ -1,6 +1,6 @@
 /**
- * The CommonCLI password commands, shared by the repeater CLI table (./commands.ts) and the sensor model, which runs
- * the same `CommonCLI::handleCommand` after its own commands (fw: simple_sensor-SensorMesh.cpp:519; fw-1.19: :608):
+ * The CommonCLI password commands of the shared CLI table (./commands.ts; the repeater's and, through
+ * `COMMON_CLI_TABLE`, the sensor's — fw: simple_sensor-SensorMesh.cpp:519; fw-1.19: :608):
  * `password <pw>` (fw: helpers-CommonCLI.cpp:267-272; fw-1.19: :269-280), `set guest.password <pw>` (fw: :513-516;
  * fw-1.19: :492-500), `get guest.password` (fw: :709-710; fw-1.19: :720-721) and the fw-1.19 `set ro.password [<pw>]`
  * / `get ro.password` (fw-1.19: :502-511, :722-723).
@@ -63,26 +63,4 @@ export function setRoPassword(prefs: PasswordPrefs, value: string): { reply: str
 /** fw-1.19: `memcmp(config, "ro.password", 11) == 0 && (config[11] == 0 || config[11] == ' ')` (:502). */
 export function isSetRoPassword(command: string): boolean {
   return command === 'set ro.password' || command.startsWith('set ro.password ');
-}
-
-/**
- * Run `command` if it is one of the password commands on this CommonCLI (`readOnly` = fw-1.19), else undefined. The
- * matches are CommonCLI's: `password ` and the `set` / `get` keys are prefix tests, and no other CommonCLI branch
- * matches these texts first. `onChange` runs after a successful set (`savePrefs()`).
- */
-export function passwordCommand(
-  command: string,
-  prefs: PasswordPrefs,
-  readOnly: boolean,
-  onChange: () => void = () => {},
-): string | undefined {
-  let r: { reply: string; changed: boolean } | undefined;
-  if (command.startsWith('password ')) r = setAdminPassword(prefs, command.slice(9), readOnly);
-  else if (command.startsWith('set guest.password ')) r = setGuestPassword(prefs, command.slice(19), readOnly);
-  else if (readOnly && isSetRoPassword(command)) r = setRoPassword(prefs, command.slice(16));
-  else if (command.startsWith('get guest.password')) return `> ${prefs.guestPassword}`;
-  else if (readOnly && command.startsWith('get ro.password')) return `> ${prefs.roPassword}`;
-  if (!r) return undefined;
-  if (r.changed) onChange();
-  return r.reply;
 }
