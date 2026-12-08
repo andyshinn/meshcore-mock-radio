@@ -1111,7 +1111,7 @@ describe('oracle: meshcore-ts MeshCoreSession', () => {
   it('SET_RADIO_PARAMS + SET_RADIO_TX_POWER bytes (setRadioParams)', async () => {
     const { session, hex } = harness();
     const ok = await session.setRadioParams({
-      frequencyHz: 910_525, // meshcore-ts writes this value raw; firmware reads it as kHz
+      frequencyHz: 910_525_000,
       bandwidthHz: 62_500,
       spreadingFactor: 7,
       codingRate: 5,
