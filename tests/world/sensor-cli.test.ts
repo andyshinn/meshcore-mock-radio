@@ -109,6 +109,26 @@ describe('sensor CommonCLI (issue #23; fw: simple_sensor-SensorMesh.cpp:519, hel
     expect(lastAdvert().location).toBeUndefined();
   });
 
+  it('path.hash.mode is the pathHashSize option and sets the hash size of own floods (fw: :945)', async () => {
+    const { w, sensor } = setup({ pathHashSize: 2 });
+    expect(sensor.cli('get path.hash.mode')).toBe('> 1');
+    expect(sensor.cli('set path.hash.mode 2')).toBe('OK');
+    sensor.cli('advert');
+    await w.advance('2s');
+    const adv = w.onAir.filter((e) => e.from === sensor.id && e.payloadType === 'ADVERT').at(-1);
+    expect((adv as { packet: Packet }).packet.pathHashSize).toBe(3);
+  });
+
+  it('a location changed in place still reaches the next advert', () => {
+    const { sensor } = setup({ location: { lat: 1, lon: 2 } });
+    const loc = () =>
+      decodeAdvertData(decodeAdvert((sensor.buildAdvert() as { packet: Packet }).packet.payload).appData).location;
+    expect(loc()).toEqual({ latE6: 1_000_000, lonE6: 2_000_000 });
+    (sensor.location as { lat: number }).lat = 3;
+    expect(loc()).toEqual({ latE6: 3_000_000, lonE6: 2_000_000 });
+    expect(sensor.cli('get lat')).toBe('> 3.0');
+  });
+
   it("the release's CommonCLI switches apply (get advert.loc is fw-1.19 only)", () => {
     expect(setup({}, FW_1_19_PROFILE).sensor.cli('get advert.loc')).toBe('> prefs');
     expect(setup({}, FW_1_18_PROFILE).sensor.cli('get advert.loc')).toBe('??: advert.loc');
@@ -232,6 +252,16 @@ describe('sensor onCli overrides (issue #23; same semantics as RepeaterNode.onCl
     const p = sensor.cliAsync('slow');
     resolve('console');
     await expect(p).resolves.toBe('console');
+  });
+
+  it('runDefault() runs the built-in command, not the deprecated cliHandler; cliHandler keeps `this`', () => {
+    const { sensor } = setup();
+    sensor.cliHandler = function (this: SensorNode, cmd) {
+      return cmd === 'ver' ? `legacy ${this.name}` : undefined;
+    };
+    expect(sensor.cli('ver')).toBe('legacy Temp');
+    sensor.onCli('ver', (_args, ctx) => `[${ctx.runDefault()}] on ${ctx.node.name}`);
+    expect(sensor.cli('ver')).toBe(`[${sensor.profile.fwVersion} (Build: ${sensor.profile.buildDate})] on Temp`);
   });
 
   it('an invalid delay fails at install time', () => {

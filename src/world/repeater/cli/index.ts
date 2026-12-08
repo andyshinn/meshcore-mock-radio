@@ -114,8 +114,6 @@ export function createCliContext(node: RepeaterNode, inv: CliInvocation): CliCon
  * → "Unknown command" (fw: helpers-CommonCLI.cpp:481-483). `undefined` = no reply.
  */
 export function runBuiltin(command: string, ctx: CliContext): string | undefined {
-  const custom = ctx.customCommand?.(command);
-  if (custom !== undefined) return custom;
   const cmd = findCliCommand(command, ctx);
   if (!cmd) return UNKNOWN_COMMAND_REPLY;
   return cmd.run(command, ctx);
@@ -127,9 +125,10 @@ export function findCliCommand(command: string, ctx: CliContext): CliCommand | u
 }
 
 /** Longest override key K with `command === K || command.startsWith(K + ' ')` (docs/M3-CONTRACTS.md §2.9). */
-function findOverride(node: CliNode, command: string): { key: string; fn: CliOverride } | undefined {
-  let best: { key: string; fn: CliOverride } | undefined;
-  for (const [key, fn] of node.cliHandlers) {
+function findOverride(node: CliNode, command: string): { key: string; fn: CliOverride<CliNode> } | undefined {
+  let best: { key: string; fn: CliOverride<CliNode> } | undefined;
+  for (const [key, handler] of node.cliHandlers) {
+    const fn = handler as CliOverride<CliNode>; // the map holds overrides typed for `node`'s own class
     if (command !== key && !command.startsWith(`${key} `)) continue;
     if (!best || key.length > best.key.length) best = { key, fn };
   }
@@ -172,10 +171,10 @@ export function executeCli(text: string, ctx: CliContext): CliResult | Promise<C
 
   const override = findOverride(ctx.node, command);
   if (override) {
-    const octx: CliOverrideContext = Object.assign(Object.create(ctx) as CliContext, {
+    const octx: CliOverrideContext<CliNode> = Object.assign(Object.create(ctx) as CliContext, {
       command,
       runDefault: () => runBuiltin(command, ctx),
-    }) as CliOverrideContext;
+    }) as CliOverrideContext<CliNode>;
     const out = override.fn(command.slice(override.key.length).trim(), octx);
     const finish = (value: ReplyValue<string>): CliResult => {
       const { reply, delayMs } = unwrapReply(value, isString, `repeater CLI override "${override.key}"`);
