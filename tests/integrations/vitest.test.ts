@@ -668,6 +668,21 @@ describe('matchers', () => {
     expect(h.message()).toContain('there were no ADVERT copies delivered to radio');
   });
 
+  test('field-level predicates and asymmetric matchers match, and failures name them (issue #59)', async ({
+    radio,
+    transport,
+  }) => {
+    await transport.send(encodeCommand({ type: 'RUN_CLI_COMMAND', command: 'a7|get tz.offset' }));
+    expect(radio).toHaveReceivedCommand('RUN_CLI_COMMAND', { command: (c) => /^..\|get tz\.offset$/.test(c) });
+    expect(radio).toHaveReceivedCommand('RUN_CLI_COMMAND', { command: expect.stringMatching(/^..\|get tz\.offset$/) });
+    expect(radio).not.toHaveReceivedCommand('RUN_CLI_COMMAND', { command: expect.stringMatching(/get name$/) });
+    const r = toHaveReceivedCommand(radio, 'RUN_CLI_COMMAND', { command: expect.stringMatching(/get name$/) });
+    expect(r.pass).toBe(false);
+    expect(r.message()).toMatch(
+      /^expected radio "Base" to have received command RUN_CLI_COMMAND matching \{"command":"\[StringMatching \/get name\$\/\]"\}, but none of the 1 RUN_CLI_COMMAND commands matched:\n.*"command":"a7\|get tz\.offset"/,
+    );
+  });
+
   test('typing: matcher arguments are checked against the command / push / OnAirEntry types', ({ radio, world }) => {
     expectTypeOf<ReturnType<MeshcoreMatchers['toHaveSentOnAir']>>().toEqualTypeOf<void>();
     expectTypeOf(expect(radio).toHaveSentOnAir)
@@ -678,6 +693,11 @@ describe('matchers', () => {
       expect(radio).toHaveReceivedCommand('SEND_TXT_MSG', { text: 'x', attempt: 0 });
       // @ts-expect-error `text` is a string
       expect(radio).toHaveReceivedCommand('SEND_TXT_MSG', { text: 1 });
+      expect(radio).toHaveReceivedCommand('RUN_CLI_COMMAND', { command: (c) => c.endsWith('|get tz.offset') });
+      expect(radio).toHaveReceivedCommand('SEND_TXT_MSG', { text: expect.stringContaining('x'), attempt: (n) => n > 0 });
+      // @ts-expect-error a field predicate gets the field's type
+      expect(radio).toHaveReceivedCommand('SEND_TXT_MSG', { attempt: (n: string) => n === '1' });
+      expect(world).toHaveSentOnAir('TXT_MSG', { path: (p) => p.length === 0, routeType: (r) => r !== 'DIRECT' });
       expect(radio).toHavePushed('LOGIN_SUCCESS', { permissions: 3 });
       // @ts-expect-error no such field on LOGIN_SUCCESS
       expect(radio).toHavePushed('LOGIN_SUCCESS', { nope: 3 });

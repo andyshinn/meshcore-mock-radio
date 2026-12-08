@@ -10,6 +10,7 @@ import { canonicalCmdName } from '../constants/companion.js';
 import type { CommandName, CommandOfName, FrameDirection, FrameLogEntry, LoggedFrame } from '../radio/types.js';
 import { toHex } from '../util/bytes.js';
 import { EventEmitter } from '../util/events.js';
+import { describeAsymmetricMatcher, isAsymmetricMatcher } from './asymmetric.js';
 
 export type FrameLogEvents = {
   frame: (entry: FrameLogEntry) => void;
@@ -112,8 +113,8 @@ export class FrameLog extends EventEmitter<FrameLogEvents> {
 }
 
 /**
- * JSON-ish rendering where byte arrays (`Buffer`s included) print as hex and bigint as decimal; for messages and
- * transcripts.
+ * JSON-ish rendering where byte arrays (`Buffer`s included) print as hex, bigint as decimal, functions as
+ * `[Function name]` and asymmetric matchers as `[StringMatching /…/]`; for messages and transcripts.
  */
 export function describeValue(value: unknown): string {
   return (
@@ -123,6 +124,7 @@ export function describeValue(value: unknown): string {
       if (v instanceof Uint8Array) return `0x${toHex(v)}`;
       if (typeof v === 'bigint') return v.toString();
       if (typeof v === 'function') return `[Function${v.name ? ` ${v.name}` : ''}]`;
+      if (isAsymmetricMatcher(v)) return `[${describeAsymmetricMatcher(v, describeValue)}]`;
       if (v === undefined) return undefined;
       return v;
     }) ?? String(value)

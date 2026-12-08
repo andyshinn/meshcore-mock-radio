@@ -242,14 +242,16 @@ export type ResponseType = Extract<FrameType, RespName>;
 
 /**
  * Recursive partial used for matching: Uint8Array fields compare byte-wise, plain objects recursively,
- * arrays element-wise with equal length, everything else with `Object.is`.
+ * arrays element-wise with equal length, everything else with `Object.is`. Any field or element may instead be a
+ * predicate on its value (`{ command: (c) => c.endsWith('|get name') }`) or a Vitest / Jest asymmetric matcher
+ * (`expect.stringMatching(…)`, which is typed `any`).
  */
 export type DeepPartial<T> = T extends Uint8Array
   ? Uint8Array
   : T extends readonly (infer U)[]
-    ? readonly DeepPartial<U>[]
+    ? readonly Matcher<U>[]
     : T extends object
-      ? { [K in keyof T]?: DeepPartial<T[K]> }
+      ? { [K in keyof T]?: Matcher<T[K]> }
       : T;
 
 /** A partial to match, or a predicate. */

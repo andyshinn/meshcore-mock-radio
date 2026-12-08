@@ -42,6 +42,19 @@ describe('matchesPartial', () => {
     expect(matchesPartial(null, { a: 1 })).toBe(false);
     expect(matchesPartial(Uint8Array.of(1), [1])).toBe(false);
   });
+
+  it('honours Vitest asymmetric matchers at any depth (issue #59)', () => {
+    const v = { command: 'a7|get tz.offset', n: 3, list: ['x', 'y'], sub: { a: 1, b: 2 } };
+    expect(matchesPartial(v, { command: expect.stringMatching(/^..\|get tz\.offset$/) })).toBe(true);
+    expect(matchesPartial(v, { command: expect.stringMatching(/^..\|get name$/) })).toBe(false);
+    expect(matchesPartial(v, { n: expect.any(Number), sub: expect.objectContaining({ a: 1 }) })).toBe(true);
+    expect(matchesPartial(v, { list: [expect.any(String), 'y'] })).toBe(true);
+    expect(matchesPartial(v, { list: expect.arrayContaining(['z']) })).toBe(false);
+    expect(matchesPartial(v, expect.objectContaining({ n: 3 }))).toBe(true);
+    expect(matchesPartial(v, { command: expect.not.stringContaining('get') })).toBe(false);
+    // Anything with asymmetricMatch counts (no runner import).
+    expect(matchesPartial(4, { asymmetricMatch: (x: unknown) => x === 4 })).toBe(true);
+  });
 });
 
 describe('FrameLog', () => {
@@ -95,6 +108,18 @@ describe('FrameLog', () => {
   it('describeValue prints a Buffer as hex too (not its toJSON form)', () => {
     expect(describeValue({ k: Buffer.from([0xab, 1]) })).toBe('{"k":"0xab01"}');
     expect(describeValue(Buffer.from([7]))).toBe('"0x07"');
+  });
+
+  it('describeValue names predicates and asymmetric matchers', () => {
+    expect(describeValue({ command: (c: string) => c.length > 0 })).toBe('{"command":"[Function command]"}');
+    expect(describeValue({ command: expect.stringMatching(/^..\|get/) })).toBe(
+      '{"command":"[StringMatching /^..\\\\|get/]"}',
+    );
+    expect(describeValue({ n: expect.any(Number) })).toBe('{"n":"[Any<Number>]"}');
+    expect(describeValue(expect.objectContaining({ a: Uint8Array.of(1) }))).toBe(
+      '"[ObjectContaining {\\"a\\":\\"0x01\\"}]"',
+    );
+    expect(describeValue({ m: { asymmetricMatch: () => true } })).toBe('{"m":"[AsymmetricMatcher]"}');
   });
 
   it('mark() records a since-marker after the newest frame', async () => {

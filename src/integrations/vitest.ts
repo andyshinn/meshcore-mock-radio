@@ -343,7 +343,8 @@ export function createMockRadioTest(defaults: MockRadioTestOptions = {}): TestAP
  *   or a predicate over the whole `DeliveryEvent`, to check `snr` / `rssi`). Dropped copies were not heard.
  * A `ServeHandle` (or anything with `.radio` / `.world`) works as the receiver too. Failure messages list the
  * decoded entries of that type (or, when there were none, a count of what was seen). `.not` works. Partials
- * follow `DeepPartial` rules (`Uint8Array` byte-wise, objects recursive, functions are predicates). The three radio
+ * follow `DeepPartial` rules (`Uint8Array` byte-wise, objects recursive, functions are predicates, at the top level or
+ * for one field; asymmetric matchers like `expect.stringMatching(…)` work at any depth). The three radio
  * matchers take {@link LogMatcherOptions}: `{ since: 'mark' }` checks only the frames after the radio's latest
  * `radio.frameLog.mark()` (a mark object: after that mark), e.g.
  * `expect(radio).not.toHaveReceivedCommand('GET_CONTACTS', undefined, { since: 'mark' })`. The two on-air matchers take
