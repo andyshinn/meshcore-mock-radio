@@ -232,6 +232,25 @@ describe('statusDupsSaturate (fw-1.19: simple_repeater-MyMesh.cpp:313-314)', () 
       expect([wire.nDirectDups, wire.nFloodDups]).toEqual([expected, expected]);
     }
   });
+
+  it('seedStats (issue #58): seeded dups + a live duplicate reach the client saturated (fw-1.19) or wrapped (fw-1.18)', async () => {
+    for (const [p, expected] of [
+      [FW119, [0xffff, 0xffff]],
+      [FW118, [70_001 & 0xffff, 65_535]],
+    ] as const) {
+      const h = setupRepeater({}, p);
+      const c = new TestClient(h);
+      h.rpt.grant(c.publicKey, 'admin');
+      expect(h.rpt.seedStats({ directDups: 70_000, floodDups: 65_535 })).toBe(h.rpt);
+      const tag = c.request([REQ_TYPE.KEEP_ALIVE, 0, 0, 0, 0]); // no reply (fw: :376)
+      c.request([REQ_TYPE.KEEP_ALIVE, 0, 0, 0, 0], {}, tag); // same bytes → a live direct dup on top of the seed
+      expect(h.rpt.meshStats.directDups).toBe(70_001);
+      c.request([REQ_TYPE.GET_STATUS]);
+      await h.advance(1000);
+      const s = decodeRepeaterStats(body(c.reply()));
+      expect([s.nDirectDups, s.nFloodDups]).toEqual(expected);
+    }
+  });
 });
 
 /** An admin client whose `ping` override counts runs. */

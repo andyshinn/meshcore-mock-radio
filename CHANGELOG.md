@@ -42,6 +42,15 @@ All notable changes to this project are documented here. The format follows
   - The simulated remote `CompanionNode` follows the same 1.19 rules (ACK return-path retry, UTF-8 drop, empty
     slots skipped). On `fw-1.17` it now also ignores CLI_COMMAND texts and answers a flooded CLI_DATA with a
     reciprocal PATH, as the companion radio already did.
+- `RepeaterNode.seedStats(seed)` and `RepeaterOptions.stats`: start a repeater's GET_STATUS counters from given
+  values without pushing the traffic through the world
+  ([#58](https://github.com/andyshinn/meshcore-mock-radio/issues/58)), e.g.
+  `hill.seedStats({ directDups: 70_000, errFlags: 0x100 })` to show what a client displays when fw-1.19 saturates
+  the dup counters at 65535 (fw-1.18 wraps them to 4464). The router counters (`rawRecv`, `rawSent`, `sentFlood`,
+  `sentDirect`, `recvFlood`, `recvDirect`, `recvErrors`, `floodDups`, `directDups`) add to the live counts, so later
+  traffic keeps counting, and `errFlags` is OR-ed into `state.errFlags`. They also show in the `stats-packets` /
+  `stats-core` CLI replies, and `clear stats` and `reboot()` zero them like the RAM counters they are. Unknown keys
+  and negative or non-integer values throw. Exports the `RepeaterStatsSeed` type.
 - `faults.replyTo(command, { delay } | { drop: true }, where?)` on every transport's `faults`: delay or drop the
   response frame(s) to the next matching command from that connection, without touching pushes, other commands or
   other connections ([#25](https://github.com/andyshinn/meshcore-mock-radio/issues/25)). `where` is a partial or a

@@ -51,7 +51,15 @@ import type {
   RepeaterPrefs,
   RepeaterState,
 } from '../repeater/types.js';
-import type { AdvertOptions, NodeRef, OnAirEntry, RepeaterEvents, RepeaterOptions, WorldPort } from '../types.js';
+import type {
+  AdvertOptions,
+  NodeRef,
+  OnAirEntry,
+  RepeaterEvents,
+  RepeaterOptions,
+  RepeaterStatsSeed,
+  WorldPort,
+} from '../types.js';
 
 /** fw: simple_repeater-MyMesh.cpp:906-908. */
 export const REPEATER_DEFAULTS = {
@@ -67,6 +75,10 @@ export const REPEATER_DEFAULTS = {
   /** `clkreboot` sets the RTC to this first (fw: helpers-CommonCLI.cpp:198-201). */
   clockResetEpoch: 1715770351,
 } as const;
+
+/** `RepeaterStatsSeed` counters that live in `MeshStats` and are only ever incremented by the router. */
+const SEEDED_COUNTERS = ['rawRecv', 'rawSent', 'sentFlood', 'sentDirect', 'recvFlood', 'recvDirect', 'recvErrors'] as const;
+const STATS_SEED_KEYS: ReadonlySet<string> = new Set([...SEEDED_COUNTERS, 'floodDups', 'directDups', 'errFlags']);
 
 /** A logged-in / ACL client (fw: helpers-ClientACL.h ClientInfo). M2 name kept as an alias. */
 export type RepeaterClient = ClientInfo;
@@ -258,6 +270,7 @@ export class RepeaterNode extends BaseNode<RepeaterEvents, ClientInfo> {
     if (opts.regions?.length || opts.defaultRegion !== undefined || opts.homeRegion !== undefined) {
       this.seedRegions(opts.regions ?? [], opts.defaultRegion, opts.homeRegion);
     }
+    if (opts.stats !== undefined) this.seedStats(opts.stats);
     establishDefaultScope(this.state); // first boot: fw: simple_repeater-MyMesh.cpp:954-972
     this.rtc.onSet((prevSecs) => onTelemetryRtcSet(this, prevSecs)); // subscription reads wait for RTC times
   }
@@ -414,6 +427,34 @@ export class RepeaterNode extends BaseNode<RepeaterEvents, ClientInfo> {
       this.online();
       this.advert({ flood: false, delay: REPEATER_DEFAULTS.bootAdvertDelayMs }); // fw: simple_repeater-main.cpp:119
     }, delay);
+  }
+
+  /**
+   * Add to the GET_STATUS counters (see `RepeaterStatsSeed`) without pushing the traffic through the world, e.g.
+   * `seedStats({ directDups: 70_000 })` to show a client the fw-1.19 dup saturation. Counters add to the live ones
+   * (the dup counters through the seen table, which the router copies into `meshStats` on every lookup); `errFlags`
+   * is OR-ed in. Throws (and changes nothing) for an unknown key or a negative / non-integer value.
+   */
+  seedStats(seed: RepeaterStatsSeed): this {
+    for (const [k, v] of Object.entries(seed) as [keyof RepeaterStatsSeed, number | undefined][]) {
+      if (!STATS_SEED_KEYS.has(k)) {
+        throw new TypeError(`RepeaterNode.seedStats: unknown counter "${k}"`);
+      }
+      if (v === undefined) continue;
+      const max = k === 'errFlags' ? 0xffff : Number.MAX_SAFE_INTEGER;
+      if (!Number.isInteger(v) || v < 0 || v > max) {
+        throw new RangeError(`RepeaterNode.seedStats: ${k} must be an integer 0..${max} (got ${v})`);
+      }
+    }
+    const stats = this.mesh.stats;
+    for (const k of SEEDED_COUNTERS) stats[k] += seed[k] ?? 0;
+    const seen = this.mesh.seen;
+    seen.floodDups += seed.floodDups ?? 0;
+    seen.directDups += seed.directDups ?? 0;
+    stats.floodDups = seen.floodDups;
+    stats.directDups = seen.directDups;
+    this.state.errFlags |= seed.errFlags ?? 0;
+    return this;
   }
 
   /**

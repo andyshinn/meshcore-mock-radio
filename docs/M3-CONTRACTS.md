@@ -89,9 +89,10 @@ Firmware authority: `simple_repeater-MyMesh.cpp` (abbreviated `rpt:` below), `he
 
 `RepeaterOptions extends NodeOptions, RepeaterIdentityOptions` — M2 fields (`password`, `guestPassword`,
 `disableForward`, `floodMax*`) plus `acl`, `owner`, `regions`, `defaultRegion`, `homeRegion`, `prefs`, `neighbours`,
-`rebootDelay` (default `'5s'`), `battMv` (4100), `mcuTemperature` (none = NaN), `noiseFloor` (-120), `telemetry`
-(extra LPP readings), `sensorSettings`, `cli` (overrides), and identity overrides `fwVersion`, `buildDate`, `fwLevel`,
-`loginResponse`, `maxClients`, `maxNeighbours`, `manufacturer` (default: `repeaterProfile(world.profile)`).
+`rebootDelay` (default `'5s'`), `battMv` (4100), `mcuTemperature` (none = NaN), `noiseFloor` (-120), `stats`
+(GET_STATUS counter seeds, as `seedStats`), `telemetry` (extra LPP readings), `sensorSettings`, `cli` (overrides),
+and identity overrides `fwVersion`, `buildDate`, `fwLevel`, `loginResponse`, `maxClients`, `maxNeighbours`,
+`manufacturer` (default: `repeaterProfile(world.profile)`).
 
 Precedence (implemented in the `RepeaterNode` constructor): firmware defaults (`defaultRepeaterPrefs`) < `prefs` <
 dedicated top-level options. `location` seeds `nodeLat/Lon`. `owner` translates `|` → `\n` (cli:577-584).

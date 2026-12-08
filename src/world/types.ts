@@ -407,6 +407,32 @@ export type RepeaterEvents = BaseNodeEvents & {
 };
 
 /**
+ * GET_STATUS counter seeds for `RepeaterNode.seedStats` / `RepeaterOptions.stats`. Counters (non-negative integers)
+ * are ADDED to the live router counters, so later traffic keeps counting on top; `errFlags` (uint16 `_err_flags`) is
+ * OR-ed into `state.errFlags`. Seeded values go through the same GET_STATUS encoding as real ones: the u32 fields
+ * wrap, and the u16 dup fields saturate at 0xFFFF on fw-1.19 (`statusDupsSaturate`) or wrap on fw-1.18 / fw-1.17.
+ * The counters are RAM, so `clear stats` and `reboot()` zero seeded values too.
+ */
+export interface RepeaterStatsSeed {
+  /** `n_packets_recv` (radio driver `getPacketsRecv`). */
+  rawRecv?: number;
+  /** `n_packets_sent` (radio driver `getPacketsSent`). */
+  rawSent?: number;
+  /** `n_sent_flood` / `n_sent_direct` / `n_recv_flood` / `n_recv_direct` (fw: Dispatcher.h:126-127). */
+  sentFlood?: number;
+  sentDirect?: number;
+  recvFlood?: number;
+  recvDirect?: number;
+  /** `n_recv_errors`. */
+  recvErrors?: number;
+  /** `n_flood_dups` / `n_direct_dups` (SimpleMeshTables `_flood_dups` / `_direct_dups`). */
+  floodDups?: number;
+  directDups?: number;
+  /** `err_events` bits, e.g. `ERR_EVENT_DIAG1` (0x100); 0..0xFFFF. */
+  errFlags?: number;
+}
+
+/**
  * Repeater options (DESIGN §5.1, docs/M3-CONTRACTS.md §2.1). Precedence: the dedicated top-level options
  * (`password`, `guestPassword`, `roPassword`, `owner`, `disableForward`, `floodMax*`) override the same fields in `prefs`, which
  * override firmware defaults.
@@ -447,6 +473,8 @@ export interface RepeaterOptions extends NodeOptions, RepeaterIdentityOptions {
   mcuTemperature?: number;
   /** M3: GET_STATUS noise floor. Default -120 dBm. */
   noiseFloor?: number;
+  /** GET_STATUS counters to start from (see `RepeaterStatsSeed`); same as calling `seedStats` after creation. */
+  stats?: RepeaterStatsSeed;
   /** M3: extra LPP readings appended to telemetry (`sensors.querySensors`). */
   telemetry?: readonly LppReading[];
   /** M3: SensorManager settings for `sensor get/set/list`. */
