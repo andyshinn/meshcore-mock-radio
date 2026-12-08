@@ -78,7 +78,25 @@ export const REPEATER_DEFAULTS = {
 
 /** `RepeaterStatsSeed` counters that live in `MeshStats` and are only ever incremented by the router. */
 const SEEDED_COUNTERS = ['rawRecv', 'rawSent', 'sentFlood', 'sentDirect', 'recvFlood', 'recvDirect', 'recvErrors'] as const;
-const STATS_SEED_KEYS: ReadonlySet<string> = new Set([...SEEDED_COUNTERS, 'floodDups', 'directDups', 'errFlags']);
+const STATS_SEED_KEYS = [...SEEDED_COUNTERS, 'floodDups', 'directDups', 'errFlags'] as const;
+
+/** Validate a `RepeaterStatsSeed` (own keys must be known; every known key, own or inherited, must be in range). */
+function checkStatsSeed(seed: RepeaterStatsSeed, where: string): void {
+  for (const k of Object.keys(seed)) {
+    if (!(STATS_SEED_KEYS as readonly string[]).includes(k)) throw new TypeError(`${where}: unknown counter "${k}"`);
+  }
+  for (const k of STATS_SEED_KEYS) {
+    const v = seed[k];
+    if (v === undefined) continue;
+    const max = k === 'errFlags' ? 0xffff : 0xffffffff;
+    if (!Number.isInteger(v) || v < 0 || v > max) {
+      throw new RangeError(`${where}: ${k} must be an integer 0..${max} (got ${v})`);
+    }
+  }
+}
+
+/** A uint32 firmware counter plus a seed, wrapped like the C `uint32_t` (both operands are 0..0xFFFFFFFF). */
+const addU32 = (counter: number, add = 0): number => (counter + add) % 0x1_0000_0000;
 
 /** A logged-in / ACL client (fw: helpers-ClientACL.h ClientInfo). M2 name kept as an alias. */
 export type RepeaterClient = ClientInfo;
@@ -226,6 +244,7 @@ export class RepeaterNode extends BaseNode<RepeaterEvents, ClientInfo> {
   private syncedName: string;
 
   constructor(world: WorldPort, opts: RepeaterOptions = {}) {
+    if (opts.stats !== undefined) checkStatsSeed(opts.stats, 'RepeaterOptions.stats'); // before the node registers
     super(world, 'repeater', opts, { name: (_identity, id) => id });
     this.options = opts;
     this.deferred = new DeferredReplies(world.timers, () => world.stopped);
@@ -433,24 +452,16 @@ export class RepeaterNode extends BaseNode<RepeaterEvents, ClientInfo> {
    * Add to the GET_STATUS counters (see `RepeaterStatsSeed`) without pushing the traffic through the world, e.g.
    * `seedStats({ directDups: 70_000 })` to show a client the fw-1.19 dup saturation. Counters add to the live ones
    * (the dup counters through the seen table, which the router copies into `meshStats` on every lookup); `errFlags`
-   * is OR-ed in. Throws (and changes nothing) for an unknown key or a negative / non-integer value.
+   * is OR-ed in. The counters are uint32 in firmware, so a sum wraps at 2^32. Throws (and changes nothing) for an
+   * unknown key or a value that is not an integer 0..0xFFFFFFFF (0..0xFFFF for `errFlags`).
    */
   seedStats(seed: RepeaterStatsSeed): this {
-    for (const [k, v] of Object.entries(seed) as [keyof RepeaterStatsSeed, number | undefined][]) {
-      if (!STATS_SEED_KEYS.has(k)) {
-        throw new TypeError(`RepeaterNode.seedStats: unknown counter "${k}"`);
-      }
-      if (v === undefined) continue;
-      const max = k === 'errFlags' ? 0xffff : Number.MAX_SAFE_INTEGER;
-      if (!Number.isInteger(v) || v < 0 || v > max) {
-        throw new RangeError(`RepeaterNode.seedStats: ${k} must be an integer 0..${max} (got ${v})`);
-      }
-    }
+    checkStatsSeed(seed, 'RepeaterNode.seedStats');
     const stats = this.mesh.stats;
-    for (const k of SEEDED_COUNTERS) stats[k] += seed[k] ?? 0;
+    for (const k of SEEDED_COUNTERS) stats[k] = addU32(stats[k], seed[k]);
     const seen = this.mesh.seen;
-    seen.floodDups += seed.floodDups ?? 0;
-    seen.directDups += seed.directDups ?? 0;
+    seen.floodDups = addU32(seen.floodDups, seed.floodDups);
+    seen.directDups = addU32(seen.directDups, seed.directDups);
     stats.floodDups = seen.floodDups;
     stats.directDups = seen.directDups;
     this.state.errFlags |= seed.errFlags ?? 0;

@@ -142,8 +142,12 @@ describe('GET_STATUS (RepeaterStats)', () => {
     expect(() => h.rpt.seedStats({ rawRecv: 1, floodDups: 1.5 })).toThrow(RangeError);
     expect(() => h.rpt.seedStats({ errFlags: 0x10000 })).toThrow(RangeError);
     expect(() => h.rpt.seedStats({ rawRecv: 1, lastSnr: 4 } as never)).toThrow(TypeError);
-    expect(() => setupRepeater({ stats: { recvFlood: -2 } })).toThrow(RangeError);
+    expect(() => h.rpt.seedStats({ rawRecv: 0x1_0000_0000 })).toThrow(RangeError); // uint32_t counters
+    expect(() => h.rpt.seedStats(Object.create({ rawRecv: -1 }))).toThrow(RangeError); // inherited keys are read too
     expect(h.rpt.meshStats).toMatchObject({ rawRecv: 0, directDups: 0, floodDups: 0 });
+    // a bad construction-time seed throws before the node registers, so the id stays free
+    expect(() => h.world.repeater({ id: 'hill', stats: { recvFlood: -2 } })).toThrow(RangeError);
+    expect(h.world.repeater({ id: 'hill', stats: { recvFlood: 2 } }).meshStats.recvFlood).toBe(2);
   });
 
   it('flooded request → PATH return (RESPONSE extra); a known out-path → direct (fw: :683-698)', async () => {

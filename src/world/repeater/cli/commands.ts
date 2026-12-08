@@ -691,7 +691,8 @@ const statsRadio = (ctx: CliContext) => {
 const statsPackets = (ctx: CliContext) => {
   // StatsFormatHelper::formatPacketStats (fw: helpers-StatsFormatHelper.h:37-54)
   const s = ctx.repeater.stats;
-  return `{"recv":${s.rawRecv},"sent":${s.rawSent},"flood_tx":${s.sentFlood},"direct_tx":${s.sentDirect},"flood_rx":${s.recvFlood},"direct_rx":${s.recvDirect},"recv_errors":${s.recvErrors}}`;
+  // uint32_t counters printed with %u, so they wrap like firmware (a `seedStats` seed can start them near 2^32)
+  return `{"recv":${s.rawRecv >>> 0},"sent":${s.rawSent >>> 0},"flood_tx":${s.sentFlood >>> 0},"direct_tx":${s.sentDirect >>> 0},"flood_rx":${s.recvFlood >>> 0},"direct_rx":${s.recvDirect >>> 0},"recv_errors":${s.recvErrors >>> 0}}`;
 };
 
 const serialWord =
