@@ -184,7 +184,6 @@ export function isLooped(packet: Packet, selfKey: Uint8Array, maxCounters: reado
 /** How many recently heard packet hashes a repeater remembers to tell its relays from its own sends. */
 const HEARD_MEMORY = 256;
 
-/** Resolve a seed's key: a world node's public key, raw bytes, or 64 hex chars. */
 /** `RepeaterOptions.sensors`, or the default hook `sensorSettings` builds (both → TypeError). */
 function repeaterSensors(opts: RepeaterOptions): SensorSettings {
   if (opts.sensors !== undefined && opts.sensorSettings !== undefined) {
@@ -193,6 +192,7 @@ function repeaterSensors(opts: RepeaterOptions): SensorSettings {
   return opts.sensors ?? sensorSettingsFromRecord(opts.sensorSettings);
 }
 
+/** Resolve a seed's key: a world node's public key, raw bytes, or 64 hex chars. */
 function seedKey(world: WorldPort, seed: { node?: NodeRef; publicKey?: Uint8Array | string }, where: string): Uint8Array {
   if (seed.node !== undefined) {
     const n = world.node(seed.node);
@@ -228,15 +228,6 @@ export class RepeaterNode extends BaseNode<RepeaterEvents, ClientInfo> {
   readonly cliHandlers = new Map<string, RepeaterCliHandler>();
   /** Override the login decision (see `RepeaterLoginHook`). */
   loginHook: RepeaterLoginHook | undefined;
-
-  /** The board's SensorManager settings behind `sensor get/set/list` (`RepeaterOptions.sensors` / `sensorSettings`). */
-  get sensors(): SensorSettings {
-    return this.state.sensors;
-  }
-
-  set sensors(hook: SensorSettings) {
-    this.state.sensors = hook;
-  }
   /** `rebootDelay` in ms. */
   readonly rebootDelayMs: number;
   /**
@@ -310,6 +301,15 @@ export class RepeaterNode extends BaseNode<RepeaterEvents, ClientInfo> {
     if (opts.stats !== undefined) this.seedStats(opts.stats);
     establishDefaultScope(this.state); // first boot: fw: simple_repeater-MyMesh.cpp:954-972
     this.rtc.onSet((prevSecs) => onTelemetryRtcSet(this, prevSecs)); // subscription reads wait for RTC times
+  }
+
+  /** The board's SensorManager settings behind `sensor get/set/list` (`RepeaterOptions.sensors` / `sensorSettings`). */
+  get sensors(): SensorSettings {
+    return this.state.sensors;
+  }
+
+  set sensors(hook: SensorSettings) {
+    this.state.sensors = hook;
   }
 
   // ---- M2 relay fields, now views over the prefs ---------------------------------------------
