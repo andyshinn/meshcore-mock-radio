@@ -305,7 +305,7 @@ test('my admin panel logs in to a repeater and runs CLI commands', async ({ worl
   The companion matches late responses the way firmware does. CLI replies arrive as ordinary contact messages, with no matching. Telemetry and binary responses are matched by tag, so a late one surfaces as an unmatched `BINARY_RESPONSE`. Status and login responses are matched by the repeater's key only, so a late one is delivered as the newer request's `STATUS_RESPONSE` / `LOGIN_SUCCESS`.
 - **Reboot.** `hill.reboot()` takes the repeater offline. It comes back after `rebootDelay` and sends a zero-hop advert 16 s later.
 - **Events.** The repeater emits `login`, `request`, `anonRequest`, `cli` and `reboot`.
-- **Sensors.** `world.sensor({ telemetry, series })` is a simple_sensor. It has an admin login (default password `password`), CayenneLPP telemetry, a min/max/avg series and an ACL.
+- **Sensors.** `world.sensor({ telemetry, series })` is a simple_sensor. It has an admin login (default password `password`), CayenneLPP telemetry, a min/max/avg series and an ACL. Its CLI is the repeater's CommonCLI over the sensor's own prefs, plus `setperm`, `get acl` and `io`. Region commands and reboot are not modelled. `sensor.onCli(key, reply)` (or the `cli` option) overrides a command exactly like `hill.onCli`, including `null` and `{ reply, delay }`.
 
 ## Scenarios, profiles and `serve`
 

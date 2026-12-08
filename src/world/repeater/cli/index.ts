@@ -6,15 +6,25 @@
  * Only reply strings come from here; transport (ACK, replay checks, the CLI_DATA reply datagram and its delay) is
  * repeater-core's `src/world/repeater/text.ts`.
  */
+import type { MeshStats } from '../../../mesh/types.js';
 import { displayRaw } from '../../../packet/text.js';
 import type { RepeaterNode } from '../../nodes/repeater.js';
 import { isPromiseLike, type ReplyValue, unwrapReply } from '../deferred.js';
-import type { RepeaterContext } from '../types.js';
+import { formatNeighborsReply, removeNeighbours } from '../neighbours.js';
+import type { RepeaterCliEvent, RepeaterContext } from '../types.js';
 import { COMMAND_TABLE } from './commands.js';
 import { regionLoadLine } from './region.js';
-import type { CliCommand, CliContext, CliInvocation, CliOverride, CliOverrideContext } from './types.js';
+import type {
+  CliCallbacks,
+  CliCommand,
+  CliContext,
+  CliInvocation,
+  CliNode,
+  CliOverride,
+  CliOverrideContext,
+} from './types.js';
 
-export { CLI_ADVERT_DELAY_MS, CLKREBOOT_EPOCH } from './commands.js';
+export { CLI_ADVERT_DELAY_MS, CLKREBOOT_EPOCH, COMMON_CLI_TABLE, GET_ACL_COMMAND, SETPERM_COMMAND } from './commands.js';
 export {
   byteLength,
   cAtof,
@@ -50,12 +60,39 @@ export const NOT_IMPLEMENTED_PREFIX = 'mock: not implemented: ';
  */
 export const CLI_COMMANDS: readonly CliCommand[] = COMMAND_TABLE;
 
+/**
+ * simple_repeater's `CommonCLICallbacks` (fw: simple_repeater-MyMesh.h): the neighbour table and `clearStats`
+ * (fw: simple_repeater-MyMesh.cpp:1192-1196: radio + Dispatcher + tables counters, `Dispatcher::resetStats` also
+ * clears `_err_flags`, fw: Dispatcher.h:190-193).
+ */
+function repeaterCallbacks(node: RepeaterNode): CliCallbacks {
+  return {
+    get stats() {
+      return node.context.stats;
+    },
+    formatNeighborsReply: () => formatNeighborsReply(node.state, node.rtc.now()),
+    removeNeighbor: (key) => {
+      removeNeighbours(node.state, key);
+    },
+    clearStats: () => {
+      const mesh = node.context.mesh as unknown as { resetStats?: () => void };
+      if (typeof mesh.resetStats === 'function') mesh.resetStats();
+      else {
+        const stats = node.context.stats as MeshStats;
+        for (const k of Object.keys(stats) as (keyof MeshStats)[]) if (k !== 'lastSnr' && k !== 'lastRssi') stats[k] = 0;
+      }
+      node.state.errFlags = 0;
+    },
+  };
+}
+
 /** Build the `CliContext` a command runs with on `node` (the `repeater` context is resolved lazily). */
 export function createCliContext(node: RepeaterNode, inv: CliInvocation): CliContext {
   const warn = (message: string, details?: unknown) => node.world.warn(node.id, message, details);
   return {
     node,
     state: node.state,
+    callbacks: repeaterCallbacks(node),
     get repeater(): RepeaterContext {
       return node.context;
     },
@@ -77,18 +114,20 @@ export function createCliContext(node: RepeaterNode, inv: CliInvocation): CliCon
  * → "Unknown command" (fw: helpers-CommonCLI.cpp:481-483). `undefined` = no reply.
  */
 export function runBuiltin(command: string, ctx: CliContext): string | undefined {
-  const cmd = CLI_COMMANDS.find((c) => c.match(command, ctx));
+  const custom = ctx.customCommand?.(command);
+  if (custom !== undefined) return custom;
+  const cmd = findCliCommand(command, ctx);
   if (!cmd) return UNKNOWN_COMMAND_REPLY;
   return cmd.run(command, ctx);
 }
 
 /** The table entry `command` dispatches to (undefined = "Unknown command"). */
 export function findCliCommand(command: string, ctx: CliContext): CliCommand | undefined {
-  return CLI_COMMANDS.find((c) => c.match(command, ctx));
+  return (ctx.commands ?? CLI_COMMANDS).find((c) => c.match(command, ctx));
 }
 
 /** Longest override key K with `command === K || command.startsWith(K + ' ')` (docs/M3-CONTRACTS.md §2.9). */
-function findOverride(node: RepeaterNode, command: string): { key: string; fn: CliOverride } | undefined {
+function findOverride(node: CliNode, command: string): { key: string; fn: CliOverride } | undefined {
   let best: { key: string; fn: CliOverride } | undefined;
   for (const [key, fn] of node.cliHandlers) {
     if (command !== key && !command.startsWith(`${key} `)) continue;
@@ -114,8 +153,9 @@ const isString = (v: unknown): v is string => typeof v === 'string';
  *    (fw: :1233-1240);
  * 3. per-node overrides (`node.cliHandlers`) — an override answering `{ reply, delay }` sets `delayMs`, one
  *    returning a promise makes the result a promise;
- * 4-6. the built-in table (`setperm` / `get acl` / `discover.neighbors`, radio prefs, CommonCLI), else
- *    "Unknown command".
+ * 4. the build's `handleCustomCommand` (`ctx.customCommand`, the sensor's `cliHandler`);
+ * 5-7. the built-in table (`ctx.commands`: the repeater's `setperm` / `get acl` / `discover.neighbors` or the
+ *    sensor's `setperm` / `get acl` / `io`, then radio prefs and CommonCLI), else "Unknown command".
  * Returns the reply and the stripped command. Does not emit the `'cli'` event.
  */
 export function executeCli(text: string, ctx: CliContext): CliResult | Promise<CliResult> {
@@ -145,6 +185,12 @@ export function executeCli(text: string, ctx: CliContext): CliResult | Promise<C
     return isPromiseLike(out) ? Promise.resolve(out).then(finish) : finish(out);
   }
 
+  const custom = ctx.customCommand?.(command); // fw: simple_sensor-SensorMesh.cpp:460-462
+  if (custom !== undefined) {
+    const full = prefix + custom;
+    return { command, reply: full === '' ? undefined : full, delayMs: 0 };
+  }
+
   const entry = findCliCommand(command, ctx);
   if (!entry) return { command, reply: prefix + UNKNOWN_COMMAND_REPLY, delayMs: 0 }; // fw: helpers-CommonCLI.cpp:482
   const reply = entry.run(command, ctx);
@@ -160,9 +206,22 @@ export function executeCli(text: string, ctx: CliContext): CliResult | Promise<C
  * when an async override settles — not on a rejection, which the returned promise carries).
  */
 export function runCliResult(node: RepeaterNode, text: string, inv: CliInvocation): CliResult | Promise<CliResult> {
-  const result = executeCli(text, createCliContext(node, inv));
+  return executeCliWithEvent(text, createCliContext(node, inv), inv, (e) => node.emit('cli', e));
+}
+
+/**
+ * `executeCli` with `ctx`, then `emit` the `'cli'` event once the reply is known (at once, or when an async override
+ * settles — not on a rejection, which the returned promise carries). Shared by the repeater and the sensor.
+ */
+export function executeCliWithEvent(
+  text: string,
+  ctx: CliContext,
+  inv: CliInvocation,
+  emitEvent: (e: RepeaterCliEvent) => void,
+): CliResult | Promise<CliResult> {
+  const result = executeCli(text, ctx);
   const emit = (r: CliResult): CliResult => {
-    node.emit('cli', {
+    emitEvent({
       command: displayRaw(r.command),
       reply: r.reply === undefined ? undefined : displayRaw(r.reply),
       senderTimestamp: inv.senderTimestamp,

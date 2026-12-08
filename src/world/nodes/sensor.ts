@@ -6,14 +6,19 @@
  * Telemetry pushes to subscribers run on a 60 s read timer while a subscription is active (fw: :1031-1073;
  * fw-1.19: :1126-1174; same mock timing as the repeater, see src/world/repeater/telemetry.ts).
  *
+ * CLI (`handleCommand`, fw: :416-521; fw-1.19: :500-609): the repeater's `executeCli` with the sensor's table — per-test
+ * overrides (`onCli`), the deprecated `cliHandler` (firmware's `handleCustomCommand`), `setperm`, serial `get acl`,
+ * `io`, then the shared CommonRadioPrefs + CommonCLI table (src/world/repeater/cli) over the sensor's NodePrefs
+ * (`state.prefs`), with the sensor's `CommonCLICallbacks` (fw: simple_sensor-SensorMesh.h:57-83: `neighbors` →
+ * "not supported", `neighbor.remove` / `clear stats` do nothing).
+ *
  * Not modelled (docs/M3-CONTRACTS.md §9): alerts (`alertIf` / `sendAlert`, fw: :262-313, :1075-1109); advert timers;
- * the sensor CLI beyond `io` and the CommonCLI password commands (lines are answered by `cliHandler` — firmware's
- * `handleCustomCommand` — then `io`, then `password` / `get|set guest.password` / fw-1.19 `get|set ro.password`, else
- * `mock: not implemented: <cmd>` plus a warning); a region map beyond one optional default region; reboot / ACL
- * persistence.
+ * a region map beyond one optional default region (the `region …` commands and `region load` answer
+ * `mock: not implemented` plus a warning); reboot (`reboot` / `clkreboot` likewise) / ACL persistence; forwarding
+ * (`set repeat on` only changes the pref).
  */
 import { parseDuration } from '../../clock/duration.js';
-import type { TimerHandle } from '../../clock/types.js';
+import type { Duration, TimerHandle } from '../../clock/types.js';
 import {
   ADV_TYPE,
   MAX_PACKET_PAYLOAD,
@@ -26,26 +31,40 @@ import {
   TXT_TYPE,
 } from '../../constants/packet.js';
 import { calcTransportCode, hashtagKey } from '../../crypto/hash.js';
+import type { Identity } from '../../crypto/identity.js';
 import { createControlData, createDatagram, createPathReturn } from '../../mesh/builders.js';
 import { snrToTraceByte } from '../../mesh/router.js';
 import type { InboundPacket, PathRecv, PeerMatch } from '../../mesh/types.js';
 import { isRouteFlood, type Packet, packetPathLen } from '../../packet/packet.js';
 import type { PathHashSize } from '../../packet/path.js';
-import { encodeRaw, validUtf8PrefixLength } from '../../packet/text.js';
-import { sensorProfile } from '../../profiles/index.js';
+import { decodeRaw, displayRaw, encodeRaw, validUtf8PrefixLength } from '../../packet/text.js';
+import { repeaterProfile, sensorProfile } from '../../profiles/index.js';
 import type { SensorProfile } from '../../profiles/types.js';
 import { ByteWriter, bytesEqual, concatBytes, fromHex } from '../../util/bytes.js';
+import type { Unsubscribe } from '../../util/events.js';
 import { encodeMinMaxAvg, LPP, LppBuilder, type LppReading, lppDataSize, lppTypeId, TELEM_CHANNEL_SELF } from '../lpp.js';
 import { BaseNode } from '../node.js';
 import { aclRoleBits, ClientAcl, isAdmin } from '../repeater/acl.js';
-import { passwordCommand } from '../repeater/cli/passwords.js';
+import {
+  type CliResult,
+  COMMON_CLI_TABLE,
+  executeCliWithEvent,
+  GET_ACL_COMMAND,
+  NOT_IMPLEMENTED_PREFIX,
+  SETPERM_COMMAND,
+} from '../repeater/cli/index.js';
+import type { CliCallbacks, CliCommand, CliContext, CliInvocation, CliOverride, CliState } from '../repeater/cli/types.js';
+import { DeferredReplies, type DelayedReply, isPromiseLike, parseReplyDelay } from '../repeater/deferred.js';
+import { RegionMap } from '../repeater/regions.js';
 import { chooseReplyScope } from '../repeater/routing.js';
+import { DEFAULT_REPEATER_NOISE_FLOOR, defaultRepeaterPrefs } from '../repeater/state.js';
 import { emptySubscription, idleReadTime, telemHasChanged } from '../repeater/telemetry.js';
 import { ERR_EVENT_DIAG1 } from '../repeater/text.js';
-import type { ClientInfo } from '../repeater/types.js';
+import type { ClientInfo, RepeaterPrefs, ResolvedRepeaterProfile } from '../repeater/types.js';
 import { ReplyEchoGuard } from '../replyEchoGuard.js';
 import type {
   AdvertOptions,
+  GeoLocation,
   OnAirEntry,
   SensorEvents,
   SensorOptions,
@@ -97,13 +116,75 @@ const CTL_TYPE_NODE_DISCOVER_RESP = 0x90;
 export interface ResolvedSensorProfile extends SensorProfile {}
 
 /**
- * Answers a sensor CLI line (after the optional `XX|` prefix is stripped). Return the reply text ('' = no reply), or
- * undefined to fall back to `mock: not implemented: <cmd>`.
+ * Answers a sensor CLI line (after the optional `XX|` prefix is stripped) before the built-in commands, like
+ * firmware's `handleCustomCommand` (fw: simple_sensor-SensorMesh.cpp:460-462). Return the reply text ('' = no reply),
+ * or undefined to fall through to `setperm` / `get acl` / `io` and CommonCLI.
+ * @deprecated Use `SensorNode.onCli(key, reply)` (same as `RepeaterNode.onCli`: `{ reply, delay }`, promises,
+ * `ctx.runDefault()`). Overrides run first; `cliHandler` still runs after them.
  */
 export type SensorCliHandler = (
   command: string,
   ctx: { senderTimestamp: number; client: ClientInfo | undefined; node: SensorNode },
 ) => string | undefined;
+
+/** CLI override (`sensor.onCli(key, fn)`), the same type as the repeater's (see `CliOverride`). */
+export type SensorCliOverride = CliOverride;
+
+/**
+ * NodePrefs of a fresh simple_sensor (fw: simple_sensor-SensorMesh.cpp:799-824; fw-1.19: :895-920) over the NodePrefs
+ * field initialisers (fw: helpers-CommonCLI.h:24-75): unlike the repeater, `direct.txdelay` 0.2 (fw: :802), no flood
+ * adverts (fw: :813) and `repeat` off (fw: :814); `flood.max.unscoped`, `flood.max.advert`, `loop.detect` and
+ * `radio.rxgain` keep their initialiser 0 (the sensor constructor does not set them).
+ */
+export function defaultSensorPrefs(nodeName: string, profile: ResolvedRepeaterProfile): RepeaterPrefs {
+  return {
+    ...defaultRepeaterPrefs(nodeName, profile),
+    directTxDelayFactor: 0.2, // fw: :802
+    floodAdvertInterval: 0, // fw: :813
+    disableFwd: true, // fw: :814
+    floodMaxUnscoped: 0,
+    floodMaxAdvert: 0,
+    loopDetect: 0,
+    rxBoostedGain: false,
+  };
+}
+
+/** `sprintf(reply, "%x", board.getGpio())` etc.: the `io` command (fw: :499-517; fw-1.19: :583-606), as a table entry. */
+function ioCommand(node: SensorNode): CliCommand {
+  return {
+    name: 'io',
+    fw: 'simple_sensor-SensorMesh.cpp:499-517; fw-1.19: simple_sensor-SensorMesh.cpp:583-606',
+    // fw-1.19 (profile `strictIoCommand`): `io` / `io …` only; fw-1.18: `memcmp(command, "io ", 2)`, any "io…"
+    match: (c) => (node.profile.strictIoCommand !== false ? c === 'io' || c.startsWith('io ') : c.startsWith('io')),
+    run: (c) => node.ioCommand(c),
+  };
+}
+
+/** The CommonCLI commands the mock sensor does not model: regions (one default region only) and reboots. */
+const SENSOR_NOT_MODELLED = (c: CliCommand): boolean =>
+  c.name === 'region' || c.name.startsWith('region ') || c.name === 'reboot' || c.name === 'clkreboot';
+
+/**
+ * The sensor's table (fw: :464-520; fw-1.19: :548-608): `setperm`, serial `get acl`, `io`, then CommonRadioPrefs +
+ * CommonCLI. The region and reboot commands are flagged not implemented (see the module comment).
+ */
+function sensorCommands(node: SensorNode): readonly CliCommand[] {
+  return Object.freeze([
+    SETPERM_COMMAND,
+    GET_ACL_COMMAND,
+    ioCommand(node),
+    ...COMMON_CLI_TABLE.map(
+      (c): CliCommand =>
+        SENSOR_NOT_MODELLED(c)
+          ? {
+              ...c,
+              run: (cmd, ctx) => ctx.notImplemented(cmd),
+              flags: { ...c.flags, noReply: false, notImplemented: true },
+            }
+          : c,
+    ),
+  ]);
+}
 
 const utf8 = new TextEncoder();
 const utf8Decoder = new TextDecoder();
@@ -194,23 +275,14 @@ function pushRegionKey(name: string): Uint8Array | undefined {
 export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
   readonly options: Readonly<SensorOptions>;
   readonly profile: ResolvedSensorProfile;
-  /** Admin password (mutable; also the `password` CLI command). */
-  password: string;
   /**
-   * fw-1.19 guest password (`guest.password`, blank = disabled; profile `sharedPasswordLogins`). Mutable. The fw-1.18 /
-   * fw-1.17 sensor has no guest login (fw: simple_sensor-SensorMesh.cpp:378).
+   * What the CommonCLI reads and writes: the sensor's NodePrefs (`state.prefs`; `nodeName` is `name`), the ACL, an
+   * unused region map, the board / dispatcher values. `password`, `guestPassword`, `roPassword`, `battMv` and
+   * `errFlags` are views over it.
    */
-  guestPassword: string;
-  /** fw-1.19 read-only password (`ro.password`, blank = disabled; profile `sharedPasswordLogins`). Mutable. */
-  roPassword: string;
+  readonly state: CliState;
   /** The board GPIO register read and written by the `io` CLI command (`board.getGpio()` / `setGpio()`). Mutable. */
   gpio: number;
-  /**
-   * `_err_flags` (fw-1.19: simple_sensor-SensorMesh.cpp:738): ERR_EVENT_DIAG1 (1 << 8) is set when an admin text is
-   * not valid UTF-8 text + zero padding (profile `textPayloadValidation`). Firmware reports it in `stats-core`.
-   */
-  errFlags = 0;
-  battMv: number;
   mcuTemperature: number | undefined;
   readonly acl: ClientAcl;
   /** Telemetry readings source (`opts.telemetry`; mutable — swap readings at runtime). */
@@ -219,13 +291,26 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
   series: SensorSeriesSource | undefined;
   /** Default scope region name (`opts.defaultRegion`; mutable). Undefined = no regions (firmware default). */
   defaultRegion: string | undefined;
-  /** Answers admin CLI lines (see `SensorCliHandler`). */
+  /**
+   * Answers admin CLI lines before the built-in commands (see `SensorCliHandler`).
+   * @deprecated Use `onCli`.
+   */
   cliHandler: SensorCliHandler | undefined;
+  /** CLI overrides by key (command prefix). Prefer `onCli` / `on('cli', key, fn)`. */
+  readonly cliHandlers = new Map<string, SensorCliOverride>();
+  /** Staged by `set prv.key` (firmware saves it for the next boot; the mock sensor does not reboot). */
+  pendingIdentity: Identity | undefined;
   /** fw-1.19 `_reply_echo` (profile `replyEchoGuard`). */
   readonly replyEcho = new ReplyEchoGuard();
   /** RTC seconds of the last subscription telemetry read (`last_read_time`; the first `loop()` reads at boot). */
   private lastReadTime: number;
   private readLoop: TimerHandle | undefined;
+  /** `location` as last synced with `prefs.nodeLat/nodeLon` (detects a direct `node.location = …`). */
+  private syncedLocation: GeoLocation | undefined;
+  /** Late CLI replies (`{ reply, delay }` / promise overrides) on the world timers. */
+  private readonly deferred: DeferredReplies;
+  private readonly cliCommands: readonly CliCommand[];
+  private readonly cliCallbacks: CliCallbacks;
 
   constructor(world: WorldPort, opts: SensorOptions = {}) {
     super(world, 'sensor', opts, { name: (_identity, id) => id });
@@ -239,13 +324,36 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
       ...(opts.maxClients !== undefined ? { maxClients: opts.maxClients } : {}),
       ...(opts.manufacturer !== undefined ? { manufacturer: opts.manufacturer } : {}),
     };
-    this.password = opts.password ?? SENSOR_DEFAULT_PASSWORD;
-    this.guestPassword = opts.guestPassword ?? ''; // NodePrefs memset 0: blank = disabled
-    this.roPassword = opts.roPassword ?? '';
+    this.deferred = new DeferredReplies(world.timers, () => world.stopped);
+    // CommonCLI is the same code in every build of a release: its switches come from the release's repeater
+    // profile, the identity strings and the password rules from the sensor's.
+    const cliProfile: ResolvedRepeaterProfile = {
+      ...repeaterProfile(world.profile),
+      fwVersion: this.profile.fwVersion,
+      buildDate: this.profile.buildDate,
+      fwLevel: this.profile.fwLevel,
+      role: this.profile.role,
+      maxClients: this.profile.maxClients,
+      manufacturer: this.profile.manufacturer,
+      readOnlyPassword: this.profile.sharedPasswordLogins !== false,
+    };
+    const prefs = defaultSensorPrefs(this.name, cliProfile);
+    prefs.password = opts.password ?? SENSOR_DEFAULT_PASSWORD;
+    prefs.guestPassword = opts.guestPassword ?? ''; // NodePrefs memset 0: blank = disabled
+    prefs.roPassword = opts.roPassword ?? '';
+    prefs.nodeLat = opts.location?.lat ?? 0;
+    prefs.nodeLon = opts.location?.lon ?? 0;
+    // `set name` / `get name` read and write the node's name (what adverts carry)
+    Object.defineProperty(prefs, 'nodeName', {
+      get: () => this.name,
+      set: (v: string) => {
+        this.name = v;
+      },
+      enumerable: true,
+    });
     this.gpio = (opts.gpio ?? 0) >>> 0;
     this.lastReadTime = this.rtc.now(); // fw: :792 last_read_time = 0 → the first loop() reads at boot
     this.rtc.onSet((prevSecs) => this.onRtcSet(prevSecs)); // subscription reads wait for RTC times
-    this.battMv = opts.battMv ?? 4100;
     this.mcuTemperature = opts.mcuTemperature;
     this.readings = opts.telemetry;
     this.series = opts.series;
@@ -255,6 +363,31 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
       sharedLogins: this.profile.sharedPasswordLogins !== false,
       keepAdmins: this.profile.aclKeepsAdmins !== false,
     });
+    this.state = {
+      profile: cliProfile,
+      prefs,
+      acl: this.acl,
+      regions: new RegionMap(),
+      battMv: opts.battMv ?? 4100,
+      noiseFloor: DEFAULT_REPEATER_NOISE_FLOOR,
+      errFlags: 0,
+      bootedAt: world.clock.now(),
+      txAirMs: 0,
+      rxAirMs: 0,
+      sensorSettings: new Map(),
+      regionLoad: undefined,
+      defaultScopeKey: undefined,
+    };
+    const stats = this.mesh.stats;
+    this.cliCallbacks = {
+      stats,
+      formatNeighborsReply: () => 'not supported', // fw: simple_sensor-SensorMesh.h:71-73
+      removeNeighbor: () => {}, // CommonCLICallbacks default: no-op (fw: helpers-CommonCLI.h:258-260)
+      clearStats: () => {}, // fw: simple_sensor-SensorMesh.h:79
+    };
+    this.cliCommands = sensorCommands(this);
+    for (const [key, reply] of Object.entries(opts.cli ?? {})) this.onCli(key, reply);
+    this.syncedLocation = this.location;
     for (const seed of opts.acl ?? []) {
       let key: Uint8Array;
       if (seed.node !== undefined) {
@@ -272,6 +405,89 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
   /** The ACL / client table (live array). */
   get clients(): readonly ClientInfo[] {
     return this.acl.clients;
+  }
+
+  /** Admin password (`state.prefs.password`; also the `password` CLI command). Mutable. */
+  get password(): string {
+    return this.state.prefs.password;
+  }
+  set password(v: string) {
+    this.state.prefs.password = v;
+  }
+  /**
+   * fw-1.19 guest password (`guest.password`, blank = disabled; profile `sharedPasswordLogins`). Mutable. The fw-1.18 /
+   * fw-1.17 sensor has no guest login (fw: simple_sensor-SensorMesh.cpp:378).
+   */
+  get guestPassword(): string {
+    return this.state.prefs.guestPassword;
+  }
+  set guestPassword(v: string) {
+    this.state.prefs.guestPassword = v;
+  }
+  /** fw-1.19 read-only password (`ro.password`, blank = disabled; profile `sharedPasswordLogins`). Mutable. */
+  get roPassword(): string {
+    return this.state.prefs.roPassword;
+  }
+  set roPassword(v: string) {
+    this.state.prefs.roPassword = v;
+  }
+  /** `board.getBattMilliVolts()` (telemetry voltage, `power`, `stats-core`). Mutable. */
+  get battMv(): number {
+    return this.state.battMv;
+  }
+  set battMv(v: number) {
+    this.state.battMv = v;
+  }
+  /**
+   * `_err_flags` (fw-1.19: simple_sensor-SensorMesh.cpp:738): ERR_EVENT_DIAG1 (1 << 8) is set when an admin text is
+   * not valid UTF-8 text + zero padding (profile `textPayloadValidation`). Reported by `stats-core`.
+   */
+  get errFlags(): number {
+    return this.state.errFlags;
+  }
+  set errFlags(v: number) {
+    this.state.errFlags = v;
+  }
+
+  /**
+   * Install a CLI override for commands starting with `key` (whole words), exactly like `RepeaterNode.onCli`: a
+   * function (see `CliOverride`: it may answer `{ reply, delay }` or a promise, and `ctx.runDefault()` runs the
+   * built-in command), a fixed reply string, `null` for no reply, or `{ reply, delay }` for a fixed reply sent `delay`
+   * late (ms or a duration string, on top of the sensor's 1 s CLI_REPLY_DELAY, on the world clock). The longest
+   * matching key wins. Replaces an existing override for the same key. Returns an unsubscribe.
+   */
+  onCli(key: string, fn: SensorCliOverride | string | null | DelayedReply<string>): Unsubscribe {
+    let handler: SensorCliOverride;
+    if (typeof fn === 'function') {
+      handler = fn;
+    } else if (fn !== null && typeof fn === 'object') {
+      parseReplyDelay(fn.delay, `onCli("${key}")`); // fail now, not when the command arrives
+      const fixed: DelayedReply<string> = { reply: fn.reply, ...(fn.delay !== undefined ? { delay: fn.delay } : {}) };
+      handler = () => fixed;
+    } else {
+      handler = () => (fn === null ? undefined : fn);
+    }
+    this.cliHandlers.set(key, handler);
+    return () => {
+      if (this.cliHandlers.get(key) === handler) this.cliHandlers.delete(key);
+    };
+  }
+
+  /** Subscribe to an event; `on('cli', key, fn)` (three arguments) installs a CLI override (like the repeater). */
+  override on<K extends keyof SensorEvents>(event: K, fn: SensorEvents[K]): Unsubscribe;
+  override on(event: 'cli', key: string, fn: SensorCliOverride | string | null | DelayedReply<string>): Unsubscribe;
+  override on(event: keyof SensorEvents, a: unknown, b?: unknown): Unsubscribe {
+    if (event === 'cli' && typeof a === 'string')
+      return this.onCli(a, b as SensorCliOverride | string | null | DelayedReply<string>);
+    return super.on(event, a as SensorEvents[typeof event]);
+  }
+
+  /**
+   * Late CLI replies still pending: `{ reply, delay }` answers waiting on the world timers plus async overrides not
+   * settled yet (0 once the world stopped).
+   */
+  get pendingReplies(): number {
+    return this.deferred.pending;
   }
 
   /**
@@ -305,9 +521,24 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
     return lpp.toBytes();
   }
 
-  /** Run a CLI line locally (serial console: `senderTimestamp` 0). Returns the reply ('' = none). */
-  cli(text: string): string {
-    return this.runCli(text, 0, undefined);
+  /**
+   * Run a CLI line locally, as the serial console would (`senderTimestamp` default 0 → serial-only commands allowed).
+   * Returns the reply ('' = none). An override's `delay` does not apply, and an override returning a promise throws
+   * a `TypeError` (use `cliAsync`).
+   */
+  cli(text: string, opts: { senderTimestamp?: number } = {}): string {
+    const result = this.runCli(text, opts.senderTimestamp ?? 0, undefined);
+    if (isPromiseLike(result)) {
+      result.then(undefined, () => {}); // the TypeError below is the report
+      throw new TypeError(`sensor CLI: the override for "${text}" returned a promise; use cliAsync() instead of cli()`);
+    }
+    return result.reply === undefined ? '' : displayRaw(result.reply);
+  }
+
+  /** `cli()` that also awaits an override returning a promise (its `delay` still does not apply on the console). */
+  async cliAsync(text: string, opts: { senderTimestamp?: number } = {}): Promise<string> {
+    const reply = (await this.runCli(text, opts.senderTimestamp ?? 0, undefined)).reply;
+    return reply === undefined ? '' : displayRaw(reply);
   }
 
   /**
@@ -336,6 +567,25 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
     return this.captureTx(() =>
       this.mesh.sendFlood(packet, { delayMs, pathHashSize: this.floodPathHashSize(), transportCodes: codes }),
     ); // fw: :916
+  }
+
+  /**
+   * App data from the prefs before building (`createSelfAdvert` → `_cli.buildAdvertData`, fw: :255-260,
+   * helpers-CommonCLI.cpp:170-181): the location per `advert.loc` like the repeater (ADVERT_LOC_PREFS → `set lat` /
+   * `set lon`, an unset 0,0 omitted; ADVERT_LOC_SHARE → 0,0; ADVERT_LOC_NONE → none). A direct `node.location = …`
+   * moves the prefs first.
+   */
+  override buildAdvert(timestamp?: number | Duration): ReturnType<BaseNode['buildAdvert']> {
+    const p = this.state.prefs;
+    if (this.location !== this.syncedLocation) {
+      p.nodeLat = this.location?.lat ?? 0;
+      p.nodeLon = this.location?.lon ?? 0;
+    }
+    if (p.advertLocPolicy === 0) this.location = undefined;
+    else if (p.advertLocPolicy === 1) this.location = { lat: 0, lon: 0 };
+    else this.location = p.nodeLat === 0 && p.nodeLon === 0 ? undefined : { lat: p.nodeLat, lon: p.nodeLon };
+    this.syncedLocation = this.location;
+    return super.buildAdvert(timestamp);
   }
 
   protected advertType(): number {
@@ -396,7 +646,6 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
   ): void {
     const from = peer.ref;
     if (!this.acl.clients.includes(from)) return; // fw: :605-609 invalid sender idx
-    const pkt = inbound.packet;
     if (payloadType === PAYLOAD_TYPE.REQ) {
       if (data.length < 5) return;
       const timestamp = u32le(data, 0); // fw: :614-615
@@ -433,31 +682,56 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
       if (!cliType) return; // fw: :694-696 unsupported text type
       from.lastTimestamp = senderTimestamp; // fw: :664
       from.lastActivity = this.rtc.now(); // fw: :665
-      const command = utf8Decoder.decode(cstr(data, 5)); // fw: :668-671
-      const text = this.runCli(command, senderTimestamp, from); // fw: :673
-      if (text.length === 0) return; // fw: :676
-      let body = utf8.encode(text);
-      const max = this.profile.cliReplyMaxBytes ?? SENSOR_DEFAULTS.cliReplyMaxBytes;
-      if (body.length > max) {
-        // Firmware would overflow `temp[166]` / `temp[169]` (fw: :670; fw-1.19: :765); the mock cuts and warns.
-        this.world.warn(this.id, `CLI reply longer than ${max} bytes truncated`, { command, length: body.length });
-        body = body.subarray(0, validUtf8PrefixLength(body, max));
-      }
-      let ts = this.rtc.nowUnique(); // fw: :677
-      if (ts === senderTimestamp) ts = (ts + 1) >>> 0; // fw: :678-681
-      const plain = new ByteWriter(5 + body.length)
-        .u32(ts) // fw: :682
-        .u8(TXT_TYPE.CLI_DATA << 2) // fw: :683
-        .bytes(body)
-        .finish();
-      if (this.profile.replyEchoGuard !== false) this.replyEcho.note(plain); // fw-1.19: :779 (before createDatagram)
-      const out = createDatagram(PAYLOAD_TYPE.TXT_MSG, this.identity, peer.publicKey, peer.secret, plain); // fw: :685
-      if (!out) return;
-      if (from.outPathLen === OUT_PATH_UNKNOWN) {
-        this.sendFloodReply(out, SENSOR_DEFAULTS.cliReplyDelayMs, pkt.pathHashSize, inbound); // fw: :687-688
+      // fw: :668-671 the raw char* — bytes that are not UTF-8 (fw-1.18 has no text check) survive as `decodeRaw` escapes
+      const command = decodeRaw(cstr(data, 5));
+      const result = this.runCli(command, senderTimestamp, from); // fw: :673
+      // Mock extension (as on the repeater): an override's `{ reply, delay }` holds the reply back `delay` first, a
+      // promise until it settles. The datagram is built when it is due (fresh RTC stamp, current out-path).
+      const send = (r: CliResult): void => {
+        const reply = r.reply;
+        if (reply === undefined || reply === '') return; // fw: :676
+        this.deferred.after(r.delayMs, () => this.sendCliReply(inbound, peer, senderTimestamp, command, reply));
+      };
+      if (isPromiseLike(result)) {
+        this.deferred.settle(result, send, (err) =>
+          this.world.warn(this.id, 'CLI override failed: no reply sent', { command, error: err }),
+        );
       } else {
-        this.mesh.sendDirect(out, from.outPath, from.outPathLen, { delayMs: SENSOR_DEFAULTS.cliReplyDelayMs }); // fw: :690
+        send(result);
       }
+    }
+  }
+
+  /** The CLI_DATA reply datagram (fw: :677-691; fw-1.19: :772-787), sent CLI_REPLY_DELAY later. */
+  private sendCliReply(
+    inbound: InboundPacket,
+    peer: PeerMatch<ClientInfo>,
+    senderTimestamp: number,
+    command: string,
+    reply: string,
+  ): void {
+    const from = peer.ref;
+    let body = encodeRaw(reply); // raw bytes (a byte-cut password) go out as they are
+    const max = this.profile.cliReplyMaxBytes ?? SENSOR_DEFAULTS.cliReplyMaxBytes;
+    if (body.length > max) {
+      // Firmware would overflow `temp[166]` / `temp[169]` (fw: :670; fw-1.19: :765); the mock cuts and warns.
+      this.world.warn(this.id, `CLI reply longer than ${max} bytes truncated`, { command, length: body.length });
+      body = body.subarray(0, validUtf8PrefixLength(body, max));
+    }
+    let ts = this.rtc.nowUnique(); // fw: :677
+    if (ts === senderTimestamp) ts = (ts + 1) >>> 0; // fw: :678-681
+    const plain = new ByteWriter(5 + body.length)
+      .u32(ts) // fw: :682
+      .u8(TXT_TYPE.CLI_DATA << 2) // fw: :683
+      .bytes(body)
+      .finish();
+    if (this.profile.replyEchoGuard !== false) this.replyEcho.note(plain); // fw-1.19: :779 (before createDatagram)
+    const out = createDatagram(PAYLOAD_TYPE.TXT_MSG, this.identity, peer.publicKey, peer.secret, plain); // fw: :685
+    if (!out) return;
+    if (from.outPathLen === OUT_PATH_UNKNOWN) {
+      this.sendFloodReply(out, SENSOR_DEFAULTS.cliReplyDelayMs, inbound.packet.pathHashSize, inbound); // fw: :687-688
+    } else {
+      this.mesh.sendDirect(out, from.outPath, from.outPathLen, { delayMs: SENSOR_DEFAULTS.cliReplyDelayMs }); // fw: :690
     }
   }
 
@@ -477,7 +751,7 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
     const filter = p[1] as number; // fw: :720
     const tag = u32le(p, 2); // fw: :722
     const since = p.length >= 10 ? u32le(p, 6) : 0; // fw: :724-728
-    const discoveryModTimestamp = 0; // NodePrefs default; `region save` is not modelled on sensors
+    const discoveryModTimestamp = this.state.prefs.discoveryModTimestamp; // fw: :730 (`region save` is not modelled)
     if ((filter & (1 << ADV_TYPE.SENSOR)) === 0 || discoveryModTimestamp < since) return; // fw: :730
     const prefixOnly = ((p[0] as number) & 1) !== 0; // fw: :731
     const data = new ByteWriter(38)
@@ -720,35 +994,44 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
   }
 
   /**
-   * `handleCommand` (fw: :416-521), reduced to the prefix reflection, the `cliHandler` hook, `io` and the CommonCLI
-   * password commands (src/world/repeater/cli/passwords.ts).
+   * `handleCommand` (fw: :416-521; fw-1.19: :500-609) through the repeater's `executeCli`: leading spaces and the `XX|`
+   * prefix (fw: :451-457), the overrides (`onCli`), `cliHandler` (`handleCustomCommand`, fw: :460-462), then the
+   * sensor table (`setperm`, `get acl`, `io`, CommonRadioPrefs + CommonCLI). Emits `'cli'`.
    */
-  private runCli(command: string, senderTimestamp: number, client: ClientInfo | undefined): string {
-    let cmd = command.replace(/^ +/, ''); // fw: :451
-    let prefix = '';
-    if (cmd.length > 4 && cmd[2] === '|') {
-      // fw: :453-457 optional "XX|" prefix (companion CLI), reflected back
-      prefix = cmd.slice(0, 3);
-      cmd = cmd.slice(3);
-    }
-    // fw: :460-462 handleCustomCommand first (the mock's `cliHandler`), then the sensor commands (`io`, fw: :499-517),
-    // then CommonCLI (fw: :519; fw-1.19: :608) — of which only the password commands are modelled
-    let reply =
-      this.cliHandler?.(cmd, { senderTimestamp, client, node: this }) ??
-      this.ioCommand(cmd) ??
-      passwordCommand(cmd, this, this.profile.sharedPasswordLogins !== false);
-    if (reply === undefined) {
-      reply = `mock: not implemented: ${cmd}`;
-      this.world.warn(this.id, `sensor CLI not implemented: ${cmd}`, { command: cmd });
-    }
-    const text = prefix + reply;
-    this.emit('cli', {
-      command: cmd,
-      reply: text.length > 0 ? text : undefined,
-      senderTimestamp,
-      ...(client ? { client } : {}),
-    });
-    return text;
+  private runCli(command: string, senderTimestamp: number, client: ClientInfo | undefined): CliResult | Promise<CliResult> {
+    const inv: CliInvocation = client ? { senderTimestamp, client } : { senderTimestamp };
+    return executeCliWithEvent(command, this.cliContext(inv), inv, (e) => this.emit('cli', e));
+  }
+
+  /** The `CliContext` one CLI line runs with. */
+  private cliContext(inv: CliInvocation): CliContext {
+    const warn = (message: string, details?: unknown) => this.world.warn(this.id, message, details);
+    const handler = this.cliHandler;
+    return {
+      node: this,
+      state: this.state,
+      callbacks: this.cliCallbacks,
+      repeater: undefined,
+      senderTimestamp: inv.senderTimestamp,
+      client: inv.client,
+      clock: this.world.clock,
+      rtc: this.rtc,
+      warn,
+      reboot: () => {
+        warn('sensor CLI: reboot is not modelled', {}); // the table flags reboot / clkreboot not implemented
+      },
+      notImplemented: (cmd) => {
+        warn(`sensor CLI: not implemented: ${cmd}`, { command: cmd });
+        return `${NOT_IMPLEMENTED_PREFIX}${cmd}`;
+      },
+      commands: this.cliCommands,
+      ...(handler
+        ? {
+            customCommand: (cmd: string) =>
+              handler(cmd, { senderTimestamp: inv.senderTimestamp, client: inv.client, node: this }),
+          }
+        : {}),
+    };
   }
 
   /**
@@ -757,7 +1040,8 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
    * match and an unparsable value answers "Err - bad params"; fw-1.18: anything starting with "io" matches and an
    * unparsable value writes the uninitialised `val` (the mock uses 0, with a warning). Undefined = not an io command.
    */
-  private ioCommand(cmd: string): string | undefined {
+  /** @internal The sensor table's `io` entry. */
+  ioCommand(cmd: string): string | undefined {
     const strict = this.profile.strictIoCommand !== false;
     if (strict ? !(cmd === 'io' || cmd.startsWith('io ')) : !cmd.startsWith('io')) return undefined; // fw-1.19: :583
     if (cmd[2] === ' ') {

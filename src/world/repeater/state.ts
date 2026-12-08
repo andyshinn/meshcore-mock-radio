@@ -186,7 +186,10 @@ export function createRepeaterState(init: RepeaterStateInit): RepeaterState {
  * region without stored keys (fw: helpers-RegionMap.cpp:173-188; the key store is not modelled) — the old key stays.
  * Only `region default` calls this (fw: helpers-CommonCLI.cpp:957-976); `region remove` / a `region load` commit do not.
  */
-export function onDefaultRegionChanged(state: RepeaterState, r: RegionEntry | undefined): void {
+export function onDefaultRegionChanged(
+  state: Pick<RepeaterState, 'regions' | 'defaultScopeKey'>,
+  r: RegionEntry | undefined,
+): void {
   if (!r) {
     state.defaultScopeKey = undefined; // fw: :1162
     return;
