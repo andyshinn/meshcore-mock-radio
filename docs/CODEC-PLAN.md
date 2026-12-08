@@ -98,7 +98,7 @@ Contract: `src/codec/types.ts` (`CommandCodec`, `FrameCodec`, `CodecContext`) an
 | 42 | GET_ADVERT_PATH | len ≥ 34 | `reserved u8`, `pk` (first 7 bytes matched) | L1893-1896 | ADVERT_PATH / ERR NOT_FOUND | contacts |
 | 43 | GET_TUNING_PARAMS | — | empty | L1481 | TUNING_PARAMS | device |
 | 50 | SEND_BINARY_REQ | len ≥ 34 | `pk`, `req_data rest` (byte 0 = REQ_TYPE) | L1720-1723 | SENT / ERR | remote |
-| 51 | FACTORY_RESET | bytes 1..5 = `"reset"` | `magic b[5]` | L1965 | OK (then reboot) / ERR FILE_IO_ERROR | device |
+| 51 | FACTORY_RESET | bytes 1..5 = `"reset"` | `magic b[5]` | L1965 | OK (then reboot; serial is disabled first, so BLE/WiFi clients never see it) / ERR FILE_IO_ERROR | device |
 | 52 | SEND_PATH_DISCOVERY_REQ | byte 1 == 0 and len ≥ 34 | `reserved u8 (0)`, `pk` | L1651-1652 | SENT / ERR | remote |
 | 54 | SET_FLOOD_SCOPE_KEY | len ≥ 2 and byte 1 ∈ {0,1} | `op u8`; op 0: `[key b[16]]` (absent = reset); op 1: un-scoped | L1978-1988 | OK | device |
 | 55 | SEND_CONTROL_DATA | len ≥ 2 and byte 1 & 0x80 | `payload rest` (byte 0 = CTL_TYPE, zero-hop bit set) | L2015-2016 | OK / ERR TABLE_FULL | remote |

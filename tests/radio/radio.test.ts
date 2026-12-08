@@ -355,11 +355,12 @@ describe('connections and reboot', () => {
     expect(radio.state.offlineQueue).toHaveLength(1);
   });
 
-  it('FACTORY_RESET: OK then reboot with a new identity and name', async () => {
+  it('FACTORY_RESET: no OK, the connection drops and the radio reboots with a new identity and name (fw: :1966-1974)', async () => {
     const { radio, conn, send } = setup({ name: 'Base' });
     const old = radio.publicKey;
     await send({ type: 'FACTORY_RESET' });
-    expect(conn.frames).toEqual([{ type: 'OK' }]);
+    expect(conn.frames).toEqual([]);
+    expect(radio.frames.filter((e) => e.dir === 'out')).toEqual([]); // nothing in the frame log for a transport to flush
     expect(conn.closed).toBe('factory-reset');
     expect(radio.publicKey).not.toEqual(old);
     expect(radio.name).toBe(radio.state.prefs.nodeName);

@@ -541,7 +541,7 @@ describe('reboot and factory reset', () => {
     expect(h.rebooted).toBe(1);
   });
 
-  it('FACTORY_RESET: OK, new identity and defaults, Public channel only, reboot (fw: :1965-1977, :945-1003)', async () => {
+  it('FACTORY_RESET: no reply (serial disabled first), new identity and defaults, Public channel only, reboot (fw: :1965-1977, :945-1003)', async () => {
     const h = harness({ prefs: { nodeName: 'Base', blePin: 123456 } });
     const oldPub = h.ctx.identity.publicKey;
     h.state.contacts.push(RadioState.newContact(createIdentity(createPrng(3)).publicKey));
@@ -551,7 +551,7 @@ describe('reboot and factory reset', () => {
       hash: channelHash(new Uint8Array(16).fill(1)),
     });
     await send(h, concatBytes(Uint8Array.of(0x33), enc.encode('reset')));
-    expect(h.replies).toEqual([OK]);
+    expect(h.replies).toEqual([]);
     expect(h.rebooted).toBe(1);
     expect(h.ctx.identity.publicKey).not.toEqual(oldPub);
     expect(h.state.contacts).toEqual([]);
@@ -578,7 +578,7 @@ describe('reboot and factory reset', () => {
     expect(companionCliPrefs(h.state)).not.toEqual(defaults);
     expect(runCompanionCli(h.ctx, 'get tz.offset', 0).reply).toBe('> 5');
     await send(h, concatBytes(Uint8Array.of(0x33), enc.encode('reset')));
-    expect(h.replies).toEqual([OK]);
+    expect(h.replies).toEqual([]);
     expect(companionCliPrefs(h.state)).toEqual(defaults);
     expect(runCompanionCli(h.ctx, 'get tz.offset', 0).reply).toBe('> 0');
   });

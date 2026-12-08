@@ -186,6 +186,10 @@ All notable changes to this project are documented here. The format follows
   constructor. The copy is also taken when `send` / `handleFrame` is called, not later: a `Buffer`'s `slice()` is a
   view, so changing the client's buffer after `send` used to change what the radio read
   ([#38](https://github.com/andyshinn/meshcore-mock-radio/issues/38)).
+- Companion `FACTORY_RESET` no longer replies OK. Firmware disables the serial interface before it formats and
+  writes the OK (`companion_radio-MyMesh.cpp:1966-1972`), so a BLE or WiFi client never receives it; the mock logged
+  an OK and could flush it over TCP or WebSocket before closing. Now the connection just drops and the radio reboots
+  with factory defaults ([#22](https://github.com/andyshinn/meshcore-mock-radio/issues/22)).
 
 ## [0.1.2] - 2026-11-29
 
