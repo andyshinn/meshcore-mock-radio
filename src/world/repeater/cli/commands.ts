@@ -18,10 +18,8 @@
  * Branch cites `helpers-CommonCLI.cpp:<line>` are the v1.18.0 copy; fw-1.19 branches cite `fw-1.19:`.
  */
 import { createIdentityFromPrivateKey, exportPrivateKey, validatePrivateKey } from '../../../crypto/identity.js';
-import type { MeshStats } from '../../../mesh/types.js';
 import { sensorSettingByKey } from '../../sensorSettings.js';
 import { sendNodeDiscoverReq } from '../control.js';
-import { formatNeighborsReply, removeNeighbours } from '../neighbours.js';
 import {
   byteLength,
   cAtof,
@@ -93,8 +91,12 @@ const saving =
 // 1. simple_repeater (fw: simple_repeater-MyMesh.cpp:1241-1283)
 // ---------------------------------------------------------------------------------------------
 
-const REPEATER_COMMANDS: CliCommand[] = [
-  entry('setperm', 'simple_repeater-MyMesh.cpp:1242-1263', starts('setperm '), (c, ctx) => {
+/** `setperm` (also simple_sensor's, fw: simple_sensor-SensorMesh.cpp:465-488 — same text and replies). */
+export const SETPERM_COMMAND: CliCommand = entry(
+  'setperm',
+  'simple_repeater-MyMesh.cpp:1242-1263',
+  starts('setperm '),
+  (c, ctx) => {
     const hex = c.slice(8);
     const sp = hex.indexOf(' '); // :1244
     if (sp < 0) return 'Err - bad params'; // :1246
@@ -104,25 +106,33 @@ const REPEATER_COMMANDS: CliCommand[] = [
     const perms = u8(cAtoi(hex.slice(sp + 1))); // :1253
     // :1254 acl.applyPermissions (a guest role deletes by prefix; others need the full key)
     return ctx.state.acl.applyPermissions(key, key.length, perms) ? 'OK' : 'Err - invalid params';
-  }),
-  entry(
-    'get acl',
-    'simple_repeater-MyMesh.cpp:1264-1274',
-    (c, ctx) => serial(ctx) && c === 'get acl',
-    (_c, ctx) => {
-      // Firmware prints the table on Serial and replies "" (:1265-1274); the mock returns what the serial console
-      // shows, since `rpt.cli()` is that console.
-      const lines = ['ACL:'];
-      for (const client of ctx.state.acl.clients) {
-        if (client.permissions === 0) continue; // :1268 skip guests
-        lines.push(`${client.permissions.toString(16).toUpperCase().padStart(2, '0')} ${fwToHex(client.publicKey)}`);
-      }
-      return lines.join('\n');
-    },
-    { serialOnly: true },
-  ),
+  },
+);
+
+/** Serial-only `get acl` (also simple_sensor's, fw: simple_sensor-SensorMesh.cpp:489-498). */
+export const GET_ACL_COMMAND: CliCommand = entry(
+  'get acl',
+  'simple_repeater-MyMesh.cpp:1264-1274',
+  (c, ctx) => serial(ctx) && c === 'get acl',
+  (_c, ctx) => {
+    // Firmware prints the table on Serial and replies "" (:1265-1274); the mock returns what the serial console
+    // shows, since `rpt.cli()` is that console.
+    const lines = ['ACL:'];
+    for (const client of ctx.state.acl.clients) {
+      if (client.permissions === 0) continue; // :1268 skip guests
+      lines.push(`${client.permissions.toString(16).toUpperCase().padStart(2, '0')} ${fwToHex(client.publicKey)}`);
+    }
+    return lines.join('\n');
+  },
+  { serialOnly: true },
+);
+
+const REPEATER_COMMANDS: CliCommand[] = [
+  SETPERM_COMMAND,
+  GET_ACL_COMMAND,
   entry('discover.neighbors', 'simple_repeater-MyMesh.cpp:1275-1283', starts('discover.neighbors'), (c, ctx) => {
     if (c.slice(18).replace(/^ +/, '') !== '') return 'Err - discover.neighbors has no options'; // :1277-1279
+    if (!ctx.repeater) return ctx.notImplemented(c); // only the repeater table has this entry
     sendNodeDiscoverReq(ctx.repeater); // :1281
     return 'OK - Discover sent';
   }),
@@ -228,14 +238,14 @@ const TOP_COMMANDS: CliCommand[] = [
     return '(ERR: clock cannot go backwards)'; // :237
   }),
   entry('neighbors', 'helpers-CommonCLI.cpp:239-240', starts('neighbors'), (_c, ctx) =>
-    formatNeighborsReply(ctx.state, ctx.rtc.now()),
+    ctx.callbacks.formatNeighborsReply(),
   ),
   entry('neighbor.remove', 'helpers-CommonCLI.cpp:241-251', starts('neighbor.remove '), (c, ctx) => {
     const hex = c.slice(16);
     const hexLen = Math.min(hex.length, PUB_KEY_SIZE * 2); // :244
     const key = fwFromHex(hex, Math.trunc(hexLen / 2)); // :245-246
     if (!key) return 'ERR: bad pubkey';
-    removeNeighbours(ctx.state, key); // :247 (an empty key matches every slot, like memcmp(…, 0))
+    ctx.callbacks.removeNeighbor(key); // :247 (an empty key matches every slot, like memcmp(…, 0))
     return 'OK';
   }),
   entry('tempradio', 'helpers-CommonCLI.cpp:252-266', starts('tempradio '), (c) => {
@@ -264,14 +274,7 @@ const TOP_COMMANDS: CliCommand[] = [
     { destructive: true },
   ),
   entry('clear stats', 'helpers-CommonCLI.cpp:273-275', starts('clear stats'), (_c, ctx) => {
-    // MyMesh::clearStats (fw: simple_repeater-MyMesh.cpp:1192-1196): radio + Dispatcher + tables counters
-    const mesh = ctx.repeater.mesh as unknown as { resetStats?: () => void };
-    if (typeof mesh.resetStats === 'function') mesh.resetStats();
-    else {
-      const stats = ctx.repeater.stats as MeshStats;
-      for (const k of Object.keys(stats) as (keyof MeshStats)[]) if (k !== 'lastSnr' && k !== 'lastRssi') stats[k] = 0;
-    }
-    ctx.state.errFlags = 0; // Dispatcher::resetStats (fw: Dispatcher.h:190-193)
+    ctx.callbacks.clearStats(); // the repeater resets its counters, the sensor's clearStats() is empty
     return '(OK - stats reset)';
   }),
 ];
@@ -685,13 +688,13 @@ const statsCore = (ctx: CliContext) =>
 
 const statsRadio = (ctx: CliContext) => {
   // StatsFormatHelper::formatRadioStats (fw: helpers-StatsFormatHelper.h:21-35)
-  const s = ctx.repeater.stats;
+  const s = ctx.callbacks.stats;
   return `{"noise_floor":${i16(ctx.state.noiseFloor)},"last_rssi":${i16(s.lastRssi)},"last_snr":${f32(s.lastSnr).toFixed(2)},"tx_air_secs":${Math.floor(ctx.state.txAirMs / 1000)},"rx_air_secs":${Math.floor(ctx.state.rxAirMs / 1000)}}`;
 };
 
 const statsPackets = (ctx: CliContext) => {
   // StatsFormatHelper::formatPacketStats (fw: helpers-StatsFormatHelper.h:37-54)
-  const s = ctx.repeater.stats;
+  const s = ctx.callbacks.stats;
   // uint32_t counters printed with %u, so they wrap like firmware (a `seedStats` seed can start them near 2^32)
   return `{"recv":${s.rawRecv >>> 0},"sent":${s.rawSent >>> 0},"flood_tx":${s.sentFlood >>> 0},"direct_tx":${s.sentDirect >>> 0},"flood_rx":${s.recvFlood >>> 0},"direct_rx":${s.recvDirect >>> 0},"recv_errors":${s.recvErrors >>> 0}}`;
 };
@@ -784,6 +787,19 @@ const REST_COMMANDS: CliCommand[] = [
  */
 export const COMMAND_TABLE: readonly CliCommand[] = Object.freeze([
   ...REPEATER_COMMANDS,
+  ...RADIO_COMMANDS,
+  ...TOP_COMMANDS,
+  ...GET_COMMANDS,
+  ...SET_COMMANDS,
+  ...REST_COMMANDS,
+]);
+
+/**
+ * `CommonRadioPrefs::handleCommand` + `CommonCLI::handleCommand` alone, in branch order: what a firmware build falls
+ * through to after its own commands (the repeater's `setperm` / `get acl` / `discover.neighbors`; the sensor's
+ * `setperm` / `get acl` / `io`, fw: simple_sensor-SensorMesh.cpp:519; fw-1.19: :608).
+ */
+export const COMMON_CLI_TABLE: readonly CliCommand[] = Object.freeze([
   ...RADIO_COMMANDS,
   ...TOP_COMMANDS,
   ...GET_COMMANDS,

@@ -574,6 +574,11 @@ export interface SensorOptions extends NodeOptions {
   fwLevel?: number;
   maxClients?: number;
   manufacturer?: string;
+  /**
+   * CLI overrides installed at creation: key → reply text, null (no reply), `{ reply, delay }` (a late reply) or a
+   * handler (see `SensorNode.onCli`, the same as `RepeaterNode.onCli`).
+   */
+  cli?: Readonly<Record<string, string | null | DelayedReply<string> | CliOverride>>;
 }
 
 // ---------------------------------------------------------------------------------------------

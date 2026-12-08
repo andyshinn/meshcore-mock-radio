@@ -5,10 +5,10 @@
  */
 import { REGION_DENY_FLOOD, RegionMap } from '../regions.js';
 import { onDefaultRegionChanged } from '../state.js';
-import type { RegionEntry, RepeaterState } from '../types.js';
+import type { RegionEntry } from '../types.js';
 import { isBlank, isRegionNameChar, parseTextParts } from './format.js';
 import { savePrefs } from './prefs.js';
-import type { CliCommand, CliContext } from './types.js';
+import type { CliCommand, CliContext, CliState } from './types.js';
 
 /** CommonCLI's reply buffer size for region output (fw: helpers-CommonCLI.cpp:903, :910 `exportTo(reply, 160)`). */
 const REPLY_MAX = 160;
@@ -62,10 +62,10 @@ function regionDef(command: string, ctx: CliContext): string {
 }
 
 /** The temp map of an active `region load` (firmware's `temp_map` member). */
-const loadMaps = new WeakMap<RepeaterState, RegionMap>();
+const loadMaps = new WeakMap<CliState, RegionMap>();
 
 /** `startRegionsLoad` (fw: simple_repeater-MyMesh.cpp:1147-1152): `temp_map.resetFrom(region_map)`, stack[0] = `*`. */
-export function startRegionsLoad(state: RepeaterState): void {
+export function startRegionsLoad(state: CliState): void {
   const temp = new RegionMap();
   temp.nextId = state.regions.nextId; // fw: helpers-RegionMap.h:52 resetFrom: num_regions = 0, next_id copied
   loadMaps.set(state, temp);
@@ -80,7 +80,7 @@ export function startRegionsLoad(state: RepeaterState): void {
  * flags — so a load clears home/default, like firmware) and replies "OK - loaded N regions"; any other line
  * replies nothing.
  */
-export function regionLoadLine(state: RepeaterState, command: string): string {
+export function regionLoadLine(state: CliState, command: string): string {
   const load = state.regionLoad;
   let temp = loadMaps.get(state);
   if (!load) return '';

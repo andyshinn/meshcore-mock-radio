@@ -1,12 +1,16 @@
 /**
  * Repeater CLI contracts (DESIGN §5.3, docs/M3-CONTRACTS.md §2.8): the command table entry, the context a command
- * runs with, per-test overrides, and the radio-prefs target shared with the companion's own CLI.
+ * runs with, per-test overrides, and the radio-prefs target shared with the companion's own CLI. The sensor runs the
+ * same CommonCLI (fw: simple_sensor-SensorMesh.cpp:519; fw-1.19: :608), so the context names what a command needs
+ * (`CliNode`, `CliState`, `CliCallbacks`) rather than the repeater itself.
  *
  * Type-only module: no runtime code. Architect-owned; additive changes only.
  */
 import type { Clock } from '../../../clock/types.js';
+import type { Identity } from '../../../crypto/identity.js';
+import type { MeshStats } from '../../../mesh/types.js';
 import type { NodeRtc } from '../../node.js';
-import type { RepeaterNode } from '../../nodes/repeater.js';
+import type { AdvertOptions } from '../../types.js';
 import type { ReplyResult } from '../deferred.js';
 import type { ClientInfo, RepeaterContext, RepeaterState } from '../types.js';
 
@@ -41,12 +45,69 @@ export interface CliCommand {
   readonly fw?: string;
 }
 
+/** The node a CLI line runs on (`RepeaterNode` or `SensorNode`): what the command table touches. */
+export interface CliNode {
+  readonly identity: Identity;
+  readonly publicKey: Uint8Array;
+  /** Kept in sync with `prefs.nodeName` by `set name`. */
+  name: string;
+  /** Staged by `set prv.key`; loaded at the next reboot. */
+  pendingIdentity: Identity | undefined;
+  /** `_board->powerOff()`. */
+  offline(): unknown;
+  /** `sendSelfAdvertisement(delay, flood)`. */
+  advert(opts?: AdvertOptions): unknown;
+  /** Per-test overrides by key (`onCli`). */
+  readonly cliHandlers: ReadonlyMap<string, CliOverride>;
+}
+
+/**
+ * The firmware state CommonCLI reads and writes (`NodePrefs`, ACL, region map, board / dispatcher counters). The
+ * repeater passes its `RepeaterState`; the sensor a state of the same shape over its own NodePrefs.
+ */
+export type CliState = Pick<
+  RepeaterState,
+  | 'profile'
+  | 'prefs'
+  | 'acl'
+  | 'regions'
+  | 'battMv'
+  | 'noiseFloor'
+  | 'errFlags'
+  | 'bootedAt'
+  | 'txAirMs'
+  | 'rxAirMs'
+  | 'sensorSettings'
+  | 'regionLoad'
+  | 'defaultScopeKey'
+>;
+
+/**
+ * The `CommonCLICallbacks` the firmware builds implement differently (fw: helpers-CommonCLI.h:240-280): the repeater's
+ * neighbour table and stats reset vs the sensor's "not supported" / no-op (fw: simple_sensor-SensorMesh.h:71-79).
+ */
+export interface CliCallbacks {
+  /** Router counters (`stats-radio`, `stats-packets`). */
+  readonly stats: Readonly<MeshStats>;
+  /** `neighbors` reply. */
+  formatNeighborsReply(): string;
+  /** `neighbor.remove <hex>` (`key` may be a prefix; empty matches every entry). */
+  removeNeighbor(key: Uint8Array): void;
+  /** `clear stats`. */
+  clearStats(): void;
+}
+
 /** What a command runs with. */
 export interface CliContext {
-  readonly node: RepeaterNode;
-  readonly state: RepeaterState;
-  /** Send primitives (adverts, discover requests) and timers. */
-  readonly repeater: RepeaterContext;
+  readonly node: CliNode;
+  readonly state: CliState;
+  /** Node-specific CommonCLI callbacks. */
+  readonly callbacks: CliCallbacks;
+  /**
+   * The repeater's send primitives and timers (`discover.neighbors`). Undefined on a sensor, whose table has no
+   * command needing it.
+   */
+  readonly repeater: RepeaterContext | undefined;
   /** The command's sender timestamp; 0 = serial console (enables `serialOnly` commands). */
   readonly senderTimestamp: number;
   /** The admin client that sent it (undefined for the console / `rpt.cli()`). */
@@ -63,6 +124,13 @@ export interface CliContext {
   reboot(opts?: { clockReset?: boolean }): void;
   /** Returns `mock: not implemented: <command>` and emits a warning (DESIGN §5.3). */
   notImplemented(command: string): string;
+  /** The ordered command table to walk (default `CLI_COMMANDS`, the repeater's). */
+  readonly commands?: readonly CliCommand[];
+  /**
+   * The build's `handleCustomCommand` (fw: simple_sensor-SensorMesh.cpp:460-462; the sensor's deprecated
+   * `cliHandler`): asked before the table; a string is the reply ('' = none), undefined = not handled.
+   */
+  customCommand?(command: string): string | undefined;
 }
 
 /** Context of a per-test override: the command text and the built-in behaviour. */

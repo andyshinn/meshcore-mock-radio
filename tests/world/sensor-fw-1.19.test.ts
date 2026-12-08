@@ -591,7 +591,7 @@ describe('strictIoCommand: the io CLI command (fw-1.19: :583-606 vs fw: :499-517
     expect(sensor.cli('io s')).toBe('Err - bad params');
     expect(sensor.cli('io ')).toBe('Err - bad params');
     expect(sensor.gpio).toBe(0xa0);
-    expect(sensor.cli('iox')).toBe('mock: not implemented: iox'); // falls through to CommonCLI
+    expect(sensor.cli('iox')).toBe('Unknown command'); // falls through to CommonCLI (fw: helpers-CommonCLI.cpp:482)
   });
 
   it('fw-1.18 / fw-1.17: anything starting with "io" matches; an unparsable write stores 0 (uninitialised val)', () => {
@@ -655,7 +655,7 @@ describe('sensor password CLI via CommonCLI (fw: simple_sensor-SensorMesh.cpp:51
     expect(sensor.guestPassword).toBe('password');
     expect(sensor.cli('get guest.password')).toBe('> password');
     expect(sensor.cli('password password')).toBe('password now: password');
-    expect(sensor.cli('set ro.password reader')).toBe('mock: not implemented: set ro.password reader');
+    expect(sensor.cli('set ro.password reader')).toBe('unknown config: ro.password reader'); // fw: :695-698
     expect(sensor.roPassword).toBe('');
   });
 });

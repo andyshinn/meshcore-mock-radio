@@ -1,7 +1,7 @@
 /**
  * Shared CLI prefs helper.
  */
-import type { RepeaterState } from '../types.js';
+import type { CliState } from './types.js';
 
 /**
  * `CommonCLI::savePrefs()` (fw: helpers-CommonCLI.cpp:160-168): a manually configured node turns the local
@@ -9,6 +9,6 @@ import type { RepeaterState } from '../types.js';
  * (prefs are live state in the mock, so persisting is a no-op). Runs after every prefs-changing command, so the
  * fresh-install default `advert.interval` of 2 minutes reads back as 0 after the first `set …`, like firmware.
  */
-export function savePrefs(state: RepeaterState): void {
+export function savePrefs(state: Pick<CliState, 'prefs'>): void {
   if (state.prefs.advertInterval * 2 < 60) state.prefs.advertInterval = 0; // :163-165
 }
