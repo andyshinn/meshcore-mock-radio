@@ -43,7 +43,7 @@ describe.each(['in-process', 'tcp'] as const)('meshcore-ts session over %s', { t
 
     // command order as meshcore-ts drives it
     const cmds = radio.frames.filter((f) => f.dir === 'in').map((f) => f.type);
-    expect(cmds.slice(0, 3)).toEqual(['DEVICE_QUERY', 'APP_START', 'GET_CONTACTS']);
+    expect(cmds.slice(0, 4)).toEqual(['DEVICE_QUERY', 'APP_START', 'GET_AUTOADD_CONFIG', 'GET_CONTACTS']);
     expect(cmds.filter((t) => t === 'GET_CHANNEL')).toHaveLength(40);
     expect(cmds).toContain('GET_BATT_AND_STORAGE');
 
@@ -369,7 +369,7 @@ it('reconnect: the same session and transport re-run the handshake on the new in
     () => session.getSyncProgress().phase === 'done' && commandsOn('in-process-2').includes('GET_BATT_AND_STORAGE'),
   );
   const again = commandsOn('in-process-2');
-  expect(again.slice(0, 3)).toEqual(['DEVICE_QUERY', 'APP_START', 'GET_CONTACTS']);
+  expect(again.slice(0, 4)).toEqual(['DEVICE_QUERY', 'APP_START', 'GET_AUTOADD_CONFIG', 'GET_CONTACTS']);
   expect(again.filter((c) => c === 'GET_CHANNEL')).toHaveLength(40);
   expect(session.getTransportState()).toBe('connected');
   expect(e.world.warnings).toEqual([]);

@@ -2,3 +2,5 @@
 allowBuilds:
   esbuild: true
   '@serialport/bindings-cpp': false
+minimumReleaseAgeExclude:
+  - '@andyshinn/meshcore-ts@0.11.0'
