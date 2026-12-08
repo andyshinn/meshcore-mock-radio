@@ -150,6 +150,17 @@ describe('sensor CommonCLI (issue #23; fw: simple_sensor-SensorMesh.cpp:519, hel
     expect(sensor.cli('stats-core', { senderTimestamp: T0 })).toBe('Unknown command'); // remote: serialOnly
   });
 
+  it('clear stats keeps the counters (clearStats() {}, fw: SensorMesh.h:79); discover.neighbors is repeater-only', async () => {
+    const { w, sensor } = await loggedIn();
+    const before = sensor.cli('stats-packets');
+    expect(before).not.toBe('{"recv":0,"sent":0,"flood_tx":0,"direct_tx":0,"flood_rx":0,"direct_rx":0,"recv_errors":0}');
+    expect(sensor.cli('clear stats')).toBe('(OK - stats reset)');
+    expect(sensor.cli('stats-packets')).toBe(before);
+    // simple_sensor's handleCommand has no `discover.neighbors` branch: CommonCLI answers "Unknown command"
+    expect(sensor.cli('discover.neighbors')).toBe('Unknown command');
+    expect(w.warnings).toEqual([]);
+  });
+
   it('password commands keep working through the shared table; the node fields are views over the prefs', () => {
     const { sensor } = setup();
     expect(sensor.cli('password hunter2')).toBe('password now: hunter2');
