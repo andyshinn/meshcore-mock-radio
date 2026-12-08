@@ -120,6 +120,9 @@ describe('FrameLog', () => {
       '"[ObjectContaining {\\"a\\":\\"0x01\\"}]"',
     );
     expect(describeValue({ m: { asymmetricMatch: () => true } })).toBe('{"m":"[AsymmetricMatcher]"}');
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    expect(describeValue({ m: expect.objectContaining(circular) })).toBe('{"m":"[ObjectContaining]"}');
   });
 
   it('mark() records a since-marker after the newest frame', async () => {
@@ -253,6 +256,17 @@ describe('Expectations', () => {
     await clock.advance(999);
     expect(ex.pending).toBe(1);
     await clock.advance(1);
+    await assertion;
+    expect(ex.pending).toBe(0);
+  });
+
+  it('a timeout whose message cannot be rendered still rejects (never left pending)', async () => {
+    const { ex, clock } = setup();
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    const p = ex.waitForFrame('OK', { nested: circular } as never, { timeout: 10 });
+    const assertion = expect(p).rejects.toThrow(TypeError);
+    await clock.advance(10);
     await assertion;
     expect(ex.pending).toBe(0);
   });

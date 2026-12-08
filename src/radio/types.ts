@@ -243,19 +243,35 @@ export type ResponseType = Extract<FrameType, RespName>;
 /**
  * Recursive partial used for matching: Uint8Array fields compare byte-wise, plain objects recursively,
  * arrays element-wise with equal length, everything else with `Object.is`. Any field or element may instead be a
- * predicate on its value (`{ command: (c) => c.endsWith('|get name') }`) or a Vitest / Jest asymmetric matcher
- * (`expect.stringMatching(…)`, which is typed `any`).
+ * predicate on its value (`{ command: (c) => c.endsWith('|get name') }`) or an asymmetric matcher
+ * (`expect.stringMatching(…)`, anything with `asymmetricMatch`).
+ *
+ * A union of object types (e.g. the STATS variants) maps to one object over all of its keys, each field typed as the
+ * union of that field across the variants, with `undefined` where a variant lacks it: a field predicate runs on every
+ * entry of the type, so `{ lastSnr: (s) => … }` gets `number | undefined`.
  */
-export type DeepPartial<T> = T extends Uint8Array
-  ? Uint8Array
-  : T extends readonly (infer U)[]
-    ? readonly Matcher<U>[]
-    : T extends object
-      ? { [K in keyof T]?: Matcher<T[K]> }
-      : T;
+export type DeepPartial<T> =
+  | Exclude<T, object>
+  | (Extract<T, Uint8Array> extends never ? never : Uint8Array)
+  | (T extends readonly (infer U)[] ? readonly Matcher<U>[] : never)
+  | PartialObject<Exclude<Extract<T, object>, Uint8Array | readonly unknown[]>>;
 
-/** A partial to match, or a predicate. */
-export type Matcher<T> = DeepPartial<T> | ((value: T) => boolean);
+type KeysOfUnion<T> = T extends unknown ? keyof T : never;
+type FieldOfUnion<T, K extends PropertyKey> = T extends unknown ? (K extends keyof T ? T[K] : undefined) : never;
+type PartialObject<O> = [O] extends [never] ? never : { [K in KeysOfUnion<O>]?: Matcher<FieldOfUnion<O, K>> };
+
+/**
+ * A Vitest / Jest asymmetric matcher (`expect.stringMatching(…)`, `expect.any(…)`, `expect.objectContaining(…)`) or
+ * anything else with an `asymmetricMatch` method; `matchesPartial` lets it decide.
+ */
+export interface AsymmetricMatcherLike {
+  asymmetricMatch(other: unknown): boolean;
+  toString?(): string;
+  toAsymmetricMatcher?(): string;
+}
+
+/** A partial to match, a predicate, or an asymmetric matcher. */
+export type Matcher<T> = DeepPartial<T> | ((value: T) => boolean) | AsymmetricMatcherLike;
 
 export interface ExpectOptions {
   /** On the world clock. Default 5000 ms. Virtual clock: only elapses when someone advances it. */

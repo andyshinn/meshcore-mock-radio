@@ -194,7 +194,9 @@ All notable changes to this project are documented here. The format follows
 - Partials (`toHaveReceivedCommand`, `toHavePushed`, `toHaveResponded`, `toHaveSentOnAir`, `toHaveHeard`,
   `expectCommand`, `waitForPush` / `waitForFrame`, `faults.replyTo`) accept a predicate for any field or array
   element in the types too, e.g. `{ command: (c) => c.endsWith('|get tz.offset') }`; before, it matched at runtime
-  but failed to typecheck. Vitest / Jest asymmetric matchers (`expect.stringMatching(…)`, `expect.any(…)`, anything
+  but failed to typecheck. On a union frame (the STATS variants) a partial now spans every variant's fields, each
+  typed as the union across variants (`undefined` where a variant lacks it), so `{ statsType: (t) => … }` infers
+  and `{ lastSnr: (s) => … }` gets `number | undefined`, as at runtime. Vitest / Jest asymmetric matchers (`expect.stringMatching(…)`, `expect.any(…)`, anything
   with `asymmetricMatch`) now match at any depth; they used to be compared with `Object.is` and never matched.
   Failure messages print them as `[StringMatching /…/]` instead of `{"sample":{},"inverse":false}`
   ([#59](https://github.com/andyshinn/meshcore-mock-radio/issues/59)).

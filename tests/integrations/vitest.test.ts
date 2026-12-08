@@ -556,6 +556,9 @@ describe('matchers', () => {
     expect(world).toHaveSentOnAir('ADVERT');
     expect(alice).toHaveSentOnAir('ADVERT', { routeType: 'DIRECT', hops: 0 });
     expect(alice).toHaveSentOnAir('ADVERT', (e) => e.from === 'alice');
+    // Field matchers at depth: a Uint8Array field predicate, an empty array, asymmetric matchers.
+    expect(alice).toHaveSentOnAir('ADVERT', { raw: (b) => b.length > 0, path: [], from: expect.stringMatching(/^ali/) });
+    expect(alice).not.toHaveSentOnAir('ADVERT', { raw: (b) => b.length === 0 });
     expect(bob).not.toHaveSentOnAir('ADVERT');
     expect(radio).not.toHaveSentOnAir('ADVERT');
     expect(world).not.toHaveSentOnAir('TXT_MSG');
@@ -698,6 +701,13 @@ describe('matchers', () => {
       // @ts-expect-error a field predicate gets the field's type
       expect(radio).toHaveReceivedCommand('SEND_TXT_MSG', { attempt: (n: string) => n === '1' });
       expect(world).toHaveSentOnAir('TXT_MSG', { path: (p) => p.length === 0, routeType: (r) => r !== 'DIRECT' });
+      // A union frame (STATS variants): a shared field gets the union of its types, a variant-only one adds undefined.
+      expect(radio).toHaveResponded('STATS', { statsType: (t) => t === 1 });
+      expect(radio).toHaveResponded('STATS', { lastSnr: (s) => s !== undefined && s > 0 });
+      // @ts-expect-error `lastSnr` is undefined on the CORE / PACKETS variants
+      expect(radio).toHaveResponded('STATS', { lastSnr: (s) => s > 0 });
+      // A structural asymmetric matcher types like Vitest's.
+      expect(radio).toHaveReceivedCommand('RUN_CLI_COMMAND', { command: { asymmetricMatch: (v) => v === 'x' } });
       expect(radio).toHavePushed('LOGIN_SUCCESS', { permissions: 3 });
       // @ts-expect-error no such field on LOGIN_SUCCESS
       expect(radio).toHavePushed('LOGIN_SUCCESS', { nope: 3 });

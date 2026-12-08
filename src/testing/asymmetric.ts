@@ -2,13 +2,7 @@
  * Vitest / Jest asymmetric matchers (`expect.stringMatching(…)`, `expect.any(…)`, `expect.objectContaining(…)`) inside
  * `DeepPartial` partials: recognised by their `asymmetricMatch` method, so no runner import is needed.
  */
-
-/** Anything with an `asymmetricMatch` method. */
-export interface AsymmetricMatcherLike {
-  asymmetricMatch(other: unknown): boolean;
-  toString?(): string;
-  toAsymmetricMatcher?(): string;
-}
+import type { AsymmetricMatcherLike } from '../radio/types.js';
 
 export function isAsymmetricMatcher(v: unknown): v is AsymmetricMatcherLike {
   return v !== null && typeof v === 'object' && typeof (v as { asymmetricMatch?: unknown }).asymmetricMatch === 'function';
@@ -27,5 +21,11 @@ export function describeAsymmetricMatcher(m: AsymmetricMatcherLike, describe: (v
   const name = typeof str === 'string' && str !== '' && str !== '[object Object]' ? str : 'AsymmetricMatcher';
   if (!('sample' in m)) return name;
   const sample = (m as { sample: unknown }).sample;
-  return `${name} ${sample instanceof RegExp ? String(sample) : describe(sample)}`;
+  if (sample instanceof RegExp) return `${name} ${String(sample)}`;
+  try {
+    return `${name} ${describe(sample)}`;
+  } catch {
+    // A sample JSON cannot render (circular): the name alone, rather than throwing out of a failure message.
+    return name;
+  }
 }

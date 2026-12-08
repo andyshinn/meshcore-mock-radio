@@ -196,7 +196,12 @@ export class Expectations {
       };
       w.timer = this.scheduler.setTimeout(() => {
         this.remove(w);
-        reject(new ExpectationError(this.timeoutMessage(label, w, timeoutMs)));
+        try {
+          reject(new ExpectationError(this.timeoutMessage(label, w, timeoutMs)));
+        } catch (err) {
+          // The message could not be rendered (e.g. a circular partial): still settle, never leave it pending.
+          reject(err);
+        }
       }, timeoutMs);
       this.waiters.push(w);
     });
