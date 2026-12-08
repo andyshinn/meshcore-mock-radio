@@ -7,6 +7,7 @@
 import type { RepeaterProfile } from '../../profiles/types.js';
 import type { LppReading } from '../lpp.js';
 import { ReplyEchoGuard } from '../replyEchoGuard.js';
+import { type SensorSettings, sensorSettingsFromRecord } from '../sensorSettings.js';
 import { ClientAcl } from './acl.js';
 import { RegionMap } from './regions.js';
 import type {
@@ -139,7 +140,7 @@ export interface RepeaterStateInit {
   mcuTemperature?: number;
   noiseFloor?: number;
   telemetry?: readonly LppReading[];
-  sensorSettings?: Readonly<Record<string, string>>;
+  sensors?: SensorSettings;
 }
 
 /**
@@ -169,7 +170,7 @@ export function createRepeaterState(init: RepeaterStateInit): RepeaterState {
     discoverLimiter: new RateLimiter(4, 120), // fw: simple_repeater-MyMesh.cpp:868
     pendingDiscover: { tag: 0, until: 0 },
     telemetry: [...(init.telemetry ?? [])],
-    sensorSettings: new Map(Object.entries(init.sensorSettings ?? {})),
+    sensors: init.sensors ?? sensorSettingsFromRecord(),
     regionLoad: undefined,
     defaultScopeKey: undefined, // fw: simple_repeater-MyMesh.cpp:942 memset(default_scope.key, 0, …)
     replyEcho: new ReplyEchoGuard(),

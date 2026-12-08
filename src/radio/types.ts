@@ -10,6 +10,7 @@ import type { Command, CommandOf, CommandType, Frame, FrameType } from '../codec
 import type { CMD_ALIASES, CmdAlias, PushName, RespName } from '../constants/companion.js';
 import type { AdvertRecv, ChannelInput, InboundPacket, PathRecv, TraceRecv } from '../mesh/types.js';
 import type { ClientConnection, ReplyFault } from '../transports/types.js';
+import type { SensorSettings } from '../world/sensorSettings.js';
 import type { BaseNodeEvents, NodeOptions, NodeRef } from '../world/types.js';
 import type { RadioContext, RadioCoreContext } from './context.js';
 
@@ -84,11 +85,18 @@ export interface RadioOptions extends NodeOptions {
   limits?: Partial<RadioLimits>;
   battery?: Partial<BatteryInfo>;
   /**
-   * Settings the board's SensorManager exposes through GET/SET_CUSTOM_VAR(S), name → value. Only these names
+   * Settings the board's SensorManager exposes through GET/SET_CUSTOM_VAR(S), name → value: shorthand for a
+   * `sensors` hook where every name is readable and writable (`sensorSettingsFromRecord`). Only these names
    * can be set (the base SensorManager has none, so SET_CUSTOM_VAR replies ILLEGAL_ARG —
-   * fw: helpers-SensorManager.h:22-25, companion_radio-MyMesh.cpp:1867-1891). Default none.
+   * fw: helpers-SensorManager.h:22-25, companion_radio-MyMesh.cpp:1867-1891). Default none. Not with `sensors`.
    */
   customVars?: Record<string, string>;
+  /**
+   * The board's SensorManager (GET_CUSTOM_VARS lists `get()`, SET_CUSTOM_VAR calls `set()`), for settings that
+   * are write-only or reported differently than written — e.g. `gpsSensorSettings()`. Replaces `customVars`;
+   * mutable later as `radio.sensors`.
+   */
+  sensors?: SensorSettings;
 }
 
 // ---------------------------------------------------------------------------------------------

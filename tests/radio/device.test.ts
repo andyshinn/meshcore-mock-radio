@@ -19,6 +19,7 @@ import { RadioState } from '../../src/radio/state.js';
 import type { HandlerMap, RadioProfile } from '../../src/radio/types.js';
 import { concatBytes, fromHex, toHex } from '../../src/util/bytes.js';
 import { createPrng } from '../../src/util/prng.js';
+import { gpsSensorSettings, sensorSettingsFromRecord } from '../../src/world/sensorSettings.js';
 import { makeTestContext, type TestContextOptions, type TestHarness } from './helpers/context.js';
 
 const enc = new TextEncoder();
@@ -400,14 +401,51 @@ describe('auto-add, custom vars, pin', () => {
     expect(lastReplyBytes(h)).toBe('15');
     await send(h, concatBytes(Uint8Array.of(0x29), enc.encode('gps:1')));
     expect(h.replies.at(-1)).toEqual(err(ERR_CODE.ILLEGAL_ARG));
-    h.state.customVars.set('gps', '0');
-    h.state.customVars.set('gps_interval', '60');
+    h.state.sensors = sensorSettingsFromRecord({ gps: '0', gps_interval: '60' });
     await send(h, concatBytes(Uint8Array.of(0x29), enc.encode('gps:1')));
     expect(h.replies.at(-1)).toEqual(OK);
     await send(h, '28');
     expect(lastReplyBytes(h)).toBe(toHex(concatBytes(Uint8Array.of(0x15), enc.encode('gps:1,gps_interval:60'))));
     await send(h, concatBytes(Uint8Array.of(0x29), enc.encode('gps1')));
     expect(h.replies.at(-1)).toEqual(err(ERR_CODE.ILLEGAL_ARG)); // no ':' (fw: :1891)
+  });
+
+  it('custom vars: a GPS board lists only gps as 1/0; gps_interval is write-only (issue #21)', async () => {
+    // upstream src/helpers/sensors/EnvironmentSensorManager.cpp:702-744 @ companion-v1.18.0
+    const h = harness();
+    const gps = gpsSensorSettings();
+    h.state.sensors = gps;
+    const vars = async () => {
+      await send(h, '28');
+      return new TextDecoder().decode(fromHex(lastReplyBytes(h)).subarray(1));
+    };
+    expect(await vars()).toBe('gps:0');
+    await send(h, concatBytes(Uint8Array.of(0x29), enc.encode('gps_interval:900')));
+    expect(h.replies.at(-1)).toEqual(OK);
+    expect(gps.intervalSec).toBe(900);
+    expect(await vars()).toBe('gps:0'); // never lists gps_interval
+    await send(h, concatBytes(Uint8Array.of(0x29), enc.encode('gps:yes')));
+    expect(h.replies.at(-1)).toEqual(OK);
+    expect(await vars()).toBe('gps:1'); // any value but "0" starts it; reported as "1"
+    await send(h, concatBytes(Uint8Array.of(0x29), enc.encode('gps:0')));
+    expect(await vars()).toBe('gps:0');
+    await send(h, concatBytes(Uint8Array.of(0x29), enc.encode('gps_interval:0')));
+    expect(gps.intervalSec).toBe(1); // 0 → 1
+    await send(h, concatBytes(Uint8Array.of(0x29), enc.encode('gps_interval:-1')));
+    expect(gps.intervalSec).toBe(0xffff_ffff); // atoi → uint32_t
+    await send(h, concatBytes(Uint8Array.of(0x29), enc.encode('mode:eco')));
+    expect(h.replies.at(-1)).toEqual(err(ERR_CODE.ILLEGAL_ARG));
+  });
+
+  it('custom vars: a GPS board with no GPS detected lists nothing and refuses gps, but takes gps_interval', async () => {
+    const h = harness();
+    h.state.sensors = gpsSensorSettings({ detected: false });
+    await send(h, '28');
+    expect(lastReplyBytes(h)).toBe('15');
+    await send(h, concatBytes(Uint8Array.of(0x29), enc.encode('gps:1')));
+    expect(h.replies.at(-1)).toEqual(err(ERR_CODE.ILLEGAL_ARG));
+    await send(h, concatBytes(Uint8Array.of(0x29), enc.encode('gps_interval:30')));
+    expect(h.replies.at(-1)).toEqual(OK);
   });
 
   it('SET_DEVICE_PIN: 0 or 6 digits (fw: :1839-1852)', async () => {

@@ -19,6 +19,7 @@
  */
 import { createIdentityFromPrivateKey, exportPrivateKey, validatePrivateKey } from '../../../crypto/identity.js';
 import type { MeshStats } from '../../../mesh/types.js';
+import { sensorSettingByKey } from '../../sensorSettings.js';
 import { sendNodeDiscoverReq } from '../control.js';
 import { formatNeighborsReply, removeNeighbours } from '../neighbours.js';
 import {
@@ -495,7 +496,7 @@ const SET_COMMANDS: CliCommand[] = [
  * page starts after it.
  */
 function sensorList(c: string, ctx: CliContext): string {
-  const settings = [...ctx.state.sensorSettings];
+  const settings = ctx.state.sensors.get().map((e): [string, string] => [e.name, e.value]);
   const end = settings.length;
   const start = c.length > 11 ? fwAtoi(c.slice(12)) : 0;
   if (start >= end) return 'no custom var';
@@ -720,16 +721,14 @@ const REST_COMMANDS: CliCommand[] = [
     (_c, ctx) => `batt:${ctx.state.battMv & 0xffff} mV usb:n/a solar_chg:n/a ext:no charger:no`,
   ),
   entry('sensor get', 'helpers-CommonCLI.cpp:300-307', starts('sensor get '), (c, ctx) => {
-    const val = ctx.state.sensorSettings.get(c.slice(11));
+    const val = sensorSettingByKey(ctx.state.sensors, c.slice(11));
     return val !== undefined ? `> ${val}` : 'null';
   }),
   entry('sensor set', 'helpers-CommonCLI.cpp:308-318', starts('sensor set '), (c, ctx) => {
     const parts = parseTextParts(c.slice(11), 2, ' ');
     const key = parts.length > 0 ? (parts[0] as string) : '';
     const value = parts.length > 1 ? (parts[1] as string) : 'null';
-    if (!ctx.state.sensorSettings.has(key)) return "can't find custom var"; // setSettingValue → false
-    ctx.state.sensorSettings.set(key, value);
-    return 'ok';
+    return ctx.state.sensors.set(key, value) ? 'ok' : "can't find custom var"; // :313-317 setSettingValue
   }),
   entry('sensor list', 'helpers-CommonCLI.cpp:319-343', starts('sensor list'), sensorList),
   ...GPS_COMMANDS, // fw-1.19: helpers-CommonCLI.cpp:360-401; fw: helpers-CommonCLI.cpp:346-437 (after `region`)

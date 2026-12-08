@@ -19,6 +19,7 @@ import {
   type RadioPrefsTarget,
 } from '../../../src/world/repeater/cli/index.js';
 import { collectRepeaterStats } from '../../../src/world/repeater/requests.js';
+import { gpsSensorSettings, sensorSettingsFromRecord } from '../../../src/world/sensorSettings.js';
 import type { RepeaterOptions } from '../../../src/world/types.js';
 import { setupRepeater, TestClient } from './helpers.js';
 
@@ -452,6 +453,28 @@ describe('misc CommonCLI commands', () => {
       ],
       { sensorSettings: { gps: '0', mode: 'eco' } },
     );
+  });
+
+  it('sensor get / set / list on a GPS board: gps_interval is write-only, gps reads 1/0 (issue #21)', () => {
+    // upstream src/helpers/sensors/EnvironmentSensorManager.cpp:702-744 @ companion-v1.18.0
+    const gps = gpsSensorSettings();
+    const r = script(
+      [
+        ['sensor list', '1 vars\ngps=0'],
+        ['sensor set gps_interval 900', 'ok'],
+        ['sensor get gps_interval', 'null'], // getSettingByKey only sees the listed settings
+        ['sensor list', '1 vars\ngps=0'],
+        ['sensor set gps on', 'ok'],
+        ['sensor get gps', '> 1'],
+        ['sensor set mode eco', "can't find custom var"],
+      ],
+      { sensors: gps },
+    );
+    expect(gps.intervalSec).toBe(900);
+    expect(r.rpt.sensors).toBe(gps);
+    r.rpt.sensors = sensorSettingsFromRecord({ mode: 'eco' });
+    expect(r.cli('sensor list')).toBe('1 vars\nmode=eco');
+    expect(() => setupRepeater({ sensors: gps, sensorSettings: { gps: '0' } })).toThrow(TypeError);
   });
 
   it('powersaving and log (cli:439-474)', () => {

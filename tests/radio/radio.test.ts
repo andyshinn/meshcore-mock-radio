@@ -21,6 +21,7 @@ import { encodeClientSerialFrame } from '../../src/transports/tcp.js';
 import type { ClientConnection } from '../../src/transports/types.js';
 import { concatBytes, fromHex } from '../../src/util/bytes.js';
 import { createPrng } from '../../src/util/prng.js';
+import { gpsSensorSettings, sensorSettingsFromRecord } from '../../src/world/sensorSettings.js';
 import { StrictModeError, World } from '../../src/world/world.js';
 
 function makeWorld(opts: { strict?: boolean; profile?: RadioProfile } = {}): World {
@@ -124,7 +125,18 @@ describe('MockRadio construction', () => {
     expect(radio.state.channels[1]?.name).toBe('#test');
     expect(radio.state.limits.maxContacts).toBe(2);
     expect(radio.state.battery.mv).toBe(3700);
-    expect([...radio.state.customVars]).toEqual([['gps', '0']]);
+    expect(radio.sensors.get()).toEqual([{ name: 'gps', value: '0' }]);
+  });
+
+  it('sensors: a hook replaces customVars, is mutable as radio.sensors, and not both (issue #21)', () => {
+    const gps = gpsSensorSettings({ active: true });
+    const { radio } = setup({ sensors: gps });
+    expect(radio.sensors).toBe(gps);
+    expect(radio.state.sensors).toBe(gps);
+    const other = sensorSettingsFromRecord({ mode: 'eco' });
+    radio.sensors = other;
+    expect(radio.state.sensors).toBe(other);
+    expect(() => setup({ sensors: gps, customVars: { gps: '0' } })).toThrow(TypeError);
   });
 });
 

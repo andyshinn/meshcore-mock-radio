@@ -26,6 +26,7 @@ import type {
   RepeaterPrefs,
   RepeaterRequestEvent,
 } from './repeater/types.js';
+import type { SensorSettings } from './sensorSettings.js';
 
 export type { NodeId } from '../mesh/types.js';
 
@@ -477,8 +478,13 @@ export interface RepeaterOptions extends NodeOptions, RepeaterIdentityOptions {
   stats?: RepeaterStatsSeed;
   /** M3: extra LPP readings appended to telemetry (`sensors.querySensors`). */
   telemetry?: readonly LppReading[];
-  /** M3: SensorManager settings for `sensor get/set/list`. */
+  /**
+   * M3: SensorManager settings for `sensor get/set/list`, name → value: shorthand for a `sensors` hook where every
+   * name is readable and writable (`sensorSettingsFromRecord`). Not with `sensors`.
+   */
   sensorSettings?: Readonly<Record<string, string>>;
+  /** The board's SensorManager for `sensor get/set/list` (e.g. `gpsSensorSettings()`); mutable as `node.sensors`. */
+  sensors?: SensorSettings;
   /**
    * M3: CLI overrides installed at creation: key → reply text, null (no reply), `{ reply, delay }` (a late reply) or
    * a handler (see `RepeaterNode.onCli`).
