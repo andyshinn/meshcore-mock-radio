@@ -60,6 +60,7 @@ import type {
 import { listenWs } from '../transports/ws.js';
 import { bytesEqual, concatBytes } from '../util/bytes.js';
 import { BaseNode } from '../world/node.js';
+import { type SensorSettings, sensorSettingsFromRecord } from '../world/sensorSettings.js';
 import type { NodeKind, NodeRef, WorldPort } from '../world/types.js';
 import { estAirtimeMs } from './airtime.js';
 import type { RadioContext, RadioCoreContext, TransmitRoute } from './context.js';
@@ -116,6 +117,14 @@ interface PendingHear {
 
 function isZeroKey(key: Uint8Array | undefined): boolean {
   return key === undefined || key.every((b) => b === 0);
+}
+
+/** `RadioOptions.sensors`, or the default hook `customVars` builds (both → TypeError). */
+function radioSensors(opts: RadioOptions): SensorSettings {
+  if (opts.sensors !== undefined && opts.customVars !== undefined) {
+    throw new TypeError('MockRadio: pass customVars or sensors, not both');
+  }
+  return opts.sensors ?? sensorSettingsFromRecord(opts.customVars);
 }
 
 function peerDataName(payloadType: number): PeerDataType | undefined {
@@ -177,7 +186,7 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
       limits: opts.limits,
       battery: opts.battery,
       channels,
-      customVars: opts.customVars,
+      sensors: radioSensors(opts),
     });
     // First boot: `begin()` sanitises the stored prefs (fw: companion_radio-MyMesh.cpp:984-995). No contacts are
     // loaded yet, so bootstrapRTCfromContacts (fw: :1001) is a no-op here.
@@ -194,6 +203,18 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
   /** RadioLink.clock — the world clock. */
   get clock(): Clock {
     return this.world.clock;
+  }
+
+  /**
+   * The board's SensorManager settings behind GET/SET_CUSTOM_VAR(S) (`RadioOptions.sensors` / `customVars`).
+   * Replace it to model another board: `radio.sensors = gpsSensorSettings()`.
+   */
+  get sensors(): SensorSettings {
+    return this.state.sensors;
+  }
+
+  set sensors(hook: SensorSettings) {
+    this.state.sensors = hook;
   }
 
   /** True after `stop()`. */

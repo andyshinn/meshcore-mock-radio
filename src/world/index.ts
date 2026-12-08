@@ -31,6 +31,7 @@ export {
   SensorNode,
 } from './nodes/sensor.js';
 export * from './repeater/index.js';
+export * from './sensorSettings.js';
 export { ClockTimerScope } from './timers.js';
 export type * from './types.js';
 export { DEFAULT_ADVANCE_STEP_MS, StrictModeError, World, type WorldInit } from './world.js';

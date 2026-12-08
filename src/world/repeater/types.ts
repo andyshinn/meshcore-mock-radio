@@ -15,6 +15,7 @@ import type { LppReading } from '../lpp.js';
 import type { NodeRtc } from '../node.js';
 import type { RepeaterNode } from '../nodes/repeater.js';
 import type { ReplyEchoGuard } from '../replyEchoGuard.js';
+import type { SensorSettings } from '../sensorSettings.js';
 import type { NodeRef, TimerScope, WorldPort } from '../types.js';
 import type { ClientAcl } from './acl.js';
 import type { DeferredReplies } from './deferred.js';
@@ -261,8 +262,8 @@ export interface RepeaterState {
   pendingDiscover: { tag: number; until: number };
   /** Extra telemetry readings appended after the battery voltage (`sensors.querySensors`). */
   telemetry: LppReading[];
-  /** `sensor get/set/list` settings (SensorManager; fw: helpers-CommonCLI.cpp:353-397). */
-  readonly sensorSettings: Map<string, string>;
+  /** `sensor get/set/list` settings (SensorManager; fw: helpers-CommonCLI.cpp:300-343); `node.sensors`. */
+  sensors: SensorSettings;
   /** CLI `region load` in progress (fw: simple_repeater-MyMesh.cpp:1147-1152, :1199-1230). */
   regionLoad: { stack: (RegionEntry | undefined)[]; pending: RegionEntry[] } | undefined;
   /**

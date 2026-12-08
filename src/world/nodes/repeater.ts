@@ -51,6 +51,7 @@ import type {
   RepeaterPrefs,
   RepeaterState,
 } from '../repeater/types.js';
+import { type SensorSettings, sensorSettingsFromRecord } from '../sensorSettings.js';
 import type {
   AdvertOptions,
   NodeRef,
@@ -184,6 +185,14 @@ export function isLooped(packet: Packet, selfKey: Uint8Array, maxCounters: reado
 const HEARD_MEMORY = 256;
 
 /** Resolve a seed's key: a world node's public key, raw bytes, or 64 hex chars. */
+/** `RepeaterOptions.sensors`, or the default hook `sensorSettings` builds (both → TypeError). */
+function repeaterSensors(opts: RepeaterOptions): SensorSettings {
+  if (opts.sensors !== undefined && opts.sensorSettings !== undefined) {
+    throw new TypeError('RepeaterNode: pass sensorSettings or sensors, not both');
+  }
+  return opts.sensors ?? sensorSettingsFromRecord(opts.sensorSettings);
+}
+
 function seedKey(world: WorldPort, seed: { node?: NodeRef; publicKey?: Uint8Array | string }, where: string): Uint8Array {
   if (seed.node !== undefined) {
     const n = world.node(seed.node);
@@ -219,6 +228,15 @@ export class RepeaterNode extends BaseNode<RepeaterEvents, ClientInfo> {
   readonly cliHandlers = new Map<string, RepeaterCliHandler>();
   /** Override the login decision (see `RepeaterLoginHook`). */
   loginHook: RepeaterLoginHook | undefined;
+
+  /** The board's SensorManager settings behind `sensor get/set/list` (`RepeaterOptions.sensors` / `sensorSettings`). */
+  get sensors(): SensorSettings {
+    return this.state.sensors;
+  }
+
+  set sensors(hook: SensorSettings) {
+    this.state.sensors = hook;
+  }
   /** `rebootDelay` in ms. */
   readonly rebootDelayMs: number;
   /**
@@ -278,7 +296,7 @@ export class RepeaterNode extends BaseNode<RepeaterEvents, ClientInfo> {
       ...(opts.mcuTemperature !== undefined ? { mcuTemperature: opts.mcuTemperature } : {}),
       ...(opts.noiseFloor !== undefined ? { noiseFloor: opts.noiseFloor } : {}),
       ...(opts.telemetry !== undefined ? { telemetry: opts.telemetry } : {}),
-      ...(opts.sensorSettings !== undefined ? { sensorSettings: opts.sensorSettings } : {}),
+      sensors: repeaterSensors(opts),
     });
     this.syncedName = this.name;
     this.rebootDelayMs = parseDuration(opts.rebootDelay ?? REPEATER_DEFAULTS.rebootDelay);

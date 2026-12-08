@@ -149,6 +149,16 @@ All notable changes to this project are documented here. The format follows
   link that dropped reject rather than reach the new one. Throws when already connected
   ([#26](https://github.com/andyshinn/meshcore-mock-radio/issues/26)).
 - `radio.frameLog.since(mark?)`: the entries after a mark (the latest one by default), e.g. to check their order.
+- **A `sensors` hook for the board's SensorManager settings**
+  ([#21](https://github.com/andyshinn/meshcore-mock-radio/issues/21)). `SensorSettings` is
+  `{ get(): { name, value }[]; set(name, value): boolean }`: GET_CUSTOM_VARS (and a repeater's `sensor list` /
+  `sensor get`) report `get()`, SET_CUSTOM_VAR (and `sensor set`) call `set()`, `false` → ERR ILLEGAL_ARG / "can't
+  find custom var". Pass it as `world.radio({ sensors })` / `world.repeater({ sensors })` or replace it later with
+  `radio.sensors = …` / `repeater.sensors = …`. `customVars` (radio) and `sensorSettings` (repeater) stay as the
+  shorthand that builds the default hook (`sensorSettingsFromRecord`: every key readable and writable); passing
+  both a map and `sensors` throws. `gpsSensorSettings({ detected?, active?, intervalSec? })` models a GPS board's
+  EnvironmentSensorManager: only `gps` is listed, as `"1"` / `"0"` whatever was written, and `gps_interval` is
+  write-only (`atoi`, 0 → 1), so GET_CUSTOM_VARS no longer has to report it to make it settable.
 
 ### Changed
 
@@ -171,6 +181,9 @@ All notable changes to this project are documented here. The format follows
   `SensorSubscription.minDeltas` is the fixed 14-byte `min_deltas` buffer with a separate `minDeltasLen`: a shorter
   re-subscribe overwrites only its own bytes, and UNSUBSCRIBE clears just the length. Before,
   subscriptions were stored but never pushed.
+- `radio.state.customVars` (a `Map`) is replaced by `radio.state.sensors` (a `SensorSettings`), and the repeater's
+  `state.sensorSettings` `Map` by `state.sensors`; read them with `.get()` and write with `.set(name, value)`
+  ([#21](https://github.com/andyshinn/meshcore-mock-radio/issues/21)).
 - The remote `CompanionNode`'s peer search uses the profile's `maxSearchResults` (8 on fw-1.17) instead of 24.
 - **`clock: 'vitest'` fixtures start fake time at a fixed instant**
   ([#30](https://github.com/andyshinn/meshcore-mock-radio/issues/30)). When the fixture installs fake timers it

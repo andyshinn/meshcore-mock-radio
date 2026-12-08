@@ -353,7 +353,7 @@ contacts only, firmware `contacts[8..]`; `anonContacts` holds the 8 reserved slo
 NONE records from boot, which `contactTable` / `lookupContact` / `searchPeersByHash` scan first), `channels: ChannelEntry[]` (fixed size, empty name = free, 32-byte
 secret), `offlineQueue: Uint8Array[]`, `expectedAcks` (8, circular) + `nextAckIdx`, `advertPaths` (16),
 `pending {login,status,telemetry,discovery,req}`, `appTargetVer` (0 at boot), `sendScope`, `sendUnscoped`,
-`customVars`, `signData`, `errFlags`. The radio **identity** lives on the node (`ctx.identity`), the **RTC** on the
+`sensors` (the SensorManager settings hook), `signData`, `errFlags`. The radio **identity** lives on the node (`ctx.identity`), the **RTC** on the
 node (`ctx.rtc`), packet **stats** in the router (`ctx.mesh.stats`).
 
 Helpers with firmware semantics: `findContact(key, prefixLen)`, `removeContact`, `contactsFull`,

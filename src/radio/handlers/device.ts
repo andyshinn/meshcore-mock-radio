@@ -324,14 +324,13 @@ export const handlers: HandlerMap = {
 
   // fw: companion_radio-MyMesh.cpp:1853-1866 — the SensorManager's settings, in order
   GET_CUSTOM_VARS: (_cmd, ctx) => {
-    ctx.reply({ type: 'CUSTOM_VARS', vars: [...ctx.state.customVars].map(([name, value]) => ({ name, value })) });
+    ctx.reply({ type: 'CUSTOM_VARS', vars: ctx.state.sensors.get().map(({ name, value }) => ({ name, value })) });
   },
 
   // fw: companion_radio-MyMesh.cpp:1867-1892 — only settings the SensorManager knows can be set
   SET_CUSTOM_VAR: (cmd, ctx) => {
-    if (ctx.state.customVars.has(cmd.name)) {
-      ctx.state.customVars.set(cmd.name, cmd.value); // fw: :1873-1874 sensors.setSettingValue(sp, np) == true
-      ctx.ok();
+    if (ctx.state.sensors.set(cmd.name, cmd.value)) {
+      ctx.ok(); // fw: :1873-1874 sensors.setSettingValue(sp, np) == true
     } else {
       ctx.err(ERR_CODE.ILLEGAL_ARG); // fw: :1888 (base SensorManager::setSettingValue returns false, helpers-SensorManager.h:25)
     }

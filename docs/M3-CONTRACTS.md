@@ -90,9 +90,9 @@ Firmware authority: `simple_repeater-MyMesh.cpp` (abbreviated `rpt:` below), `he
 `RepeaterOptions extends NodeOptions, RepeaterIdentityOptions` — M2 fields (`password`, `guestPassword`,
 `disableForward`, `floodMax*`) plus `acl`, `owner`, `regions`, `defaultRegion`, `homeRegion`, `prefs`, `neighbours`,
 `rebootDelay` (default `'5s'`), `battMv` (4100), `mcuTemperature` (none = NaN), `noiseFloor` (-120), `stats`
-(GET_STATUS counter seeds, as `seedStats`), `telemetry` (extra LPP readings), `sensorSettings`, `cli` (overrides),
-and identity overrides `fwVersion`, `buildDate`, `fwLevel`, `loginResponse`, `maxClients`, `maxNeighbours`,
-`manufacturer` (default: `repeaterProfile(world.profile)`).
+(GET_STATUS counter seeds, as `seedStats`), `telemetry` (extra LPP readings), `sensorSettings` (or a `sensors` hook),
+`cli` (overrides), and identity overrides `fwVersion`, `buildDate`, `fwLevel`, `loginResponse`, `maxClients`,
+`maxNeighbours`, `manufacturer` (default: `repeaterProfile(world.profile)`).
 
 Precedence (implemented in the `RepeaterNode` constructor): firmware defaults (`defaultRepeaterPrefs`) < `prefs` <
 dedicated top-level options. `location` seeds `nodeLat/Lon`. `owner` translates `|` → `\n` (cli:577-584).
@@ -117,7 +117,7 @@ interface RepeaterState {
   readonly discoverLimiter: RateLimiter;       // (4, 120) rpt:868
   pendingDiscover: { tag: number; until: number };
   telemetry: LppReading[];
-  readonly sensorSettings: Map<string, string>;
+  sensors: SensorSettings;                     // SensorManager settings (src/world/sensorSettings.ts)
   regionLoad: { stack; pending } | undefined;
   defaultScopeKey: Uint8Array | undefined;     // cached `default_scope` (rpt.h:97); undefined = null scope
 }

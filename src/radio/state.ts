@@ -10,6 +10,7 @@ import { COMPANION_DEFAULTS, COMPANION_LIMITS, RESP } from '../constants/compani
 import { OUT_PATH_UNKNOWN, PUB_KEY_SIZE } from '../constants/packet.js';
 import type { ResolvedChannel } from '../mesh/types.js';
 import { bytesEqual, hasPrefix } from '../util/bytes.js';
+import { type SensorSettings, sensorSettingsFromRecord } from '../world/sensorSettings.js';
 import type {
   AdvertPathEntry,
   BatteryInfo,
@@ -48,8 +49,8 @@ export interface RadioStateInit {
   battery?: Partial<BatteryInfo>;
   /** Initial channel table from index 0. */
   channels?: readonly ResolvedChannel[];
-  /** SensorManager settings (GET/SET_CUSTOM_VAR); see `RadioOptions.customVars`. */
-  customVars?: Readonly<Record<string, string>>;
+  /** SensorManager settings (GET/SET_CUSTOM_VAR); see `RadioOptions.sensors`. Default none. */
+  sensors?: SensorSettings;
 }
 
 /**
@@ -158,8 +159,8 @@ export class RadioState {
   sendScope: Uint8Array | null = null;
   /** SET_FLOOD_SCOPE_KEY op 1 (fw: companion_radio-MyMesh.cpp:1986). */
   sendUnscoped = false;
-  /** GET/SET_CUSTOM_VAR store (insertion order = reply order). */
-  customVars = new Map<string, string>();
+  /** The board's SensorManager settings (GET/SET_CUSTOM_VAR); `radio.sensors`. */
+  sensors: SensorSettings;
   /** SIGN_START/DATA/FINISH buffer (fw: companion_radio-MyMesh.cpp:1781-1812); null = no session. */
   signData: Uint8Array | null = null;
   /** STATS core err_flags. */
@@ -189,7 +190,7 @@ export class RadioState {
     this.battery = { mv: 4100, storageUsedKb: 0, storageTotalKb: 1024, ...init.battery };
     this.channels = Array.from({ length: this.limits.maxGroupChannels }, (_, i) => emptyChannel(i));
     for (const [i, ch] of (init.channels ?? []).entries()) this.setChannel(i, ch);
-    for (const [k, v] of Object.entries(init.customVars ?? {})) this.customVars.set(k, v);
+    this.sensors = init.sensors ?? sensorSettingsFromRecord();
     this.expectedAcks = Array.from({ length: COMPANION_LIMITS.EXPECTED_ACK_TABLE_SIZE }, () => ({
       ack: 0,
       msgSent: 0,
