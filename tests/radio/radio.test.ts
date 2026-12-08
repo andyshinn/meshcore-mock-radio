@@ -76,6 +76,22 @@ describe('MockRadio construction', () => {
     expect(radio.state.appTargetVer).toBe(0);
   });
 
+  it('a later radio without an id defaults like other nodes: name slug, else radio-<n> (#20)', () => {
+    const world = makeWorld();
+    expect(world.radio({ name: 'Base' }).id).toBe('radio');
+    expect(world.radio({ name: 'Peer' }).id).toBe('peer');
+    expect(world.radio().id).toBe('radio-3');
+    expect(world.radio({ name: '!!!' }).id).toBe('radio-4');
+    expect(world.radio({ name: 'X', id: 'explicit' }).id).toBe('explicit');
+    expect(() => world.radio({ name: 'Peer' })).toThrow(/duplicate node id "peer"/);
+  });
+
+  it('a first radio with an explicit id does not leave the "radio" default to a later radio', () => {
+    const world = makeWorld();
+    world.radio({ id: 'base' });
+    expect(world.radio().id).toBe('radio-2');
+  });
+
   it('options: name, location, channels, prefs, limits, battery, custom vars', () => {
     const { radio } = setup({
       name: 'Base',
