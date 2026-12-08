@@ -559,6 +559,8 @@ describe('matchers', () => {
     // Field matchers at depth: a Uint8Array field predicate, an empty array, asymmetric matchers.
     expect(alice).toHaveSentOnAir('ADVERT', { raw: (b) => b.length > 0, path: [], from: expect.stringMatching(/^ali/) });
     expect(alice).not.toHaveSentOnAir('ADVERT', { raw: (b) => b.length === 0 });
+    expect(alice).toHaveSentOnAir('ADVERT', expect.objectContaining({ from: 'alice' }));
+    expect(alice).not.toHaveSentOnAir('ADVERT', { asymmetricMatch: (e) => (e as { from?: string }).from === 'bob' });
     expect(bob).not.toHaveSentOnAir('ADVERT');
     expect(radio).not.toHaveSentOnAir('ADVERT');
     expect(world).not.toHaveSentOnAir('TXT_MSG');

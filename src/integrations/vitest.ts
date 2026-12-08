@@ -33,6 +33,7 @@ import type { PayloadTypeName } from '../constants/packet.js';
 import type { RadioProfile } from '../profiles/types.js';
 import type { MockRadio } from '../radio/radio.js';
 import type {
+  AsymmetricMatcherLike,
   CommandName,
   CommandOfName,
   DeepPartial,
@@ -356,11 +357,11 @@ export interface MeshcoreMatchers<R = void> {
   toHaveResponded<K extends ResponseType>(type: K, match?: Matcher<FrameOf<K>>, opts?: LogMatcherOptions): R;
   toHaveSentOnAir(
     payloadType: PayloadTypeName | 'UNKNOWN',
-    match?: DeepPartial<OnAirEntry> | ((e: OnAirEntry) => boolean),
+    match?: DeepPartial<OnAirEntry> | ((e: OnAirEntry) => boolean) | AsymmetricMatcherLike,
   ): R;
   toHaveHeard(
     payloadType: PayloadTypeName | 'UNKNOWN',
-    match?: DeepPartial<OnAirEntry> | ((e: DeliveryEvent) => boolean),
+    match?: DeepPartial<OnAirEntry> | ((e: DeliveryEvent) => boolean) | AsymmetricMatcherLike,
   ): R;
 }
 
