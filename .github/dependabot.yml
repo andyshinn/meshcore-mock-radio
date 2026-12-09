@@ -1,0 +1,29 @@
+# Dependency updates (replaces renovate.json, whose app was never installed).
+version: 2
+updates:
+  - package-ecosystem: npm # covers pnpm (pnpm-lock.yaml)
+    directory: /
+    schedule:
+      interval: weekly
+    # pnpm 11+ refuses packages newer than minimumReleaseAge (default 1 day), so
+    # wait at least that long before opening a PR, or its lockfile fails CI.
+    cooldown:
+      default-days: 2
+    # Raise the package.json range when a release falls outside it: a 0.x caret
+    # stays inside the minor, so a new meshcore-ts minor is always out of range.
+    versioning-strategy: increase-if-necessary
+    groups:
+      # @andyshinn/meshcore-ts is left out of every group so a session change
+      # that breaks against the mock gets its own PR and CI run (issue #24).
+      dev-dependencies:
+        dependency-type: development
+        update-types: [minor, patch]
+        exclude-patterns: ["@andyshinn/meshcore-ts"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns: ["*"]
