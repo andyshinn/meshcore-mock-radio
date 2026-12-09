@@ -58,7 +58,7 @@ export interface MockGpsOptions {
   firstFixTimeout?: number;
   /**
    * `startOnce()` succeeds (`gps once`): like the NMEA provider it switches the receiver on (not the `gps_enabled`
-   * pref) and starts an acquisition (`active` true). false → "Error, gps once not supported". Default true.
+   * pref) and starts an acquisition (`active` while on, until `gps on|off` or a reboot restarts the receiver). false → "Error, gps once not supported". Default true.
    */
   once?: boolean;
   /** `getFixStats()`. Default all 0. */
@@ -129,6 +129,8 @@ export class MockGps {
   /** Clock ms of the last stored fix while not valid; undefined = never (or the fix is current). */
   private lastFixAt: number | undefined;
   private activeOverride: boolean | undefined;
+  /** A `gps once` acquisition is running (until the receiver is switched off or reset). */
+  private acquiringOnce = false;
   private readonly clock: Pick<Clock, 'now'>;
 
   constructor(clock: Pick<Clock, 'now'>, opts: Omit<MockGpsOptions, 'enabled' | 'period'> = {}) {
@@ -172,7 +174,7 @@ export class MockGps {
    * undefined to go back to the derived value.
    */
   get active(): boolean {
-    return this.activeOverride ?? (this.on && this.period === 0 && !this.hwOff());
+    return this.activeOverride ?? (this.on && (this.period === 0 || this.acquiringOnce) && !this.hwOff());
   }
 
   set active(v: boolean | undefined) {
@@ -229,9 +231,10 @@ export class MockGps {
     return this.hwEnabled === false;
   }
 
-  /** `setGpsOn(on)`. */
+  /** `setGpsOn(on)`: switching (or restarting at boot) the receiver ends a `gps once` acquisition. */
   setGpsOn(on: boolean): void {
     this.on = on;
+    this.acquiringOnce = false;
   }
 
   /** `syncTime()`. */
@@ -246,7 +249,7 @@ export class MockGps {
   startOnce(): boolean {
     if (!this.once) return false;
     this.on = true;
-    this.activeOverride = true;
+    this.acquiringOnce = true;
     this.onceCount++;
     return true;
   }

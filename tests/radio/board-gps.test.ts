@@ -147,9 +147,15 @@ describe('gps … over a MockGps (fw-1.19: helpers-CommonGpsPrefs.cpp:81-319)', 
     expect(reply(h, 'gps diag')).toBe('> req:0 en:1 sat:0 fix:0');
     expect(reply(h, 'gps once -s')).toBe('OK - gps already on');
     expect(gps.syncCount).toBe(1);
-    gps.update({ period: 60, active: false });
+    expect(reply(h, 'gps period 60')).toBe('OK'); // restarts the receiver: periodic, waiting
+    expect(gps.active).toBe(false);
     expect(reply(h, 'gps once')).toBe('OK - waking gps');
     expect(gps.active).toBe(true); // acquiring now
+    expect(reply(h, 'gps off')).toBe('OK');
+    expect(reply(h, 'gps diag')).toBe('> req:0 en:0 sat:0 fix:0'); // switching off ends the acquisition
+    expect(reply(h, 'gps once')).toBe('OK - turning on and acquiring');
+    gps.hwEnabled = false;
+    expect(gps.active).toBe(false);
     gps.hwEnabled = false;
     expect(reply(h, 'gps once')).toBe('Error, gps hw switch off');
     gps.update({ hwEnabled: true, once: false });
