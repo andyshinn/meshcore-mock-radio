@@ -232,6 +232,42 @@ describe('statusDupsSaturate (fw-1.19: simple_repeater-MyMesh.cpp:313-314)', () 
       expect([wire.nDirectDups, wire.nFloodDups]).toEqual([expected, expected]);
     }
   });
+
+  it('seedStats (issue #58): seeded dups + a live duplicate reach the client saturated (fw-1.19) or wrapped (fw-1.18)', async () => {
+    for (const [p, expected] of [
+      [FW119, [0xffff, 0xffff]],
+      [FW118, [70_001 & 0xffff, 0]], // 65_535 + 1 flood dup wraps the u16
+    ] as const) {
+      const h = setupRepeater({}, p);
+      const c = new TestClient(h);
+      h.rpt.grant(c.publicKey, 'admin');
+      expect(h.rpt.seedStats({ directDups: 70_000, floodDups: 65_535 })).toBe(h.rpt);
+      const tag = c.request([REQ_TYPE.KEEP_ALIVE, 0, 0, 0, 0]); // no reply (fw: :376)
+      c.request([REQ_TYPE.KEEP_ALIVE, 0, 0, 0, 0], {}, tag); // same bytes → a live direct dup on top of the seed
+      expect(h.rpt.meshStats.directDups).toBe(70_001);
+      const fl = c.request([REQ_TYPE.KEEP_ALIVE, 1, 0, 0, 0], { route: 'flood' });
+      c.request([REQ_TYPE.KEEP_ALIVE, 1, 0, 0, 0], { route: 'flood' }, fl); // a live flood dup
+      expect(h.rpt.meshStats.floodDups).toBe(65_536);
+      c.request([REQ_TYPE.GET_STATUS]);
+      await h.advance(1000);
+      const s = decodeRepeaterStats(body(c.reply()));
+      expect([s.nDirectDups, s.nFloodDups]).toEqual(expected);
+    }
+  });
+});
+
+describe('seedStats uint32 rollover (SimpleMeshTables `_direct_dups` is uint32_t)', () => {
+  it('fw-1.19: a counter seeded at 0xFFFFFFFF plus one live dup wraps to 0 before the 0xFFFF clamp', async () => {
+    const h = setupRepeater({ stats: { directDups: 0xffffffff, rawRecv: 0xffffffff } }, FW119);
+    const c = new TestClient(h);
+    h.rpt.grant(c.publicKey, 'admin');
+    expect(h.rpt.seedStats({ rawRecv: 2 }).meshStats.rawRecv).toBe(1); // the seed sum wraps too
+    const tag = c.request([REQ_TYPE.KEEP_ALIVE, 0, 0, 0, 0]);
+    c.request([REQ_TYPE.KEEP_ALIVE, 0, 0, 0, 0], {}, tag);
+    c.request([REQ_TYPE.GET_STATUS]);
+    await h.advance(1000);
+    expect(decodeRepeaterStats(body(c.reply()))).toMatchObject({ nDirectDups: 0, nPacketsRecv: 4 });
+  });
 });
 
 /** An admin client whose `ping` override counts runs. */

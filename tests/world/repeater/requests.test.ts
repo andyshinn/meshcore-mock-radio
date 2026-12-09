@@ -105,6 +105,51 @@ describe('GET_STATUS (RepeaterStats)', () => {
     expect(s.totalRxAirTimeSecs).toBe(0);
   });
 
+  it('seedStats / RepeaterOptions.stats (issue #58): counters add to live traffic; errFlags OR in; RAM-only', async () => {
+    const seed = { rawRecv: 1000, rawSent: 500, sentFlood: 3, sentDirect: 4, recvFlood: 5, recvDirect: 6, recvErrors: 7 };
+    const { h, c } = await clientWithRole('admin', { stats: { ...seed, floodDups: 8, errFlags: 0x100 } });
+    h.rpt.seedStats({ directDups: 9, errFlags: 0x002 });
+    c.request([REQ_TYPE.GET_STATUS]);
+    await h.advance(300);
+    expect(decodeRepeaterStats(body(c.reply(), REPEATER_STATS_SIZE))).toMatchObject({
+      nPacketsRecv: 1001, // + this request
+      nPacketsSent: 500,
+      nSentFlood: 3,
+      nSentDirect: 4,
+      nRecvFlood: 5,
+      nRecvDirect: 7, // + this request
+      nRecvErrors: 7,
+      nFloodDups: 8,
+      nDirectDups: 9,
+      errEvents: 0x102,
+    });
+    expect(h.rpt.cli('stats-packets')).toContain('"recv":1001,"sent":501'); // + the GET_STATUS reply
+    expect(h.rpt.cli('stats-core')).toContain('"errors":258');
+
+    expect(h.rpt.cli('clear stats')).toBe('(OK - stats reset)'); // fw: simple_repeater-MyMesh.cpp:1192-1196
+    expect(h.rpt.meshStats).toMatchObject({ rawRecv: 0, directDups: 0, floodDups: 0 });
+    expect(h.rpt.state.errFlags).toBe(0);
+
+    h.rpt.seedStats({ directDups: 5, errFlags: 1 });
+    h.rpt.reboot({ delay: 10 }); // counters live in RAM
+    expect(h.rpt.meshStats).toMatchObject({ directDups: 0, rawRecv: 0 });
+    expect(h.rpt.state.errFlags).toBe(0);
+  });
+
+  it('seedStats rejects unknown keys and out-of-range values without changing anything', () => {
+    const h = setupRepeater();
+    expect(() => h.rpt.seedStats({ rawRecv: 1, directDups: -1 })).toThrow(RangeError);
+    expect(() => h.rpt.seedStats({ rawRecv: 1, floodDups: 1.5 })).toThrow(RangeError);
+    expect(() => h.rpt.seedStats({ errFlags: 0x10000 })).toThrow(RangeError);
+    expect(() => h.rpt.seedStats({ rawRecv: 1, lastSnr: 4 } as never)).toThrow(TypeError);
+    expect(() => h.rpt.seedStats({ rawRecv: 0x1_0000_0000 })).toThrow(RangeError); // uint32_t counters
+    expect(() => h.rpt.seedStats(Object.create({ rawRecv: -1 }))).toThrow(RangeError); // inherited keys are read too
+    expect(h.rpt.meshStats).toMatchObject({ rawRecv: 0, directDups: 0, floodDups: 0 });
+    // a bad construction-time seed throws before the node registers, so the id stays free
+    expect(() => h.world.repeater({ id: 'hill', stats: { recvFlood: -2 } })).toThrow(RangeError);
+    expect(h.world.repeater({ id: 'hill', stats: { recvFlood: 2 } }).meshStats.recvFlood).toBe(2);
+  });
+
   it('flooded request → PATH return (RESPONSE extra); a known out-path → direct (fw: :683-698)', async () => {
     const { h, c } = await clientWithRole('admin');
     c.request([REQ_TYPE.GET_STATUS], { route: 'flood', path: [0x31, 0x32] });

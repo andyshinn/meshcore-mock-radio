@@ -129,8 +129,9 @@ export function collectRepeaterStats(ctx: RepeaterContext): RepeaterStats {
     errEvents: state.errFlags, // fw: :230
     lastSnrX4: Math.trunc(stats.lastSnr * 4), // fw: :231
     // fw-1.19: :313-314 saturate at 0xFFFF (profile `statusDupsSaturate`); fw: :232-233 the u16 field wraps
-    nDirectDups: state.profile.statusDupsSaturate === false ? stats.directDups : Math.min(stats.directDups, 0xffff),
-    nFloodDups: state.profile.statusDupsSaturate === false ? stats.floodDups : Math.min(stats.floodDups, 0xffff),
+    // (the uint32 counter wraps first: SimpleMeshTables `_direct_dups` / `_flood_dups` are uint32_t)
+    nDirectDups: state.profile.statusDupsSaturate === false ? stats.directDups : Math.min(u32(stats.directDups), 0xffff),
+    nFloodDups: state.profile.statusDupsSaturate === false ? stats.floodDups : Math.min(u32(stats.floodDups), 0xffff),
     totalRxAirTimeSecs: Math.floor(state.rxAirMs / 1000), // fw: :234
     nRecvErrors: stats.recvErrors, // fw: :235
   };
