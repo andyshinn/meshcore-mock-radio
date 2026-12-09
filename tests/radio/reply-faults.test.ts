@@ -237,6 +237,28 @@ describe('faults.replyTo (#25)', () => {
     expect(faulted).toEqual(['END_OF_CONTACTS', 'CONTACT', 'CONTACT']);
   });
 
+  it('frames: editing a logged fault does not change how the rest of the reply is faulted', async () => {
+    const { world, radio, a } = rig();
+    radio.knows(world.companion({ name: 'Alice' }));
+    radio.on('frame', (e) => {
+      if (e.fault !== undefined) delete (e.fault as { frames?: unknown }).frames;
+    });
+    a.t.faults.replyTo('GET_CONTACTS', { drop: true, frames: ['CONTACTS_START'] });
+    await a.send({ type: 'GET_CONTACTS' });
+    expect(types(a.frames)).toEqual(['CONTACT', 'END_OF_CONTACTS']);
+  });
+
+  it('frames: each name is read once, so the stored filter is the validated one', async () => {
+    const { world, radio, a } = rig();
+    radio.knows(world.companion({ name: 'Alice' }));
+    let reads = 0;
+    const frames = ['CONTACTS_START'];
+    Object.defineProperty(frames, 0, { get: () => (reads++ === 0 ? 'CONTACTS_START' : 'MSG_WAITING') });
+    a.t.faults.replyTo('GET_CONTACTS', { drop: true, frames: frames as never });
+    await a.send({ type: 'GET_CONTACTS' });
+    expect(types(a.frames)).toEqual(['CONTACT', 'END_OF_CONTACTS']);
+  });
+
   it('frames: a reply with no frame of the listed types is not faulted, and the fault is still used up', async () => {
     const { a } = rig();
     a.t.faults.replyTo('SEND_CHANNEL_TXT_MSG', { drop: true, frames: ['ERR'] });

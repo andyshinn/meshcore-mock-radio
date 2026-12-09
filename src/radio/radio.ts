@@ -44,7 +44,7 @@ import type { PathHashSize } from '../packet/path.js';
 import { currentBytes } from '../packet/text.js';
 import { Expectations } from '../testing/expect.js';
 import { FrameLog } from '../testing/frameLog.js';
-import { replyFaultCovers } from '../transports/faults.js';
+import { replyFaultCovers, snapshotFault } from '../transports/faults.js';
 import { connectInProcess, type InProcessTransport } from '../transports/inProcess.js';
 import { listenTcp } from '../transports/tcp.js';
 import type {
@@ -813,7 +813,8 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
       frame: decoded,
       bytes,
       conns: open.map((c) => c.id),
-      ...(rf !== undefined ? { fault: rf.fault } : {}),
+      // a snapshot, so a log listener that edits the entry cannot change how the rest of the reply is faulted
+      ...(rf !== undefined ? { fault: snapshotFault(rf.fault) } : {}),
       ...(dropped.length > 0 ? { dropped } : {}),
       ...(cut.length > 0 ? { cut } : {}),
     });

@@ -36,12 +36,14 @@ function checkFrames(frames: unknown): readonly RespName[] | undefined {
   if (!Array.isArray(frames) || frames.length === 0) {
     throw new TypeError('faults.replyTo: frames must be a non-empty array of response frame names');
   }
-  for (const f of frames) {
+  const names = new Set<RespName>();
+  for (const f of frames as unknown[]) {
     if (typeof f !== 'string' || !Object.hasOwn(RESP, f)) {
       throw new TypeError(`faults.replyTo: ${JSON.stringify(f)} is not a response frame`);
     }
+    names.add(f as RespName); // the value validated is the value stored (each element is read once)
   }
-  return [...new Set(frames as RespName[])];
+  return [...names];
 }
 
 /** Validate and copy a `replyTo` fault (an invalid duration throws now rather than when the reply is written). */
@@ -55,6 +57,11 @@ function checkReplyFault(fault: ReplyFault): ReplyFault {
   } else throw new TypeError(FAULT_SHAPE);
   const frames = checkFrames(fault.frames);
   return frames === undefined ? base : { ...base, frames };
+}
+
+/** A copy of a `replyTo` fault (and its `frames`) for a frame log entry. */
+export function snapshotFault(fault: ReplyFault): ReplyFault {
+  return fault.frames === undefined ? { ...fault } : { ...fault, frames: [...fault.frames] };
 }
 
 /** True when a `replyTo` fault applies to a response frame of `type` (no `frames` = every response frame). */
