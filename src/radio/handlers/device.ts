@@ -381,11 +381,12 @@ export const handlers: HandlerMap = {
   },
 
   // fw: companion_radio-MyMesh.cpp:1965-1977
-  // Deviation: firmware disables the serial interface before formatting (BLE/WiFi clients drop before the OK);
-  // over USB serial the OK still goes out. The mock sends OK, then reboots with factory defaults.
+  // Firmware disables the serial interface before formatting (fw: :1966-1969), so the OK it writes afterwards
+  // (fw: :1972) never reaches a BLE/WiFi client: the connection just drops. The mock's transports stand in for
+  // those, so no OK is sent (only a USB/UART client, whose ArduinoSerialInterface still writes after `disable()`,
+  // would see it). The ERR FILE_IO_ERROR branch (fw: :1976) is not modelled: the mock's format never fails.
   FACTORY_RESET: (_cmd, ctx) => {
     factoryDefaults(ctx);
-    ctx.ok(); // fw: :1972
     ctx.reboot('factory-reset'); // fw: :1974 board.reboot()
   },
 

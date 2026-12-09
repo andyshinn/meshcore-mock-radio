@@ -17,6 +17,7 @@ import { FW_1_18_PROFILE, withoutCommands } from '../../src/radio/profile.js';
 import type { MockRadio } from '../../src/radio/radio.js';
 import { RadioState } from '../../src/radio/state.js';
 import type { RadioOptions, RadioProfile } from '../../src/radio/types.js';
+import { encodeClientSerialFrame } from '../../src/transports/tcp.js';
 import type { ClientConnection } from '../../src/transports/types.js';
 import { concatBytes, fromHex } from '../../src/util/bytes.js';
 import { createPrng } from '../../src/util/prng.js';
@@ -387,11 +388,12 @@ describe('connections and reboot', () => {
     expect(radio.state.offlineQueue).toHaveLength(1);
   });
 
-  it('FACTORY_RESET: OK then reboot with a new identity and name', async () => {
+  it('FACTORY_RESET: no OK, the connection drops and the radio reboots with a new identity and name (fw: :1966-1974)', async () => {
     const { radio, conn, send } = setup({ name: 'Base' });
     const old = radio.publicKey;
     await send({ type: 'FACTORY_RESET' });
-    expect(conn.frames).toEqual([{ type: 'OK' }]);
+    expect(conn.frames).toEqual([]);
+    expect(radio.frames.filter((e) => e.dir === 'out')).toEqual([]); // nothing in the frame log for a transport to flush
     expect(conn.closed).toBe('factory-reset');
     expect(radio.publicKey).not.toEqual(old);
     expect(radio.name).toBe(radio.state.prefs.nodeName);
@@ -809,6 +811,26 @@ describe('transports', () => {
     expect(firstDone).toBe(true); // closing a TCP listener needs I/O turns; an early return would beat it
     await Promise.all([first, second]);
     sock.destroy();
+  });
+
+  it('tcp: FACTORY_RESET closes the socket with nothing on the wire; disconnect fires before reboot (fw: :1966-1974)', async () => {
+    const world = makeWorld();
+    const radio = world.radio();
+    const events: string[] = [];
+    radio.on('disconnect', (_c, reason) => events.push(`disconnect:${reason}`));
+    radio.on('reboot', (reason) => events.push(`reboot:${reason}`));
+    const h = await radio.listen({ tcp: 0 });
+    const sock = net.connect(h.tcp?.port as number, '127.0.0.1');
+    const got: number[] = [];
+    sock.on('data', (d: Uint8Array) => got.push(...d));
+    sock.on('error', () => {});
+    await new Promise((r) => sock.once('connect', r));
+    const closed = new Promise((r) => sock.once('close', r));
+    sock.write(encodeClientSerialFrame(encodeCommand({ type: 'FACTORY_RESET' })));
+    await closed;
+    expect(got).toEqual([]);
+    expect(events).toEqual(['disconnect:factory-reset', 'reboot:factory-reset']);
+    await radio.stop();
   });
 
   it('tcp: listen and close through the handle', async () => {
