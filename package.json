@@ -84,17 +84,17 @@
   },
   "devDependencies": {
     "@andyshinn/meshcore-ts": "^0.11.0",
-    "@biomejs/biome": "2.5.12",
+    "@biomejs/biome": "2.6.10",
     "@liamcottle/meshcore.js": "^1.15.1",
     "@michaelhart/meshcore-decoder": "^0.3.0",
     "@playwright/test": "^1.65.1",
     "@types/node": "25.9.3",
     "@types/ws": "^8.18.2",
-    "@vitest/coverage-v8": "5.0.0",
+    "@vitest/coverage-v8": "5.1.2",
     "ajv": "^8.20.0",
     "tsx": "^4.23.13",
     "typescript": "7.0.2",
     "vite": "^8.4.0",
-    "vitest": "5.0.0"
+    "vitest": "5.1.2"
   }
 }
