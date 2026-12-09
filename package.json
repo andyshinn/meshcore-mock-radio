@@ -88,7 +88,7 @@
     "@liamcottle/meshcore.js": "^1.15.1",
     "@michaelhart/meshcore-decoder": "^0.3.0",
     "@playwright/test": "^1.65.1",
-    "@types/node": "25.9.3",
+    "@types/node": "26.6.11",
     "@types/ws": "^8.18.2",
     "@vitest/coverage-v8": "5.0.0",
     "ajv": "^8.20.0",
