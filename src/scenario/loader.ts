@@ -147,6 +147,8 @@ export function createWorldFromScenario(file: ScenarioFile, opts: CreateFromScen
       location: r.location,
       rtc: r.rtc,
       customVars: r.customVars,
+      board: r.board,
+      gps: r.gps,
     });
     const radio: MockRadio = world.radio(radioOpts);
     const nodes: Record<NodeId, BaseNode> = { [radio.id]: radio as unknown as BaseNode };

@@ -111,14 +111,15 @@ export interface CompanionFeatures {
    */
   readonly cliBleName: boolean;
   /**
-   * Companion CLI `get adc.multiplier`, `set adc.multiplier <v>` (fw-1.19: companion_radio-MyMesh.cpp:2231-2256); the
-   * mock's board has no adjustable ADC (`MainBoard::setAdcMultiplier` → false, fw-1.19: MeshCore.h:49-50). fw-1.18:
-   * false — "Unknown command".
+   * Companion CLI `get adc.multiplier`, `set adc.multiplier <v>` (fw-1.19: companion_radio-MyMesh.cpp:2231-2256); by
+   * default the mock's board has no adjustable ADC (`MainBoard::setAdcMultiplier` → false, fw-1.19: MeshCore.h:49-50),
+   * `RadioOptions.board.adcMultiplier` gives it one. fw-1.18: false — "Unknown command".
    */
   readonly cliAdcMultiplier: boolean;
   /**
    * Companion CLI `gps …` family from CommonGpsPrefs (fw-1.19: companion_radio-MyMesh.cpp:2085-2088,
-   * helpers-CommonGpsPrefs.cpp:81-319), answered as a build without a location provider. fw-1.18: false —
+   * helpers-CommonGpsPrefs.cpp:81-319), over the board's GPS (`RadioOptions.gps`; by default none: "Error, gps
+   * provider not found"). fw-1.18: false —
    * "Unknown command" (fw: companion_radio-MyMesh.cpp:2089-2098 goes from radio prefs to the board hook).
    */
   readonly cliGpsCommands: boolean;

@@ -63,12 +63,14 @@ import { BaseNode } from '../world/node.js';
 import { type SensorSettings, sensorSettingsFromRecord } from '../world/sensorSettings.js';
 import type { NodeKind, NodeRef, WorldPort } from '../world/types.js';
 import { estAirtimeMs } from './airtime.js';
+import { applyBootPrefs, type CompanionCliPrefs, companionCliPrefs } from './cli.js';
 import type { RadioContext, RadioCoreContext, TransmitRoute } from './context.js';
 import { dispatchCommand, HANDLERS, isStrictModeError } from './dispatcher.js';
+import { MockGps, type MockGpsOptions } from './gps.js';
 import { companionFeatures } from './profile.js';
 import { receivers } from './receive/index.js';
 import { isEmptyContactSlot, lookupContact, nodeNameBytes, removeContactEntry } from './receive/shared.js';
-import { defaultRadioPrefs, RadioState, sanitisePrefs } from './state.js';
+import { defaultRadioPrefs, type RadioBoard, RadioState, resolveRadioBoard, sanitisePrefs } from './state.js';
 import type {
   AdvertOutcome,
   AdvertRecvOptions,
@@ -127,6 +129,20 @@ function radioSensors(opts: RadioOptions): SensorSettings {
   return opts.sensors ?? sensorSettingsFromRecord(opts.customVars);
 }
 
+interface BuiltGps {
+  gps: MockGps;
+  enabled: boolean | undefined;
+  period: number | undefined;
+}
+
+/** A `MockGps` from `RadioOptions.gps` plus its boot-time prefs; throws on bad values. */
+function buildGps(clock: Clock, opts: true | MockGpsOptions): BuiltGps {
+  const { enabled, period, ...readings } = opts === true ? {} : opts;
+  if (period !== undefined && (!Number.isInteger(period) || period < 0 || period > 0xffffffff))
+    throw new RangeError(`MockRadio: gps.period must be a uint32, got ${period}`);
+  return { gps: new MockGps(clock, readings), enabled, period };
+}
+
 function peerDataName(payloadType: number): PeerDataType | undefined {
   if (payloadType === PAYLOAD_TYPE.TXT_MSG) return 'TXT_MSG';
   if (payloadType === PAYLOAD_TYPE.REQ) return 'REQ';
@@ -172,6 +188,8 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
     // Resolved before `super()` registers the node, so a bad channel throws without taking the id.
     // fw: companion_radio-MyMesh.cpp:1002 addChannel("Public", PUBLIC_GROUP_PSK)
     const channels = (opts.channels ?? ['Public']).map((c) => resolveChannel(c));
+    const board = resolveRadioBoard(opts.board);
+    const gps = opts.gps ? buildGps(world.clock, opts.gps) : undefined;
     super(world, 'radio', { ...opts, id }, { name: (identity) => defaultRadioPrefs(identity.publicKey).nodeName });
     const prefs = {
       ...defaultRadioPrefs(this.publicKey),
@@ -187,10 +205,13 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
       battery: opts.battery,
       channels,
       sensors: radioSensors(opts),
+      board,
     });
+    if (gps) this.installGps(gps);
     // First boot: `begin()` sanitises the stored prefs (fw: companion_radio-MyMesh.cpp:984-995). No contacts are
     // loaded yet, so bootstrapRTCfromContacts (fw: :1001) is a no-op here.
     sanitisePrefs(this.state.prefs, world.profile.maxTxPowerDbm);
+    applyBootPrefs({ state: this.state, profile: world.profile }); // adc_multiplier, GPS prefs (fw-1.19)
     this.state.bootedAt = world.clock.now();
     this.frameLog = new FrameLog(world.clock);
     this.frames = this.frameLog.entries;
@@ -215,6 +236,54 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
 
   set sensors(hook: SensorSettings) {
     this.state.sensors = hook;
+  }
+
+  /**
+   * The board's build options (`RadioOptions.board`): `buzzer` (PIN_BUZZER `get/set buzzer`) and `adcMultiplier`
+   * (the default of an adjustable battery ADC, undefined = not adjustable). Mutable mid-test.
+   */
+  get board(): RadioBoard {
+    return this.state.board;
+  }
+
+  /**
+   * The board's GPS (`RadioOptions.gps`), undefined = none. Its fields are live: `radio.gps.fix = true`,
+   * `radio.gps.update({ sats: 7, lat, lon })`; the fw-1.19 companion CLI's `gps …` commands read and drive it.
+   */
+  get gps(): MockGps | undefined {
+    return this.state.gps;
+  }
+
+  /**
+   * Put a GPS on the board (`true` or its readings, like `RadioOptions.gps`) or take it off (`false`), as a different
+   * board build would. Its on/off, period and first-fix timeout come from the stored prefs, as at boot; `enabled` /
+   * `period` here set those prefs first. Returns the new GPS.
+   */
+  setGps(opts: boolean | MockGpsOptions): MockGps | undefined {
+    if (opts === false) {
+      this.state.gps = undefined;
+      return undefined;
+    }
+    const gps = this.installGps(buildGps(this.world.clock, opts));
+    applyBootPrefs({ state: this.state, profile: this.world.profile });
+    return gps;
+  }
+
+  private installGps({ gps, enabled, period }: BuiltGps): MockGps {
+    const x = companionCliPrefs(this.state);
+    if (enabled !== undefined) x.gpsEnabled = enabled;
+    if (period !== undefined) x.gpsPeriod = period;
+    this.state.gps = gps;
+    return gps;
+  }
+
+  /**
+   * The companion CLI's NodePrefs fields that `prefs` does not model (`tz.offset`, `ble.name`, radio tuning, fw-1.19
+   * `buzzer_quiet`, `adc_multiplier`, the gps prefs), as a live object: read it to assert what the CLI stored, or
+   * write it to seed a value (applied to the board at the next boot).
+   */
+  get cliPrefs(): CompanionCliPrefs {
+    return companionCliPrefs(this.state);
   }
 
   /** True after `stop()`. */
@@ -832,6 +901,7 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
     for (const c of [...this.conns]) this.dropConnection(c, reason);
     this.state.resetVolatile(this.world.clock.now());
     sanitisePrefs(this.state.prefs, this.world.profile.maxTxPowerDbm); // fw: :984-995
+    applyBootPrefs({ state: this.state, profile: this.world.profile }); // fw-1.19: :983-984, companion_radio-main.cpp:321
     this.rtc.resetUnique(); // fw: MeshCore.h:99-101
     const bootRtc = this.state.bootstrapRtcSecs(); // fw: :1001 bootstrapRTCfromContacts()
     if (bootRtc !== undefined) this.rtc.set(bootRtc);

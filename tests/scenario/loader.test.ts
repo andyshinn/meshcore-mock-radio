@@ -141,6 +141,18 @@ describe('loadScenario', () => {
 });
 
 describe('createWorldFromScenario', () => {
+  it('radio board and gps options reach the radio (#74)', () => {
+    const file = parseScenario(
+      'radio:\n  board: { buzzer: true, adcMultiplier: 1.5 }\n  gps: { enabled: true, fix: true, sats: 6, lat: 1, lon: 2 }\nsteps: []\n',
+    );
+    const sw = build(file);
+    expect(sw.radio.board).toEqual({ buzzer: true, adcMultiplier: 1.5 });
+    expect(sw.radio.gps).toMatchObject({ on: true, fix: true, sats: 6, lat: 1, lon: 2 });
+    expect(build({ radio: { id: 'r2', gps: true } }).radio.gps?.on).toBe(false);
+    expect(() => parseScenario('radio:\n  gps: { sats: 1.5 }\n')).toThrow(ScenarioValidationError);
+    expect(() => parseScenario('radio:\n  board: { beep: true }\n')).toThrow(ScenarioValidationError);
+  });
+
   it('builds the world, radio, nodes, links, knows, offline nodes and CLI overrides (steps not run)', () => {
     const sw = build({
       seed: 9,

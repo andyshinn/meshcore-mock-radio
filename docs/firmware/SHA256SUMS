@@ -89,6 +89,7 @@ e97474ca8141f52b0a3717ddc1a5f6bbeecdfbc9703559c3f4162bfee0ed0b61  v1.19.0/helper
 33ce7cf0a5dfbe273d8fad6d130076fec9a786ead891e7f795355ae62c56cd8e  v1.19.0/helpers-StatsFormatHelper.h
 5966d1a3bde8521f45db59b45b24cbbf20e64aa0db7253777d6c0df3907c2cb6  v1.19.0/helpers-TxtDataHelpers.h
 3ee974d44a26b4f8bccc4efeb39ae22a66ed534f965054264992857c0340b3ad  v1.19.0/helpers-UTF8Helpers.h
+995d72954b304b98b9a1cb78add2fc9801f8263a63e9abdd31acc4b4528c2317  v1.19.0/helpers-sensors-LocationProvider.h
 197247cf0138ee8d6a6cecae153a786fd3d954d25bf18728d948a045de313e27  v1.19.0/helpers-sensors-LPPDataHelpers.h
 885157d0d3a635e405669f621a2c6ee24d48d8ee2b39f097f9a642681fe164a4  v1.19.0/lib-ed25519-key_exchange.c
 9639f460c01191b738a4e3e206c5ee6bd232591b68f920ba3b097de7b80bbf77  v1.19.0/lib-ed25519-keypair.c

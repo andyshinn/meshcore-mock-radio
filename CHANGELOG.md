@@ -15,6 +15,22 @@ All notable changes to this project are documented here. The format follows
   the function: bytes 0x01-0x1F before the NUL are rejected except TAB / LF / CR (DEL 0x7F passes), a NUL ends the
   text, the byte right after the NUL may be an extended attempt byte (≥ 4, ≠ 0xFF), and any other non-zero padding is
   rejected.
+- **Companion board options for the fw-1.19 companion CLI**
+  ([#74](https://github.com/andyshinn/meshcore-mock-radio/issues/74)). `world.radio({ board: { buzzer, adcMultiplier } })`
+  turns on PIN_BUZZER `get/set buzzer` (`> on|off`, `OK`, `Error: state must be on or off`) and an adjustable battery
+  ADC: `set adc.multiplier` stores the value (`OK - multiplier set to %.3f`, `OK - using default board multiplier` for
+  0) and `get adc.multiplier` reports the multiplier in use (`> %.3f`); boot drops a stored value the board no longer
+  accepts. `world.radio({ gps: true | { fix, sats, lat, lon, ageSec, active, hwEnabled, acquisitionSec,
+  firstFixTimeout, once, fixStats, diagnostics, enabled, period } })` puts a scriptable GPS (`MockGps`) on the board:
+  every CommonGpsPrefs command (`gps`, `gps fix`, `gps once [-s]`, `gps on|off`, `gps period [<t>]`,
+  `gps firstfix [<t>]`, `gps sync`, `gps fix_stats`, `gps diag`) answers with firmware's reply strings, stores the gps
+  prefs and drives the GPS, and a reboot reapplies the prefs. Change it mid-test through `radio.gps` (live fields,
+  `update()`; a lost fix ages with the world clock) or `radio.setGps(opts | false)`; `radio.board` is mutable.
+  `radio.cliPrefs` exposes the CLI-only NodePrefs (`tzOffset`, `bleName`, `buzzerQuiet`, `adcMultiplier`,
+  `gpsEnabled`, `gpsPeriod`, `gpsFirstFix`, …) so tests can assert what the CLI stored. Scenario files accept
+  `radio.board` and `radio.gps`. Exports `MockGps`, `MockGpsOptions`, `MockGpsUpdate`, `GpsFixStats`,
+  `RadioBoardOptions`, `RadioBoard`, `resolveRadioBoard` and `CompanionCliPrefs`. Defaults are unchanged: no buzzer,
+  no adjustable ADC, no GPS.
 
 ## [0.3.0] - 2026-12-08
 

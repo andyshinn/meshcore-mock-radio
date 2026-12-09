@@ -307,6 +307,22 @@ test('my admin panel logs in to a repeater and runs CLI commands', async ({ worl
 - **Events.** The repeater emits `login`, `request`, `anonRequest`, `cli` and `reboot`.
 - **Sensors.** `world.sensor({ telemetry, series })` is a simple_sensor. It has an admin login (default password `password`), CayenneLPP telemetry, a min/max/avg series and an ACL. Its CLI is the repeater's CommonCLI over the sensor's own prefs, plus `setperm`, `get acl` and `io`. Region commands and reboot are not modelled. `sensor.onCli(key, reply)` (or the `cli` option) overrides a command exactly like `hill.onCli`, including `null` and `{ reply, delay }`.
 
+## Companion board: buzzer, ADC multiplier, GPS
+
+By default the radio's board has no buzzer, no adjustable battery ADC and no GPS, so on `fw-1.19` the companion CLI answers `get buzzer` with "Unknown command", `get adc.multiplier` with "Error: unsupported" and the `gps …` commands with "Error, gps provider not found". Board options turn them on:
+
+```ts
+const radio = world.radio({
+  board: { buzzer: true, adcMultiplier: 1.7 }, // get/set buzzer; adc.multiplier with 1.7 as the board default
+  gps: { enabled: true, fix: true, sats: 7, lat: 47.6, lon: -122.3 }, // a GPS, switched on at boot
+});
+radio.gps!.fix = false; // lost now: `gps` reports "7 sats 0s ago", and the age grows with the clock
+radio.gps!.update({ ageSec: 600, active: false, fixStats: { lastTtffMs: 31_000, maxTtffMs: 95_000 } });
+radio.cliPrefs.gpsPeriod; // what `gps period 5m` stored (also buzzerQuiet, adcMultiplier, gpsEnabled, gpsFirstFix)
+```
+
+The `gps …` replies (`gps`, `gps fix`, `gps once`, `gps on|off`, `gps period`, `gps firstfix`, `gps sync`, `gps fix_stats`, `gps diag`) use firmware's exact strings. `gps on` / `gps off` / `gps period` / `gps firstfix` change both the stored prefs and the GPS, and a reboot reapplies the prefs to it. `radio.gps` fields are live (`on`, `active`, `fix`, `ageSec`, `sats`, `lat`, `lon`, `hwEnabled`, `acquisitionSec`, `period`, `firstFixTimeout`, `once`, `fixStats`, `diagnostics`; `syncCount` / `onceCount` count `gps sync` and `gps once`). `radio.setGps(opts | false)` adds or removes a GPS mid-test. `radio.board` is mutable too. The GPS does not feed the node position, adverts or the clock. Scenario files take the same `board` and `gps` keys under `radio`.
+
 ## Scenarios, profiles and `serve`
 
 ```ts

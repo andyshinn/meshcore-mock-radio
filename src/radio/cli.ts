@@ -5,15 +5,16 @@
  * (src/world/repeater/cli/radioPrefs.ts) over an adapter of `RadioPrefs`.
  *
  * fw-1.19 additions (profile switches, fw-1.19: companion_radio-MyMesh.cpp:2070-2390): the CommonGpsPrefs `gps …`
- * family answered as a build without a location provider (`cliGpsCommands`), `get/set ble.name` (`cliBleName`),
- * `get/set adc.multiplier` on a board without an adjustable ADC (`cliAdcMultiplier`) and a float `tz.offset`
- * (`cliTzOffsetFloat`); in CommonRadioPrefs the "nan" guard on `set af` / `set dutycycle` (`cliNumericRadioArgs`) and a
- * signed `get tx` (`cliSignedTxPower`).
+ * family over the board's GPS, `radio.gps` — "Error, gps provider not found" without one (`cliGpsCommands`),
+ * `get/set ble.name` (`cliBleName`), `get/set adc.multiplier` (`cliAdcMultiplier`; refused unless
+ * `board.adcMultiplier`), PIN_BUZZER `get/set buzzer` when `board.buzzer` (no profile switch: fw-1.18 has no buzzer
+ * command) and a float `tz.offset` (`cliTzOffsetFloat`); in CommonRadioPrefs the "nan" guard on `set af` /
+ * `set dutycycle` (`cliNumericRadioArgs`) and a signed `get tx` (`cliSignedTxPower`).
  *
  * Not modelled: `board.handleCommand` (variant hook; the base board handles nothing), the build-flag gated commands
- * — ENABLE_WIFI_INTERFACE `wifi.*`, PIN_BUZZER `get/set buzzer`, DISPLAY_CLASS `get/set ui.*` (fw-1.19), GPS_GUARD
- * `gps guard/fence/ref` (fw-1.19) — as on a build without those flags ("Unknown command"), `poweroff` / `shutdown`
- * (reply `mock: not implemented: …` + warning).
+ * — ENABLE_WIFI_INTERFACE `wifi.*`, DISPLAY_CLASS `get/set ui.*` (fw-1.19), GPS_GUARD `gps guard/fence/ref`
+ * (fw-1.19) — as on a build without those flags ("Unknown command"), `poweroff` / `shutdown` (reply
+ * `mock: not implemented: …` + warning).
  */
 import { COMPANION_LIMITS } from '../constants/companion.js';
 import { cStringBytes, lossyBytes, nameBytesOf, strncpyBytes } from '../packet/text.js';
@@ -23,6 +24,7 @@ import { cAtof } from '../world/repeater/cli/format.js';
 import { handleRadioPrefsCommand } from '../world/repeater/cli/radioPrefs.js';
 import type { RadioPrefsTarget } from '../world/repeater/cli/types.js';
 import type { RadioCoreContext } from './context.js';
+import type { MockGps } from './gps.js';
 import type { RadioState } from './state.js';
 
 const enc = new TextEncoder();
@@ -51,7 +53,7 @@ export interface CompanionCliResult {
  * (fw: companion_radio-MyMesh.cpp:928-944 — `radio_fem_rxgain = 1`, `rx_boosted_gain = 1` on SX126x builds) and the
  * NodePrefs zero initialisers.
  */
-interface CompanionCliPrefs {
+export interface CompanionCliPrefs {
   /** `tz_offset`: int8_t up to fw-1.18, float (float32 here) from fw-1.19 (fw-1.19: helpers-CompanionNodePrefs.h:56). */
   tzOffset: number;
   /** fw-1.19 `char ble_name[32]` raw bytes, empty = default "MeshCore-<node_name>" (fw-1.19: helpers-CompanionNodePrefs.h:34). */
@@ -62,6 +64,19 @@ interface CompanionCliPrefs {
   agcResetInterval: number;
   radioFemRxgain: number;
   radioFemTxgain: number;
+  /** fw-1.19 `buzzer_quiet` (`set buzzer off`), default false (fw-1.19: helpers-CompanionNodePrefs.h:36). */
+  buzzerQuiet: boolean;
+  /**
+   * fw-1.19 `adc_multiplier` (float32), 0 = the board default (fw-1.19: helpers-CompanionNodePrefs.h:57). Only stored
+   * when the board accepts it (`board.adcMultiplier`).
+   */
+  adcMultiplier: number;
+  /** fw-1.19 `gps_enabled` (fw-1.19: helpers-CompanionNodePrefs.h:38), applied to the GPS at boot. */
+  gpsEnabled: boolean;
+  /** fw-1.19 `gps_period`, seconds, 0 = continuous (fw-1.19: helpers-CompanionNodePrefs.h:40). */
+  gpsPeriod: number;
+  /** fw-1.19 `gps_first_fix`, seconds, -1 = the build default (fw-1.19: helpers-CompanionNodePrefs.h:42). */
+  gpsFirstFix: number;
 }
 
 const extras = new WeakMap<RadioState, CompanionCliPrefs>();
@@ -79,6 +94,11 @@ export function companionCliPrefs(state: RadioState): CompanionCliPrefs {
       agcResetInterval: 0, // fw: companion_radio-NodePrefs.h:47
       radioFemRxgain: 1, // fw: companion_radio-MyMesh.cpp:928
       radioFemTxgain: 0, // fw: companion_radio-MyMesh.cpp:932
+      buzzerQuiet: false, // fw-1.19: helpers-CompanionNodePrefs.h:36
+      adcMultiplier: 0, // fw-1.19: helpers-CompanionNodePrefs.h:57
+      gpsEnabled: false, // fw-1.19: companion_radio-MyMesh.cpp:913
+      gpsPeriod: 0, // fw-1.19: helpers-CompanionNodePrefs.h:40
+      gpsFirstFix: -1, // fw-1.19: helpers-CompanionNodePrefs.h:42
     };
     extras.set(state, e);
   }
@@ -91,6 +111,18 @@ export function companionCliPrefs(state: RadioState): CompanionCliPrefs {
  */
 export function resetCompanionCliPrefs(state: RadioState): void {
   extras.delete(state);
+}
+
+/**
+ * `board.getAdcMultiplier()`: 0 on a board without an adjustable ADC (fw-1.19: MeshCore.h:50); else the stored
+ * `adc_multiplier` the board was given (at boot, fw-1.19: companion_radio-MyMesh.cpp:983-984, or by the CLI), its
+ * default when that is 0.
+ */
+function adcMultiplierInUse(state: RadioState): number {
+  const def = state.board.adcMultiplier;
+  if (def === undefined) return 0;
+  const stored = companionCliPrefs(state).adcMultiplier;
+  return stored === 0 ? Math.fround(def) : stored;
 }
 
 /** `NodePrefs::RadioPrefs` (fw: companion_radio-NodePrefs.h:79-118) as a `RadioPrefsTarget` over the radio state. */
@@ -247,38 +279,165 @@ export function cFixed(v: number, digits: number): string {
 }
 
 /**
- * `parseDuration` (fw-1.19: helpers-CommonGpsPrefs.cpp:68-79) validity: `strtoul` prefix (whitespace, sign, digits — or
- * nothing at all), then at most one of `s`/`m`/`h`/`d`, then the end; an empty text fails. ("m" alone is valid = 0.)
+ * `parseDuration` (fw-1.19: helpers-CommonGpsPrefs.cpp:67-79): `strtoul` prefix (whitespace, sign, digits — or nothing
+ * at all), then at most one of `s`/`m`/`h`/`d`, then the end; an empty text fails ("m" alone is valid = 0). The value
+ * is `(uint32_t)(value * mult)` in 32-bit `unsigned long` (the companion's MCUs): `strtoul` saturates at ULONG_MAX
+ * and negates a "-" value modulo 2^32, the product wraps. Undefined = invalid.
  */
-function isValidGpsDuration(text: string): boolean {
-  if (text.length === 0) return false;
-  const m = /^[ \t\n\v\f\r]*[+-]?\d+/.exec(text);
+export function parseGpsDuration(text: string): number | undefined {
+  if (text.length === 0) return undefined;
+  const m = /^[ \t\n\v\f\r]*([+-]?)(\d+)/.exec(text);
   const rest = m ? text.slice(m[0].length) : text;
-  return /^[smhd]?$/.test(rest);
+  const sm = /^([smhd]?)$/.exec(rest);
+  if (!sm) return undefined;
+  let value = 0n;
+  if (m) {
+    const ULONG_MAX = 0xffffffffn;
+    const digits = BigInt(m[2] as string);
+    value = digits > ULONG_MAX ? ULONG_MAX : m[1] === '-' ? BigInt.asUintN(32, -digits) : digits;
+  }
+  const mult = { s: 1n, m: 60n, h: 3600n, d: 86400n, '': 1n }[sm[1] as 's' | 'm' | 'h' | 'd' | ''];
+  return Number(BigInt.asUintN(32, value * mult));
+}
+
+/** `formatDuration` (fw-1.19: helpers-CommonGpsPrefs.cpp:56-65): one unit, rounded down — "45s", "12m", "3h". */
+function formatGpsDuration(seconds: number): string {
+  if (seconds < 60) return `${seconds}s`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;
+  return `${Math.floor(seconds / 3600)}h`;
+}
+
+/** `snprintf(buf, size, …)` of an ASCII-or-UTF-8 text: at most `size - 1` bytes. */
+function snprintf(text: string, size: number): Uint8Array {
+  const b = enc.encode(text);
+  return b.length < size ? b : b.subarray(0, size - 1);
+}
+
+/** The companion's GPS reply buffer: `snprintf(reply, 160, …)` (fw-1.19: helpers-CommonGpsPrefs.cpp:112 etc.). */
+const GPS_REPLY_SIZE = 160;
+
+/**
+ * `CommonGpsPrefs::setGpsEnabled(sensors, on)` / `setGpsPeriod(sensors, s)` (fw-1.19: helpers-CommonGpsPrefs.cpp:7-21):
+ * false without a provider, else the provider and the stored pref both change.
+ */
+function setGpsEnabled(gps: MockGps | undefined, prefs: CompanionCliPrefs, on: boolean): boolean {
+  if (!gps) return false;
+  gps.setGpsOn(on);
+  prefs.gpsEnabled = on;
+  return true;
 }
 
 /**
- * `CommonGpsPrefs::handleCommand` (fw-1.19: helpers-CommonGpsPrefs.cpp:81-319) on a build whose
- * `sensors.getLocationProvider()` is NULL (the mock has no GPS): every command that needs the provider answers
- * "Error, gps provider not found" ("Error, gps toggle not found" for `gps on` / `gps off`); `gps period` reads the
- * saved period, which can only ever be the default 0. GPS_GUARD commands are not built. Undefined = not a gps command.
+ * The boot-time board setup of the CLI prefs (`MyMesh::begin()` / `setup()`), run at first boot and after every reboot:
+ * - fw-1.19 `adc_multiplier` clamped to 0..10 and reset to 0 when the board refuses it (fw-1.19:
+ *   companion_radio-MyMesh.cpp:983-984; `cliAdcMultiplier`);
+ * - `CommonGpsPrefs::apply(sensors)`: the saved first-fix timeout (when set), period and on/off go to the GPS
+ *   (fw-1.19: companion_radio-main.cpp:321, helpers-CommonGpsPrefs.cpp:45-54; `cliGpsCommands`, needs `state.gps`).
  */
-function gpsCommand(command: string): string | undefined {
+export function applyBootPrefs(ctx: Pick<RadioCoreContext, 'state' | 'profile'>): void {
+  const features = companionFeatures(ctx.profile);
+  const x = companionCliPrefs(ctx.state);
+  if (features.cliAdcMultiplier) {
+    // constrain(v, 0, 10) keeps a NaN; setAdcMultiplier refuses everything on a board without an adjustable ADC
+    x.adcMultiplier = x.adcMultiplier < 0 ? 0 : x.adcMultiplier > 10 ? 10 : x.adcMultiplier;
+    if (ctx.state.board.adcMultiplier === undefined) x.adcMultiplier = 0;
+  }
+  const gps = ctx.state.gps;
+  if (gps && features.cliGpsCommands) {
+    if (x.gpsFirstFix >= 0) gps.firstFixTimeout = x.gpsFirstFix;
+    gps.period = x.gpsPeriod;
+    gps.setGpsOn(x.gpsEnabled);
+  }
+}
+
+/**
+ * `CommonGpsPrefs::handleCommand` (fw-1.19: helpers-CommonGpsPrefs.cpp:81-319) over the board's GPS (`state.gps`;
+ * `sensors.getLocationProvider()`): without one every command that needs it answers "Error, gps provider not found"
+ * ("Error, gps toggle not found" for `gps on` / `gps off`) and `gps period` reads the saved period. GPS_GUARD commands
+ * are not built. Undefined = not a gps command.
+ */
+function gpsCommand(state: RadioState, command: string): string | Uint8Array | undefined {
   const noProvider = 'Error, gps provider not found';
-  if (command === 'gps') return noProvider; // :82-117
-  if (command === 'gps fix') return noProvider; // :118-146
-  if (command.startsWith('gps once')) return noProvider; // :147-173
-  if (command.startsWith('gps on') || command.startsWith('gps off')) return 'Error, gps toggle not found'; // :174-189
-  if (command === 'gps period') return '> 0 (continuous)'; // :190-197 — gps_period default 0 (CompanionNodePrefs.h:40)
+  const gps = state.gps;
+  const x = companionCliPrefs(state);
+  const mode = () => (x.gpsPeriod === 0 ? 'continuous' : `periodic (${x.gpsPeriod}s)`);
+  if (command === 'gps') {
+    // :82-117
+    if (!gps) return noProvider;
+    if (!gps.on) return snprintf(`> off, ${mode()}`, GPS_REPLY_SIZE);
+    let activity = 'active';
+    if (!gps.active) activity = gps.hwOff() ? 'off(hw)' : x.gpsPeriod > 0 ? 'waiting' : 'inactive';
+    const fix = gps.hasValidFix()
+      ? dec.decode(snprintf(`${gps.sats} sats ${formatGpsDuration(gps.lastFixAge())} ago`, 32))
+      : 'no fix';
+    return snprintf(`> on, ${activity}, ${fix}, ${mode()}`, GPS_REPLY_SIZE);
+  }
+  if (command === 'gps fix') {
+    // :118-146
+    if (!gps) return noProvider;
+    const acq = gps.active ? `acq ${formatGpsDuration(gps.acquisitionSec)}` : '';
+    const sep = acq ? ', ' : '';
+    if (!gps.hasValidFix()) return snprintf(`> No fix${sep}${acq}`, GPS_REPLY_SIZE);
+    const pos = dec.decode(snprintf(`${cFixed(gps.latE6() / 1e6, 6)}, ${cFixed(gps.lonE6() / 1e6, 6)}`, 40));
+    if (gps.fix) return snprintf(`> Fix (${gps.sats} sat): ${pos}`, GPS_REPLY_SIZE);
+    const age = formatGpsDuration(gps.lastFixAge());
+    return snprintf(`> Fix ${age} ago (${gps.sats} sat)${sep}${acq}: ${pos}`, GPS_REPLY_SIZE);
+  }
+  if (command.startsWith('gps once')) {
+    // :147-173 — before "gps on"
+    if (!gps) return noProvider;
+    if (gps.hwOff()) return 'Error, gps hw switch off';
+    if (command.includes(' -s')) gps.syncTime();
+    const what = !gps.on ? 'turning on and acquiring' : gps.period > 0 && !gps.active ? 'waking gps' : 'gps already on';
+    return gps.startOnce() ? snprintf(`OK - ${what}`, GPS_REPLY_SIZE) : 'Error, gps once not supported';
+  }
+  if (command.startsWith('gps on')) return setGpsEnabled(gps, x, true) ? 'OK' : 'Error, gps toggle not found'; // :174-181
+  if (command.startsWith('gps off')) return setGpsEnabled(gps, x, false) ? 'OK' : 'Error, gps toggle not found'; // :182-189
+  if (command === 'gps period') return x.gpsPeriod === 0 ? '> 0 (continuous)' : `> ${x.gpsPeriod}`; // :190-197
   if (command.startsWith('gps period ')) {
     // :198-209 — the period is parsed before the provider is needed
-    return isValidGpsDuration(command.slice(11)) ? noProvider : 'Error, invalid gps period';
+    const period = parseGpsDuration(command.slice(11));
+    if (period === undefined) return 'Error, invalid gps period';
+    if (!gps) return noProvider;
+    gps.period = period; // setGpsPeriod(sensors, period)
+    x.gpsPeriod = period;
+    setGpsEnabled(gps, x, true);
+    return 'OK';
   }
-  if (command === 'gps firstfix') return noProvider; // :210-220
-  if (command.startsWith('gps firstfix ')) return noProvider; // :221-234 — provider checked first
-  if (command.startsWith('gps sync')) return noProvider; // :235-244
-  if (command === 'gps fix_stats') return noProvider; // :245-260
-  if (command === 'gps diag') return noProvider; // :308-317
+  if (command === 'gps firstfix') {
+    // :210-220
+    if (!gps) return noProvider;
+    return gps.firstFixTimeout === 0 ? '> 0 (no limit)' : `> ${gps.firstFixTimeout}`;
+  }
+  if (command.startsWith('gps firstfix ')) {
+    // :221-234 — provider checked first; at most a day
+    if (!gps) return noProvider;
+    const seconds = parseGpsDuration(command.slice(13));
+    if (seconds === undefined || seconds > 86400) return 'Error, invalid first fix timeout';
+    gps.firstFixTimeout = seconds;
+    x.gpsFirstFix = seconds;
+    return 'OK';
+  }
+  if (command.startsWith('gps sync')) {
+    // :235-244
+    if (!gps) return noProvider;
+    gps.syncTime();
+    return 'OK';
+  }
+  if (command === 'gps fix_stats') {
+    // :245-260 — durations rounded to the nearest second, uint32 arithmetic
+    if (!gps) return noProvider;
+    const s = gps.fixStats;
+    const secs = (ms: number) => formatGpsDuration(Math.floor(((ms + 500) >>> 0) / 1000));
+    const [last, max] = s.maxTtffMs > 0 ? [secs(s.lastTtffMs), secs(s.maxTtffMs)] : ['-', '-'];
+    return snprintf(`> ttf:${last}/${max} ok:${s.consecutiveFixes} miss:${s.consecutiveMisses}`, GPS_REPLY_SIZE);
+  }
+  if (command === 'gps diag') {
+    // :308-317 — "> req:%u " then formatDiagnostics into the rest of the 160-byte buffer
+    if (!gps) return noProvider;
+    const prefix = enc.encode(`> req:${x.gpsEnabled ? 1 : 0} `);
+    return concatBytes(prefix, snprintf(gps.formatDiagnostics(), GPS_REPLY_SIZE - prefix.length));
+  }
   return undefined; // :318
 }
 
@@ -327,7 +486,7 @@ export function runCompanionCli(
 
   if (features.cliGpsCommands) {
     // fw-1.19: companion_radio-MyMesh.cpp:2085-2088 — CommonGpsPrefs, before the board hook
-    const gpsReply = gpsCommand(command);
+    const gpsReply = gpsCommand(ctx.state, command);
     if (gpsReply !== undefined) return done(gpsReply);
   }
 
@@ -359,6 +518,17 @@ export function runCompanionCli(
     const p = ctx.state.prefs;
     return done(concatBytes(enc.encode('> '), nameBytesOf(p.nodeName, p.nodeNameBytes)));
   }
+  if (ctx.state.board.buzzer) {
+    // PIN_BUZZER build (fw-1.19: companion_radio-MyMesh.cpp:2121-2136; fw-1.18 has no buzzer command)
+    const x = companionCliPrefs(ctx.state);
+    if (command === 'get buzzer') return done(`> ${x.buzzerQuiet ? 'off' : 'on'}`);
+    if (command.startsWith('set buzzer ')) {
+      const v = command.slice(11);
+      if (v !== 'on' && v !== 'off') return done('Error: state must be on or off');
+      x.buzzerQuiet = v === 'off';
+      return done('OK');
+    }
+  }
   if (command.startsWith('set pin ')) {
     // fw: :2125-2130 — no range check here (unlike SET_DEVICE_PIN); uint32 store, printed with %06d.
     const pin = atoi(command.slice(8)) >>> 0;
@@ -366,7 +536,7 @@ export function runCompanionCli(
     return done(`> pin is now ${pad06(pin | 0)}`);
   }
   if (features.cliBleName) {
-    // fw-1.19: companion_radio-MyMesh.cpp:2144-2167 (after `set pin`; PIN_BUZZER `get/set buzzer` is not built)
+    // fw-1.19: companion_radio-MyMesh.cpp:2144-2167 (after `set pin`)
     const x = companionCliPrefs(ctx.state);
     const p = ctx.state.prefs;
     const nodeName = nameBytesOf(p.nodeName, p.nodeNameBytes);
@@ -391,14 +561,23 @@ export function runCompanionCli(
   if (command === 'board') return done(ctx.profile.manufacturer); // fw: :2184-2187
   if (command === 'ver') return done(`${ctx.profile.fwVersion} (Build: ${ctx.profile.buildDate})`); // fw: :2189-2192
   if (features.cliAdcMultiplier) {
-    // fw-1.19: companion_radio-MyMesh.cpp:2231-2256 — the mock's board has no adjustable ADC: `setAdcMultiplier` → false,
-    // `getAdcMultiplier` → 0 (MainBoard defaults, fw-1.19: MeshCore.h:49-50), so adc_multiplier is never stored.
+    // fw-1.19: companion_radio-MyMesh.cpp:2231-2256. Without `board.adcMultiplier` the board has no adjustable ADC:
+    // `setAdcMultiplier` → false, `getAdcMultiplier` → 0 (MainBoard defaults, fw-1.19: MeshCore.h:49-50). With it,
+    // the board takes any value (0 = its default) and reports the multiplier in use.
+    const board = ctx.state.board;
     if (command.startsWith('set adc.multiplier ')) {
       const mult = Math.fround(cAtof(command.slice(19))); // float mult = atof(…)
       if (mult < 0 || mult > 10) return done('Error, must be from 0 to 10'); // :2233-2234 (a NaN passes)
-      return done('Error: unsupported'); // :2245-2246
+      if (board.adcMultiplier === undefined) return done('Error: unsupported'); // :2245-2246
+      companionCliPrefs(ctx.state).adcMultiplier = mult; // :2235-2237
+      if (mult === 0) return done('OK - using default board multiplier'); // :2238-2239
+      return done(`OK - multiplier set to ${cFixed(mult, 3)}`); // :2240-2242
     }
-    if (command === 'get adc.multiplier') return done('Error: unsupported'); // :2248-2254
+    if (command === 'get adc.multiplier') {
+      // :2248-2254
+      const mult = adcMultiplierInUse(ctx.state);
+      return done(mult === 0 ? 'Error: unsupported' : `> ${cFixed(mult, 3)}`);
+    }
   }
   if (features.cliTzOffsetFloat) {
     if (command === 'get tz.offset') {

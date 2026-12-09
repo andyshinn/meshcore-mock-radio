@@ -13,8 +13,9 @@
 import type { Duration } from '../clock/types.js';
 import type { NodeId } from '../mesh/types.js';
 import type { RadioProfile } from '../profiles/types.js';
+import type { MockGpsOptions } from '../radio/gps.js';
 import type { MockRadio } from '../radio/radio.js';
-import type { RadioPrefs } from '../radio/types.js';
+import type { RadioBoardOptions, RadioPrefs } from '../radio/types.js';
 import type { LppReading } from '../world/lpp.js';
 import type { BaseNode } from '../world/node.js';
 import type { CliOverride } from '../world/repeater/cli/types.js';
@@ -159,6 +160,10 @@ export interface ScenarioRadio {
   /** Pre-seed contacts (`radio.knows(...)`): node ids, or `'all'` = every scenario node. */
   knows?: NodeId[] | 'all';
   customVars?: Record<string, string>;
+  /** Board build options (`RadioOptions.board`): buzzer, adjustable ADC multiplier. */
+  board?: RadioBoardOptions;
+  /** A GPS on the board (`RadioOptions.gps`). */
+  gps?: boolean | MockGpsOptions;
 }
 
 interface ScenarioNodeBase {
