@@ -32,6 +32,12 @@ All notable changes to this project are documented here. The format follows
   `radio.board` and `radio.gps`. Exports `MockGps`, `MockGpsOptions`, `MockGpsUpdate`, `GpsFixStats`,
   `RadioBoardOptions`, `RadioBoard`, `resolveRadioBoard` and `CompanionCliPrefs`. Defaults are unchanged: no buzzer,
   no adjustable ADC, no GPS.
+- `faults.replyTo` takes an optional `frames` list to fault only response frames of those types
+  ([#75](https://github.com/andyshinn/meshcore-mock-radio/issues/75)), e.g.
+  `faults.replyTo('GET_CONTACTS', { drop: true, frames: ['CONTACTS_START'] })` loses the start frame while the
+  contacts and `END_OF_CONTACTS` still arrive, without counting frames for `dropNext`. It works with `delay` too, and
+  covers every frame of a listed type in that reply. An empty list or a name that is not a response frame throws a
+  `TypeError` when armed. `ReplyFault` gains the optional `frames` field.
 
 ## [0.3.0] - 2026-12-08
 

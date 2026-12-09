@@ -12,6 +12,7 @@
  */
 import type { Clock, Duration } from '../clock/types.js';
 import type { Command } from '../codec/index.js';
+import type { RespName } from '../constants/companion.js';
 import type { CommandName, CommandOfName, Matcher } from '../radio/types.js';
 
 // ---------------------------------------------------------------------------------------------
@@ -71,8 +72,10 @@ export interface FaultSettings {
 /**
  * What `faults.replyTo` does to the response frames of one command: `delay` holds each back that much longer than
  * the connection's own `delay` (radio→client order is kept, so later frames wait behind it); `drop` discards them.
+ * `frames` limits it to response frames of those types (e.g. `['CONTACTS_START']` drops only the start frame of a
+ * GET_CONTACTS reply, the contacts and END_OF_CONTACTS still arrive); without it every response frame is faulted.
  */
-export type ReplyFault = { delay: Duration } | { drop: true };
+export type ReplyFault = ({ delay: Duration } | { drop: true }) & { frames?: readonly RespName[] };
 
 /** Live, mutable fault controls. Counters decrement as they fire. */
 export interface Faults {
@@ -86,12 +89,13 @@ export interface Faults {
    * Fault the response frame(s) the radio writes to this connection while it handles the next `command` it receives
    * from this connection (meshcore-ts aliases allowed), optionally only one that matches `where` (a partial or a
    * predicate, as `toHaveReceivedCommand` / `expectCommand` take). Pushes are not affected. One-shot: the first
-   * matching command takes it. Several armed faults fire in arming order, one per command. Frame log entries of
-   * the faulted responses carry `fault`. `reset()` clears it. Returns a function that disarms it if it has not fired.
+   * matching command takes it. Several armed faults fire in arming order, one per command. `fault.frames` limits it
+   * to response frames of those types (each one of them in that reply). Frame log entries of the faulted responses
+   * carry `fault`. `reset()` clears it. Returns a function that disarms it if it has not fired.
    *
    * On a TCP / WebSocket listener's `faults` it applies to the next matching command on any of its connections
-   * (a connection's own armed faults are tried first). Throws a `TypeError` for an unknown command or an invalid
-   * fault / duration.
+   * (a connection's own armed faults are tried first). Throws a `TypeError` for an unknown command, an invalid
+   * fault / duration, or a `frames` that is empty or names something other than a response frame.
    */
   replyTo<N extends CommandName>(command: N, fault: ReplyFault, where?: Matcher<CommandOfName<N>>): () => void;
   /** Drop the connection(s) now, from the radio side (client sees state 'idle' / socket close). */

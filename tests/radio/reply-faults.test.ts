@@ -201,6 +201,50 @@ describe('faults.replyTo (#25)', () => {
     expect(warnings).toEqual(['faults.replyTo matcher threw: boom']);
   });
 
+  it('frames: drops only CONTACTS_START of a GET_CONTACTS reply; contacts and END_OF_CONTACTS still arrive (#75)', async () => {
+    const { world, radio, a } = rig();
+    radio.knows(world.companion({ name: 'Alice' }), world.companion({ name: 'Bob' }));
+    a.t.faults.replyTo('GET_CONTACTS', { drop: true, frames: ['CONTACTS_START'] });
+    await a.send({ type: 'GET_CONTACTS' });
+    expect(types(a.frames)).toEqual(['CONTACT', 'CONTACT', 'END_OF_CONTACTS']);
+    await a.send({ type: 'GET_CONTACTS' }); // one-shot
+    expect(types(a.frames).slice(3)).toEqual(['CONTACTS_START', 'CONTACT', 'CONTACT', 'END_OF_CONTACTS']);
+
+    const outs = radio.frames.filter((e) => e.dir === 'out').slice(0, 4);
+    expect(outs.map((e) => [e.type, e.fault, e.dropped])).toEqual([
+      ['CONTACTS_START', { drop: true, frames: ['CONTACTS_START'] }, [a.t.connection.id]],
+      ['CONTACT', undefined, undefined],
+      ['CONTACT', undefined, undefined],
+      ['END_OF_CONTACTS', undefined, undefined],
+    ]);
+    expect(formatFrameLogEntry(outs[0] as (typeof outs)[number])).toMatch(/ \(dropped by fault: in-process-1\)$/);
+  });
+
+  it('frames: drops END_OF_CONTACTS only, or delays every frame of the listed types', async () => {
+    const { world, radio, a, advance } = rig();
+    radio.knows(world.companion({ name: 'Alice' }), world.companion({ name: 'Bob' }));
+    a.t.faults.replyTo('GET_CONTACTS', { drop: true, frames: ['END_OF_CONTACTS'] });
+    await a.send({ type: 'GET_CONTACTS' });
+    expect(types(a.frames)).toEqual(['CONTACTS_START', 'CONTACT', 'CONTACT']);
+
+    a.frames.length = 0;
+    a.t.faults.replyTo('GET_CONTACTS', { delay: '2s', frames: ['CONTACT', 'CONTACT'] });
+    await a.send({ type: 'GET_CONTACTS' });
+    expect(types(a.frames)).toEqual(['CONTACTS_START']); // END_OF_CONTACTS waits behind the late contacts
+    await advance(2000);
+    expect(types(a.frames)).toEqual(['CONTACTS_START', 'CONTACT', 'CONTACT', 'END_OF_CONTACTS']);
+    const faulted = radio.frames.filter((e) => e.dir === 'out' && e.fault !== undefined).map((e) => e.type);
+    expect(faulted).toEqual(['END_OF_CONTACTS', 'CONTACT', 'CONTACT']);
+  });
+
+  it('frames: a reply with no frame of the listed types is not faulted, and the fault is still used up', async () => {
+    const { a } = rig();
+    a.t.faults.replyTo('SEND_CHANNEL_TXT_MSG', { drop: true, frames: ['ERR'] });
+    await a.send(chan('a')); // OK, not ERR
+    await a.send(chan('a', 250)); // ERR, but the fault already fired
+    expect(types(a.frames)).toEqual(['OK', 'ERR']);
+  });
+
   it('rejects an unknown command, a bad fault or an invalid duration when armed', () => {
     const { a } = rig();
     const f = a.t.faults;
@@ -208,5 +252,11 @@ describe('faults.replyTo (#25)', () => {
     expect(() => f.replyTo('GET_DEVICE_TIME', {} as never)).toThrow(TypeError);
     expect(() => f.replyTo('GET_DEVICE_TIME', { drop: false } as never)).toThrow(TypeError);
     expect(() => f.replyTo('GET_DEVICE_TIME', { delay: '7 parsecs' })).toThrow(TypeError);
+    expect(() => f.replyTo('GET_CONTACTS', { drop: true, frames: [] })).toThrow(/non-empty array/);
+    expect(() => f.replyTo('GET_CONTACTS', { drop: true, frames: 'CONTACT' as never })).toThrow(/non-empty array/);
+    expect(() => f.replyTo('GET_CONTACTS', { drop: true, frames: ['NOPE' as never] })).toThrow(
+      /"NOPE" is not a response frame/,
+    );
+    expect(() => f.replyTo('GET_CONTACTS', { drop: true, frames: ['MSG_WAITING' as never] })).toThrow(/not a response/);
   });
 });

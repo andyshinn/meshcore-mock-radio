@@ -44,6 +44,7 @@ import type { PathHashSize } from '../packet/path.js';
 import { currentBytes } from '../packet/text.js';
 import { Expectations } from '../testing/expect.js';
 import { FrameLog } from '../testing/frameLog.js';
+import { replyFaultCovers } from '../transports/faults.js';
 import { connectInProcess, type InProcessTransport } from '../transports/inProcess.js';
 import { listenTcp } from '../transports/tcp.js';
 import type {
@@ -786,7 +787,10 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
     const open = targets.filter((c) => c.open);
     const kind = isPushCode(bytes[0] ?? 0) ? 'push' : 'response';
     const rf =
-      kind === 'response' && this.replyFault !== undefined && open.includes(this.replyFault.conn)
+      kind === 'response' &&
+      this.replyFault !== undefined &&
+      open.includes(this.replyFault.conn) &&
+      replyFaultCovers(this.replyFault.fault, type)
         ? this.replyFault
         : undefined;
     const dropped: string[] = [];

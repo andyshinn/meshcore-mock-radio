@@ -521,6 +521,11 @@ transport drops it (without consuming `dropNext`) or adds the `delay` to the con
 ordered delivery queue. One-shot; `reset()` disarms; `replyTo` returns a disarm function. A throwing `where` is a
 radio warning, the reply is not faulted, and that fault is disarmed (it warns once).
 
+`fault.frames` (issue #75, optional, a non-empty list of `RESP` names, validated when armed) limits it to response
+frames whose type is listed: the radio still takes the fault when the command starts, but passes it to `write` (and
+logs `fault`) only for those frames; the others go out as usual. A reply with none of them is not faulted, and the
+fault is still used up.
+
 ### 4.6 WebSocket (M3)
 
 `radio.listen({ ws })` rejects with `Error('WebSocket transport lands in M3')`. M3 adds `src/transports/ws.ts`
