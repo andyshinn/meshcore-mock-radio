@@ -78,7 +78,7 @@ export type CliState = Pick<
   | 'bootedAt'
   | 'txAirMs'
   | 'rxAirMs'
-  | 'sensorSettings'
+  | 'sensors'
   | 'regionLoad'
   | 'defaultScopeKey'
 >;

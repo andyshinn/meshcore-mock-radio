@@ -62,6 +62,7 @@ import { emptySubscription, idleReadTime, telemHasChanged } from '../repeater/te
 import { ERR_EVENT_DIAG1 } from '../repeater/text.js';
 import type { ClientInfo, RepeaterPrefs, ResolvedRepeaterProfile } from '../repeater/types.js';
 import { ReplyEchoGuard } from '../replyEchoGuard.js';
+import { sensorSettingsFromRecord } from '../sensorSettings.js';
 import type {
   AdvertOptions,
   GeoLocation,
@@ -376,7 +377,7 @@ export class SensorNode extends BaseNode<SensorEvents, ClientInfo> {
       bootedAt: world.clock.now(),
       txAirMs: 0,
       rxAirMs: 0,
-      sensorSettings: new Map(),
+      sensors: sensorSettingsFromRecord(), // base SensorManager: no settings (fw: helpers-SensorManager.h:22-25)
       regionLoad: undefined,
       defaultScopeKey: undefined,
     };
