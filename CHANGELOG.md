@@ -17,7 +17,8 @@ All notable changes to this project are documented here. The format follows
   rejected.
 - **Companion board options for the fw-1.19 companion CLI**
   ([#74](https://github.com/andyshinn/meshcore-mock-radio/issues/74)). `world.radio({ board: { buzzer, adcMultiplier } })`
-  turns on PIN_BUZZER `get/set buzzer` (`> on|off`, `OK`, `Error: state must be on or off`) and an adjustable battery
+  turns on PIN_BUZZER `get/set buzzer` (`> on|off`, `OK`, `Error: state must be on or off`; new profile switch
+  `cliBuzzer`, off on fw-1.18 / fw-1.17, which have no buzzer command) and an adjustable battery
   ADC: `set adc.multiplier` stores the value (`OK - multiplier set to %.3f`, `OK - using default board multiplier` for
   0) and `get adc.multiplier` reports the multiplier in use (`> %.3f`); boot drops a stored value the board no longer
   accepts. `world.radio({ gps: true | { fix, sats, lat, lon, ageSec, active, hwEnabled, acquisitionSec,

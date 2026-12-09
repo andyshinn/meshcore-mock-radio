@@ -33,6 +33,7 @@ export const FW_1_18_FEATURES: CompanionFeatures = Object.freeze({
   // fw: companion_radio-MyMesh.cpp:2079-2211 (no ble.name / adc.multiplier / gps) vs fw-1.19: companion_radio-MyMesh.cpp:2144-2167
   cliBleName: false,
   cliAdcMultiplier: false, // vs fw-1.19: companion_radio-MyMesh.cpp:2231-2256
+  cliBuzzer: false, // vs fw-1.19: companion_radio-MyMesh.cpp:2121-2136
   cliGpsCommands: false, // vs fw-1.19: companion_radio-MyMesh.cpp:2085-2088
   // upstream companion-v1.18.0 src/helpers/CommonRadioPrefs.cpp:72, :90 (no looksLikeANumber) vs fw-1.19: helpers-CommonRadioPrefs.cpp:88, :106
   cliNumericRadioArgs: false,

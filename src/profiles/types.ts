@@ -117,6 +117,12 @@ export interface CompanionFeatures {
    */
   readonly cliAdcMultiplier: boolean;
   /**
+   * Companion CLI `get buzzer`, `set buzzer on|off` exist (fw-1.19: companion_radio-MyMesh.cpp:2121-2136), on a
+   * PIN_BUZZER build only: the mock board needs `RadioOptions.board.buzzer` too. fw-1.18: false — no buzzer command
+   * (fw: companion_radio-MyMesh.cpp:2079-2211), "Unknown command" whatever the board.
+   */
+  readonly cliBuzzer: boolean;
+  /**
    * Companion CLI `gps …` family from CommonGpsPrefs (fw-1.19: companion_radio-MyMesh.cpp:2085-2088,
    * helpers-CommonGpsPrefs.cpp:81-319), over the board's GPS (`RadioOptions.gps`; by default none: "Error, gps
    * provider not found"). fw-1.18: false —

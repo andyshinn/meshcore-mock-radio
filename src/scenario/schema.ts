@@ -10,7 +10,7 @@
  * The built-in validator (./validate.ts) interprets this object directly, so it only uses the keywords that
  * interpreter understands: `$ref` (local), `type`, `enum`, `const`, `properties`, `required`,
  * `additionalProperties`, `items` (schema or tuple) + `additionalItems`, `minItems`, `maxItems`, `minimum`,
- * `maximum`, `minLength`, `pattern`, `minProperties`, `maxProperties`, `oneOf` (branches must be disjoint: by JSON
+ * `maximum`, `exclusiveMinimum` (draft-07 number form), `minLength`, `pattern`, `minProperties`, `maxProperties`, `oneOf` (branches must be disjoint: by JSON
  * type, by a `const` property, or by a required key) and the annotations `title` / `description`.
  */
 import { RADIO_PROFILES } from '../profiles/index.js';
@@ -275,7 +275,7 @@ export const SCENARIO_SCHEMA = {
         buzzer: { type: 'boolean', description: 'PIN_BUZZER build: `get/set buzzer`.' },
         adcMultiplier: {
           type: 'number',
-          minimum: 0,
+          exclusiveMinimum: 0,
           description: 'Default multiplier (> 0) of an adjustable battery ADC: `get/set adc.multiplier`.',
         },
       },
@@ -286,7 +286,7 @@ export const SCENARIO_SCHEMA = {
       additionalProperties: false,
       properties: {
         fix: { type: 'boolean' },
-        sats: { type: 'integer' },
+        sats: { type: 'integer', minimum: -2147483648, maximum: 2147483647 },
         lat: { type: 'number' },
         lon: { type: 'number' },
         ageSec: { type: 'number', minimum: 0 },

@@ -30,6 +30,7 @@ export const FW_1_19_FEATURES: CompanionFeatures = Object.freeze({
   cliTzOffsetFloat: true, // fw-1.19: companion_radio-MyMesh.cpp:2258-2273
   cliBleName: true, // fw-1.19: companion_radio-MyMesh.cpp:2144-2167
   cliAdcMultiplier: true, // fw-1.19: companion_radio-MyMesh.cpp:2231-2256
+  cliBuzzer: true, // fw-1.19: companion_radio-MyMesh.cpp:2121-2136 (PIN_BUZZER builds)
   cliGpsCommands: true, // fw-1.19: companion_radio-MyMesh.cpp:2085-2088, helpers-CommonGpsPrefs.cpp:81-319
   cliNumericRadioArgs: true, // fw-1.19: helpers-CommonRadioPrefs.cpp:88, :106
   cliSignedTxPower: true, // fw-1.19: helpers-CommonRadioPrefs.cpp:153-155, helpers-CompanionNodePrefs.h:145

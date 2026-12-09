@@ -6,7 +6,13 @@ import { describe, expect, it } from 'vitest';
 import { VirtualClock } from '../../src/clock/virtual.js';
 import { decodeFrame, encodeCommand, type Frame } from '../../src/codec/index.js';
 import { FW_1_18_PROFILE, FW_1_19_PROFILE, type RadioProfile } from '../../src/profiles/index.js';
-import { applyBootPrefs, parseGpsDuration, runCompanionCli } from '../../src/radio/cli.js';
+import {
+  applyBootPrefs,
+  companionCliPrefs,
+  parseGpsDuration,
+  resetCompanionCliPrefs,
+  runCompanionCli,
+} from '../../src/radio/cli.js';
 import { MockGps } from '../../src/radio/gps.js';
 import type { MockRadio } from '../../src/radio/radio.js';
 import type { RadioOptions } from '../../src/radio/types.js';
@@ -45,11 +51,10 @@ describe('buzzer (board.buzzer: PIN_BUZZER; fw-1.19: companion_radio-MyMesh.cpp:
     for (const c of ['get buzzer', 'set buzzer off']) expect(cli(h, c).handled, c).toBe(false);
   });
 
-  it('fw-1.18 has no buzzer command either, so a buzzer board works there too (PIN_BUZZER is a build flag)', () => {
+  it('fw-1.18 (switch cliBuzzer off): no buzzer command even on a buzzer board', () => {
     const h = v118();
     h.state.board.buzzer = true;
-    expect(reply(h, 'set buzzer off')).toBe('OK');
-    expect(reply(h, 'get buzzer')).toBe('> off');
+    for (const c of ['get buzzer', 'set buzzer off']) expect(cli(h, c).handled, c).toBe(false);
   });
 });
 
@@ -79,6 +84,15 @@ describe('adc.multiplier (board.adcMultiplier; fw-1.19: companion_radio-MyMesh.c
     h.state.board.adcMultiplier = 2;
     expect(reply(h, 'get adc.multiplier')).toBe('> 2.000');
   });
+
+  it('a pref written directly reaches the board only at the next boot', () => {
+    const h = v119();
+    h.state.board.adcMultiplier = 1.7;
+    companionCliPrefs(h.state).adcMultiplier = 20;
+    expect(reply(h, 'get adc.multiplier')).toBe('> 1.700');
+    applyBootPrefs(h.ctx); // clamped to 10
+    expect(reply(h, 'get adc.multiplier')).toBe('> 10.000');
+  });
 });
 
 describe('gps … over a MockGps (fw-1.19: helpers-CommonGpsPrefs.cpp:81-319)', () => {
@@ -100,7 +114,10 @@ describe('gps … over a MockGps (fw-1.19: helpers-CommonGpsPrefs.cpp:81-319)', 
     expect(reply(h, 'gps')).toBe('> on, inactive, 7 sats 2h ago, continuous');
     gps.hwEnabled = false;
     expect(reply(h, 'gps')).toBe('> on, off(hw), 7 sats 2h ago, continuous');
+    gps.active = undefined; // derived again: the hardware switch is off, so not active
+    expect(reply(h, 'gps')).toBe('> on, off(hw), 7 sats 2h ago, continuous');
     gps.hwEnabled = undefined;
+    expect(reply(h, 'gps')).toBe('> on, active, 7 sats 2h ago, continuous');
     expect(reply(h, 'gps period 5m')).toBe('OK');
     expect(reply(h, 'gps')).toBe('> on, waiting, 7 sats 2h ago, periodic (300s)');
     expect(reply(h, 'gps off')).toBe('OK');
@@ -126,11 +143,13 @@ describe('gps … over a MockGps (fw-1.19: helpers-CommonGpsPrefs.cpp:81-319)', 
     const gps = withGps(h);
     expect(reply(h, 'gps once')).toBe('OK - turning on and acquiring');
     expect(gps.onceCount).toBe(1);
-    gps.on = true;
+    expect(reply(h, 'gps')).toBe('> on, active, no fix, continuous'); // receiver on, not the gps_enabled pref
+    expect(reply(h, 'gps diag')).toBe('> req:0 en:1 sat:0 fix:0');
     expect(reply(h, 'gps once -s')).toBe('OK - gps already on');
     expect(gps.syncCount).toBe(1);
     gps.update({ period: 60, active: false });
     expect(reply(h, 'gps once')).toBe('OK - waking gps');
+    expect(gps.active).toBe(true); // acquiring now
     gps.hwEnabled = false;
     expect(reply(h, 'gps once')).toBe('Error, gps hw switch off');
     gps.update({ hwEnabled: true, once: false });
@@ -177,6 +196,10 @@ describe('gps … over a MockGps (fw-1.19: helpers-CommonGpsPrefs.cpp:81-319)', 
     gps.update({ on: false, period: 0, firstFixTimeout: 99 });
     applyBootPrefs(h.ctx);
     expect([gps.on, gps.period, gps.firstFixTimeout]).toEqual([true, 30, 10]);
+    h.state.board.adcMultiplier = 1; // unrelated: still boots fine
+    resetCompanionCliPrefs(h.state); // factory reset: no saved first-fix timeout → the build default again
+    applyBootPrefs(h.ctx);
+    expect([gps.on, gps.period, gps.firstFixTimeout]).toEqual([false, 0, 60]);
   });
 
   it('fw-1.18: no gps commands even with a GPS', () => {
@@ -289,19 +312,23 @@ describe('MockRadio board / gps options', () => {
   });
 
   it('FACTORY_RESET restores the default gps / buzzer / adc prefs', async () => {
-    const { radio, conn, run } = setup({ gps: true, board: { buzzer: true, adcMultiplier: 1 } });
+    const { radio, conn, run } = setup({ gps: { firstFixTimeout: 120 }, board: { buzzer: true, adcMultiplier: 1 } });
+    await run('gps firstfix 0');
     await run('gps period 30');
     await run('set buzzer off');
     await run('set adc.multiplier 4');
     await radio.handleFrame(encodeCommand({ type: 'FACTORY_RESET' }), conn);
     expect(radio.cliPrefs).toMatchObject({ gpsPeriod: 0, gpsEnabled: false, buzzerQuiet: false, adcMultiplier: 0 });
     expect(radio.gps?.on).toBe(false);
+    expect(radio.gps?.firstFixTimeout).toBe(120);
   });
 
   it('setGps adds, replaces and removes the GPS mid-test', async () => {
     const { radio, run } = setup();
     expect(await run('gps')).toBe('Error, gps provider not found');
+    radio.cliPrefs.adcMultiplier = 20; // not a GPS pref: setGps leaves it for the next boot
     const gps = radio.setGps({ enabled: true, sats: 3 });
+    expect(radio.cliPrefs.adcMultiplier).toBe(20);
     expect(radio.gps).toBe(gps);
     expect(await run('gps')).toBe('> on, active, no fix, continuous');
     expect(radio.setGps(false)).toBeUndefined();

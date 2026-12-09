@@ -477,7 +477,7 @@
         },
         "adcMultiplier": {
           "type": "number",
-          "minimum": 0,
+          "exclusiveMinimum": 0,
           "description": "Default multiplier (> 0) of an adjustable battery ADC: `get/set adc.multiplier`."
         }
       }
@@ -491,7 +491,9 @@
           "type": "boolean"
         },
         "sats": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": -2147483648,
+          "maximum": 2147483647
         },
         "lat": {
           "type": "number"

@@ -40,8 +40,8 @@ export interface MockGpsOptions {
    */
   ageSec?: number;
   /**
-   * `isActive()`: the receiver is acquiring. Default: follows `on` in continuous mode (on and `period` 0) and is
-   * false in periodic mode until set.
+   * `isActive()`: the receiver is acquiring. Default: follows `on` in continuous mode (on, `period` 0 and the hardware
+   * switch not off) and is false in periodic mode until set or `gps once`.
    */
   active?: boolean;
   /**
@@ -52,11 +52,14 @@ export interface MockGpsOptions {
   /** `getAcquisitionAge()`: seconds the current acquisition has run (shown by `gps fix` while active). Default 0. */
   acquisitionSec?: number;
   /**
-   * The build's first-fix timeout in seconds (`getFirstFixTimeout()` until `gps firstfix <t>` sets one; 0 = no
-   * limit). Default 0.
+   * The build's first-fix timeout in seconds: `getFirstFixTimeout()` while no `gps firstfix <t>` is saved (restored at
+   * boot when the saved value is unset, e.g. after a factory reset); 0 = no limit. Default 0.
    */
   firstFixTimeout?: number;
-  /** `startOnce()` succeeds (`gps once`); false → "Error, gps once not supported". Default true. */
+  /**
+   * `startOnce()` succeeds (`gps once`): like the NMEA provider it switches the receiver on (not the `gps_enabled`
+   * pref) and starts an acquisition (`active` true). false → "Error, gps once not supported". Default true.
+   */
   once?: boolean;
   /** `getFixStats()`. Default all 0. */
   fixStats?: Partial<GpsFixStats>;
@@ -109,6 +112,8 @@ export class MockGps {
   period = 0;
   /** `getFirstFixTimeout()`, seconds (0 = no limit). */
   firstFixTimeout = 0;
+  /** The build default first-fix timeout (`MockGpsOptions.firstFixTimeout`), applied at boot when none is saved. */
+  readonly defaultFirstFixTimeout: number = 0;
   /** `startOnce()` succeeds. */
   once = true;
   /** `getFixStats()`. */
@@ -128,7 +133,10 @@ export class MockGps {
 
   constructor(clock: Pick<Clock, 'now'>, opts: Omit<MockGpsOptions, 'enabled' | 'period'> = {}) {
     this.clock = clock;
-    if (opts.firstFixTimeout !== undefined) this.firstFixTimeout = uint32(opts.firstFixTimeout, 'firstFixTimeout');
+    if (opts.firstFixTimeout !== undefined) {
+      this.defaultFirstFixTimeout = uint32(opts.firstFixTimeout, 'firstFixTimeout');
+      this.firstFixTimeout = this.defaultFirstFixTimeout;
+    }
     this.update(opts);
   }
 
@@ -159,9 +167,12 @@ export class MockGps {
     this.lastFixAt = this.clock.now() - v * 1000;
   }
 
-  /** `isActive()`: an explicit value, else on in continuous mode (`on` and `period` 0). Assign undefined to reset. */
+  /**
+   * `isActive()`: an explicit value, else on in continuous mode (`on`, `period` 0, hardware switch not off). Assign
+   * undefined to go back to the derived value.
+   */
   get active(): boolean {
-    return this.activeOverride ?? (this.on && this.period === 0);
+    return this.activeOverride ?? (this.on && this.period === 0 && !this.hwOff());
   }
 
   set active(v: boolean | undefined) {
@@ -228,9 +239,14 @@ export class MockGps {
     this.syncCount++;
   }
 
-  /** `startOnce()`: false when not supported. */
+  /**
+   * `startOnce()`: false when not supported; else the receiver is switched on (when off) and acquires now
+   * (upstream src/helpers/sensors/MicroNMEALocationProvider.h:265-273 @ companion-v1.19.0).
+   */
   startOnce(): boolean {
     if (!this.once) return false;
+    this.on = true;
+    this.activeOverride = true;
     this.onceCount++;
     return true;
   }

@@ -7,8 +7,7 @@
  * fw-1.19 additions (profile switches, fw-1.19: companion_radio-MyMesh.cpp:2070-2390): the CommonGpsPrefs `gps …`
  * family over the board's GPS, `radio.gps` — "Error, gps provider not found" without one (`cliGpsCommands`),
  * `get/set ble.name` (`cliBleName`), `get/set adc.multiplier` (`cliAdcMultiplier`; refused unless
- * `board.adcMultiplier`), PIN_BUZZER `get/set buzzer` when `board.buzzer` (no profile switch: fw-1.18 has no buzzer
- * command) and a float `tz.offset` (`cliTzOffsetFloat`); in CommonRadioPrefs the "nan" guard on `set af` /
+ * `board.adcMultiplier`), PIN_BUZZER `get/set buzzer` (`cliBuzzer`, when `board.buzzer`) and a float `tz.offset` (`cliTzOffsetFloat`); in CommonRadioPrefs the "nan" guard on `set af` /
  * `set dutycycle` (`cliNumericRadioArgs`) and a signed `get tx` (`cliSignedTxPower`).
  *
  * Not modelled: `board.handleCommand` (variant hook; the base board handles nothing), the build-flag gated commands
@@ -116,13 +115,13 @@ export function resetCompanionCliPrefs(state: RadioState): void {
 /**
  * `board.getAdcMultiplier()`: 0 on a board without an adjustable ADC (fw-1.19: MeshCore.h:50); else the stored
  * `adc_multiplier` the board was given (at boot, fw-1.19: companion_radio-MyMesh.cpp:983-984, or by the CLI), its
- * default when that is 0.
+ * default when that is 0. A later write to the stored pref takes effect at the next boot.
  */
 function adcMultiplierInUse(state: RadioState): number {
   const def = state.board.adcMultiplier;
   if (def === undefined) return 0;
-  const stored = companionCliPrefs(state).adcMultiplier;
-  return stored === 0 ? Math.fround(def) : stored;
+  const applied = appliedAdc.get(state) ?? 0;
+  return applied === 0 ? Math.fround(def) : applied;
 }
 
 /** `NodePrefs::RadioPrefs` (fw: companion_radio-NodePrefs.h:79-118) as a `RadioPrefsTarget` over the radio state. */
@@ -327,27 +326,43 @@ function setGpsEnabled(gps: MockGps | undefined, prefs: CompanionCliPrefs, on: b
   return true;
 }
 
+/** The multiplier the board was last given (`board.setAdcMultiplier`), RAM: set at boot and by the CLI. */
+const appliedAdc = new WeakMap<RadioState, number>();
+
 /**
  * The boot-time board setup of the CLI prefs (`MyMesh::begin()` / `setup()`), run at first boot and after every reboot:
- * - fw-1.19 `adc_multiplier` clamped to 0..10 and reset to 0 when the board refuses it (fw-1.19:
- *   companion_radio-MyMesh.cpp:983-984; `cliAdcMultiplier`);
- * - `CommonGpsPrefs::apply(sensors)`: the saved first-fix timeout (when set), period and on/off go to the GPS
- *   (fw-1.19: companion_radio-main.cpp:321, helpers-CommonGpsPrefs.cpp:45-54; `cliGpsCommands`, needs `state.gps`).
+ * `applyAdcPrefs` then `applyGpsPrefs`.
  */
 export function applyBootPrefs(ctx: Pick<RadioCoreContext, 'state' | 'profile'>): void {
-  const features = companionFeatures(ctx.profile);
+  applyAdcPrefs(ctx);
+  applyGpsPrefs(ctx);
+}
+
+/**
+ * fw-1.19 `begin()`: `adc_multiplier` clamped to 0..10, given to the board and reset to 0 when the board refuses it
+ * (fw-1.19: companion_radio-MyMesh.cpp:983-984; `cliAdcMultiplier`).
+ */
+export function applyAdcPrefs(ctx: Pick<RadioCoreContext, 'state' | 'profile'>): void {
+  if (!companionFeatures(ctx.profile).cliAdcMultiplier) return;
   const x = companionCliPrefs(ctx.state);
-  if (features.cliAdcMultiplier) {
-    // constrain(v, 0, 10) keeps a NaN; setAdcMultiplier refuses everything on a board without an adjustable ADC
-    x.adcMultiplier = x.adcMultiplier < 0 ? 0 : x.adcMultiplier > 10 ? 10 : x.adcMultiplier;
-    if (ctx.state.board.adcMultiplier === undefined) x.adcMultiplier = 0;
-  }
+  // constrain(v, 0, 10) keeps a NaN; setAdcMultiplier refuses everything on a board without an adjustable ADC
+  x.adcMultiplier = x.adcMultiplier < 0 ? 0 : x.adcMultiplier > 10 ? 10 : x.adcMultiplier;
+  if (ctx.state.board.adcMultiplier === undefined) x.adcMultiplier = 0;
+  appliedAdc.set(ctx.state, x.adcMultiplier);
+}
+
+/**
+ * `CommonGpsPrefs::apply(sensors)` (fw-1.19: companion_radio-main.cpp:321, helpers-CommonGpsPrefs.cpp:45-54): the
+ * saved first-fix timeout (else the build default the GPS restarts with), period and on/off go to the GPS
+ * (`cliGpsCommands`, needs `state.gps`).
+ */
+export function applyGpsPrefs(ctx: Pick<RadioCoreContext, 'state' | 'profile'>): void {
   const gps = ctx.state.gps;
-  if (gps && features.cliGpsCommands) {
-    if (x.gpsFirstFix >= 0) gps.firstFixTimeout = x.gpsFirstFix;
-    gps.period = x.gpsPeriod;
-    gps.setGpsOn(x.gpsEnabled);
-  }
+  if (!gps || !companionFeatures(ctx.profile).cliGpsCommands) return;
+  const x = companionCliPrefs(ctx.state);
+  gps.firstFixTimeout = x.gpsFirstFix >= 0 ? x.gpsFirstFix : gps.defaultFirstFixTimeout;
+  gps.period = x.gpsPeriod;
+  gps.setGpsOn(x.gpsEnabled);
 }
 
 /**
@@ -518,8 +533,8 @@ export function runCompanionCli(
     const p = ctx.state.prefs;
     return done(concatBytes(enc.encode('> '), nameBytesOf(p.nodeName, p.nodeNameBytes)));
   }
-  if (ctx.state.board.buzzer) {
-    // PIN_BUZZER build (fw-1.19: companion_radio-MyMesh.cpp:2121-2136; fw-1.18 has no buzzer command)
+  if (features.cliBuzzer && ctx.state.board.buzzer) {
+    // PIN_BUZZER build (fw-1.19: companion_radio-MyMesh.cpp:2121-2136)
     const x = companionCliPrefs(ctx.state);
     if (command === 'get buzzer') return done(`> ${x.buzzerQuiet ? 'off' : 'on'}`);
     if (command.startsWith('set buzzer ')) {
@@ -570,6 +585,7 @@ export function runCompanionCli(
       if (mult < 0 || mult > 10) return done('Error, must be from 0 to 10'); // :2233-2234 (a NaN passes)
       if (board.adcMultiplier === undefined) return done('Error: unsupported'); // :2245-2246
       companionCliPrefs(ctx.state).adcMultiplier = mult; // :2235-2237
+      appliedAdc.set(ctx.state, mult);
       if (mult === 0) return done('OK - using default board multiplier'); // :2238-2239
       return done(`OK - multiplier set to ${cFixed(mult, 3)}`); // :2240-2242
     }

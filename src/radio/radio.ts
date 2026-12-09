@@ -63,7 +63,7 @@ import { BaseNode } from '../world/node.js';
 import { type SensorSettings, sensorSettingsFromRecord } from '../world/sensorSettings.js';
 import type { NodeKind, NodeRef, WorldPort } from '../world/types.js';
 import { estAirtimeMs } from './airtime.js';
-import { applyBootPrefs, type CompanionCliPrefs, companionCliPrefs } from './cli.js';
+import { applyBootPrefs, applyGpsPrefs, type CompanionCliPrefs, companionCliPrefs } from './cli.js';
 import type { RadioContext, RadioCoreContext, TransmitRoute } from './context.js';
 import { dispatchCommand, HANDLERS, isStrictModeError } from './dispatcher.js';
 import { MockGps, type MockGpsOptions } from './gps.js';
@@ -265,7 +265,7 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
       return undefined;
     }
     const gps = this.installGps(buildGps(this.world.clock, opts));
-    applyBootPrefs({ state: this.state, profile: this.world.profile });
+    applyGpsPrefs({ state: this.state, profile: this.world.profile });
     return gps;
   }
 
@@ -280,7 +280,8 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
   /**
    * The companion CLI's NodePrefs fields that `prefs` does not model (`tz.offset`, `ble.name`, radio tuning, fw-1.19
    * `buzzer_quiet`, `adc_multiplier`, the gps prefs), as a live object: read it to assert what the CLI stored, or
-   * write it to seed a value (applied to the board at the next boot).
+   * write it to seed a value (the buzzer setting at once; `adcMultiplier` and the gps prefs reach the board at the next
+   * boot).
    */
   get cliPrefs(): CompanionCliPrefs {
     return companionCliPrefs(this.state);

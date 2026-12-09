@@ -151,6 +151,8 @@ describe('createWorldFromScenario', () => {
     expect(build({ radio: { id: 'r2', gps: true } }).radio.gps?.on).toBe(false);
     expect(() => parseScenario('radio:\n  gps: { sats: 1.5 }\n')).toThrow(ScenarioValidationError);
     expect(() => parseScenario('radio:\n  board: { beep: true }\n')).toThrow(ScenarioValidationError);
+    expect(() => parseScenario('radio:\n  board: { adcMultiplier: 0 }\n')).toThrow(ScenarioValidationError);
+    expect(() => parseScenario('radio:\n  gps: { sats: 2147483648 }\n')).toThrow(ScenarioValidationError);
   });
 
   it('builds the world, radio, nodes, links, knows, offline nodes and CLI overrides (steps not run)', () => {
