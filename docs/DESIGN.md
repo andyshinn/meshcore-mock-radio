@@ -452,7 +452,7 @@ Mirror meshcore-ts so both repos work the same way:
   `npm publish` with OIDC trusted publishing and provenance. Same lessons as
   meshcore-ts: the GitHub *Release*, not the tag, triggers publishing; green CI
   doesn't mean published; verify the tarball on npm after release.
-- Renovate/Dependabot for deps; Node 22 and 24 in the test matrix.
+- Renovate/Dependabot for deps; Node 22, 24 and 26 in the test matrix.
 - README with a 30-second quick start, plus `examples/` (vitest + meshcore-ts,
   meshcore.js, CLI serve).
 
