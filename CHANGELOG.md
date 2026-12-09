@@ -170,6 +170,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **Dependabot replaces Renovate** (whose app was never installed). It opens weekly update PRs, with
+  `@andyshinn/meshcore-ts` always in its own PR so a session change that breaks against the mock shows up in CI, and
+  raises the 0.x caret range when a new minor lands ([#24](https://github.com/andyshinn/meshcore-mock-radio/issues/24)).
 - **CI also tests on Node 26** (the current LTS), alongside Node 22 and 24. Lint, typecheck, tests, build and the
   pack smoke test all pass on Node 26 with no changes; `engines.node` stays `>=22`.
 - **The MeshCore firmware sources are no longer checked in** (the v1.18.0 copy in `docs/firmware/` and the v1.19.0

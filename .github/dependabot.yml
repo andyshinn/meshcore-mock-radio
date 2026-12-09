@@ -5,8 +5,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
-    # pnpm 11+ refuses packages newer than minimumReleaseAge (default 1 day), so
-    # wait at least that long before opening a PR, or its lockfile fails CI.
+    # pnpm 11+ refuses packages newer than minimumReleaseAge (default 1 day), even
+    # from a frozen lockfile in CI, so scheduled version updates wait longer than
+    # that. Security updates skip the cooldown and can still trip the check.
     cooldown:
       default-days: 2
     # Raise the package.json range when a release falls outside it: a 0.x caret
