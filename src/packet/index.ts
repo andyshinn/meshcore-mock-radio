@@ -6,4 +6,4 @@ export * from './packet.js';
 export * from './path.js';
 export * from './payloads/index.js';
 export * from './plain/index.js';
-export { cString, stripTrailingZeros, validUtf8PrefixLength } from './text.js';
+export { cString, isValidUtf8TextAndPadding, stripTrailingZeros, validUtf8PrefixLength } from './text.js';

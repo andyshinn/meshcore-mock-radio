@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `isValidUtf8TextAndPadding(bytes)` is exported from the package root
+  ([#73](https://github.com/andyshinn/meshcore-mock-radio/issues/73)). It is the check fw-1.19 runs on an inbound
+  DM / CLI text (`mesh::isValidUtf8TextAndPadding`, which drops the message with no ACK when it fails) and the one the
+  mock's radio and remote nodes already use, so a client can test its own pre-send check against it instead of porting
+  the function: control characters other than TAB / LF / CR are rejected, a NUL ends the text, the byte right after
+  the NUL may be an extended attempt byte (≥ 4, ≠ 0xFF), and any other non-zero padding is rejected.
+
 ## [0.3.0] - 2026-12-08
 
 ### Added

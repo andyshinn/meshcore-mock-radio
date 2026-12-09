@@ -92,6 +92,7 @@ describe('package root', () => {
       'Mesh',
       'SeenTable',
       'composeTextMessage',
+      'isValidUtf8TextAndPadding',
       'openPacket',
       'resolveChannel',
       'InProcessTransport',

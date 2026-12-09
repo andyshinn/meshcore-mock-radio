@@ -3,12 +3,19 @@
  * used by the radio's TXT_MSG receiver and the remote node models (re-exported by src/world/utf8.ts).
  */
 import { describe, expect, it } from 'vitest';
+import { isValidUtf8TextAndPadding as rootIsValid } from '../../src/index.js';
 import { decodeRaw, displayRaw, encodeRaw, isValidUtf8TextAndPadding } from '../../src/packet/text.js';
 import { fromHex } from '../../src/util/bytes.js';
 import { isValidUtf8TextAndPadding as worldIsValid } from '../../src/world/utf8.js';
 
 it('src/world/utf8.ts re-exports the same function', () => {
   expect(worldIsValid).toBe(isValidUtf8TextAndPadding);
+});
+
+it('the package root exports the same function (#73)', () => {
+  expect(rootIsValid).toBe(isValidUtf8TextAndPadding);
+  expect(rootIsValid(new TextEncoder().encode('hi\0\0'))).toBe(true);
+  expect(rootIsValid(Uint8Array.of(0x68, 0x69, 0x00, 0xff))).toBe(false); // 0xFF is not an extended attempt byte
 });
 
 describe('isValidUtf8TextAndPadding (fw-1.19: helpers-UTF8Helpers.h:56-100)', () => {
