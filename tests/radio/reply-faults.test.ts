@@ -98,6 +98,20 @@ describe('faults.replyTo (#25)', () => {
     expect(formatFrameLogEntry(outs[1] as (typeof outs)[number])).toMatch(/ \(dropped by fault: in-process-1\)$/);
   });
 
+  it('a field predicate or asymmetric matcher in `where` stays armed on a miss and fires on the first hit', async () => {
+    const { a } = rig();
+    a.t.faults.replyTo('SEND_CHANNEL_TXT_MSG', { drop: true }, { text: (t) => t.startsWith('x'), channelIdx: 0 });
+    await a.send(chan('a'));
+    await a.send(chan('xy', 1));
+    await a.send(chan('xy'));
+    await a.send(chan('xz'));
+    expect(types(a.frames)).toEqual(['OK', 'OK', 'OK']);
+    a.t.faults.replyTo('SEND_CHANNEL_TXT_MSG', { drop: true }, { text: expect.stringMatching(/^q/) });
+    await a.send(chan('a'));
+    await a.send(chan('qq'));
+    expect(types(a.frames)).toEqual(['OK', 'OK', 'OK', 'OK']);
+  });
+
   it('a predicate `where` works like expectCommand matchers', async () => {
     const { a } = rig();
     a.t.faults.replyTo('SEND_CHANNEL_TXT_MSG', { drop: true }, (cmd) => cmd.text.startsWith('x'));

@@ -445,7 +445,8 @@ Until M3, the commands in the last row hit dispatch rule 3 (ERR UNSUPPORTED_CMD 
 transcripts and the `/vitest` matchers' `since` option, `since(mark?)` for the entries after a mark;
 `src/testing/frameRuns.ts` collapses repeated runs in transcripts) and `src/testing/expect.ts` (`matchesPartial(value,
 matcher)` per `DeepPartial` rules — Uint8Array byte-wise, plain objects recursive, arrays element-wise with equal
-length, else `Object.is`; predicate functions allowed). Claim bookkeeping per radio and family (`commands`;
+length, else `Object.is`; a predicate function or an asymmetric matcher — anything with `asymmetricMatch`, e.g.
+`expect.stringMatching(…)` — allowed at the top level and for any field or element). Claim bookkeeping per radio and family (`commands`;
 `frames` shared by `waitForPush`/`waitForFrame`): `since: 'unclaimed'` (default) matches the earliest unclaimed
 matching entry, history included, and claims it; `since: 'now'` only considers entries after the call. Timeout
 default 5000 ms on `world.timers`; the rejection message lists the entries of that type seen so far (decoded).

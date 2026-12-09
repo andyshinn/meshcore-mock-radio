@@ -556,6 +556,11 @@ describe('matchers', () => {
     expect(world).toHaveSentOnAir('ADVERT');
     expect(alice).toHaveSentOnAir('ADVERT', { routeType: 'DIRECT', hops: 0 });
     expect(alice).toHaveSentOnAir('ADVERT', (e) => e.from === 'alice');
+    // Field matchers at depth: a Uint8Array field predicate, an empty array, asymmetric matchers.
+    expect(alice).toHaveSentOnAir('ADVERT', { raw: (b) => b.length > 0, path: [], from: expect.stringMatching(/^ali/) });
+    expect(alice).not.toHaveSentOnAir('ADVERT', { raw: (b) => b.length === 0 });
+    expect(alice).toHaveSentOnAir('ADVERT', expect.objectContaining({ from: 'alice' }));
+    expect(alice).not.toHaveSentOnAir('ADVERT', { asymmetricMatch: (e) => (e as { from?: string }).from === 'bob' });
     expect(bob).not.toHaveSentOnAir('ADVERT');
     expect(radio).not.toHaveSentOnAir('ADVERT');
     expect(world).not.toHaveSentOnAir('TXT_MSG');
@@ -668,6 +673,21 @@ describe('matchers', () => {
     expect(h.message()).toContain('there were no ADVERT copies delivered to radio');
   });
 
+  test('field-level predicates and asymmetric matchers match, and failures name them (issue #59)', async ({
+    radio,
+    transport,
+  }) => {
+    await transport.send(encodeCommand({ type: 'RUN_CLI_COMMAND', command: 'a7|get tz.offset' }));
+    expect(radio).toHaveReceivedCommand('RUN_CLI_COMMAND', { command: (c) => /^..\|get tz\.offset$/.test(c) });
+    expect(radio).toHaveReceivedCommand('RUN_CLI_COMMAND', { command: expect.stringMatching(/^..\|get tz\.offset$/) });
+    expect(radio).not.toHaveReceivedCommand('RUN_CLI_COMMAND', { command: expect.stringMatching(/get name$/) });
+    const r = toHaveReceivedCommand(radio, 'RUN_CLI_COMMAND', { command: expect.stringMatching(/get name$/) });
+    expect(r.pass).toBe(false);
+    expect(r.message()).toMatch(
+      /^expected radio "Base" to have received command RUN_CLI_COMMAND matching \{"command":"\[StringMatching \/get name\$\/\]"\}, but none of the 1 RUN_CLI_COMMAND commands matched:\n.*"command":"a7\|get tz\.offset"/,
+    );
+  });
+
   test('typing: matcher arguments are checked against the command / push / OnAirEntry types', ({ radio, world }) => {
     expectTypeOf<ReturnType<MeshcoreMatchers['toHaveSentOnAir']>>().toEqualTypeOf<void>();
     expectTypeOf(expect(radio).toHaveSentOnAir)
@@ -678,6 +698,18 @@ describe('matchers', () => {
       expect(radio).toHaveReceivedCommand('SEND_TXT_MSG', { text: 'x', attempt: 0 });
       // @ts-expect-error `text` is a string
       expect(radio).toHaveReceivedCommand('SEND_TXT_MSG', { text: 1 });
+      expect(radio).toHaveReceivedCommand('RUN_CLI_COMMAND', { command: (c) => c.endsWith('|get tz.offset') });
+      expect(radio).toHaveReceivedCommand('SEND_TXT_MSG', { text: expect.stringContaining('x'), attempt: (n) => n > 0 });
+      // @ts-expect-error a field predicate gets the field's type
+      expect(radio).toHaveReceivedCommand('SEND_TXT_MSG', { attempt: (n: string) => n === '1' });
+      expect(world).toHaveSentOnAir('TXT_MSG', { path: (p) => p.length === 0, routeType: (r) => r !== 'DIRECT' });
+      // A union frame (STATS variants): a shared field gets the union of its types, a variant-only one adds undefined.
+      expect(radio).toHaveResponded('STATS', { statsType: (t) => t === 1 });
+      expect(radio).toHaveResponded('STATS', { lastSnr: (s) => s !== undefined && s > 0 });
+      // @ts-expect-error `lastSnr` is undefined on the CORE / PACKETS variants
+      expect(radio).toHaveResponded('STATS', { lastSnr: (s) => s > 0 });
+      // A structural asymmetric matcher types like Vitest's.
+      expect(radio).toHaveReceivedCommand('RUN_CLI_COMMAND', { command: { asymmetricMatch: (v) => v === 'x' } });
       expect(radio).toHavePushed('LOGIN_SUCCESS', { permissions: 3 });
       // @ts-expect-error no such field on LOGIN_SUCCESS
       expect(radio).toHavePushed('LOGIN_SUCCESS', { nope: 3 });

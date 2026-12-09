@@ -15,6 +15,7 @@ import type { Duration, TimerHandle } from '../clock/types.js';
 import { canonicalCmdName } from '../constants/companion.js';
 import type { ExpectOptions, FrameLogEntry } from '../radio/types.js';
 import { bytesEqual } from '../util/bytes.js';
+import { isAsymmetricMatcher } from './asymmetric.js';
 import { describeValue, type FrameLog, formatFrameLogEntry } from './frameLog.js';
 
 /** Default expectation timeout (ms). */
@@ -29,12 +30,14 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 }
 
 /**
- * Partial deep match (`DeepPartial` rules): a function is a predicate on the value; `Uint8Array` compares
+ * Partial deep match (`DeepPartial` rules): a function is a predicate on the value; an asymmetric matcher
+ * (`expect.stringMatching(…)`) decides with its `asymmetricMatch`; `Uint8Array` compares
  * byte-wise; arrays element-wise with equal length; plain objects recursively over the matcher's own keys;
  * everything else with `Object.is`.
  */
 export function matchesPartial(value: unknown, matcher: unknown): boolean {
   if (typeof matcher === 'function') return Boolean((matcher as (v: unknown) => unknown)(value));
+  if (isAsymmetricMatcher(matcher)) return Boolean(matcher.asymmetricMatch(value));
   if (matcher instanceof Uint8Array) return value instanceof Uint8Array && bytesEqual(value, matcher);
   if (Array.isArray(matcher)) {
     return Array.isArray(value) && value.length === matcher.length && matcher.every((m, i) => matchesPartial(value[i], m));
@@ -193,7 +196,12 @@ export class Expectations {
       };
       w.timer = this.scheduler.setTimeout(() => {
         this.remove(w);
-        reject(new ExpectationError(this.timeoutMessage(label, w, timeoutMs)));
+        try {
+          reject(new ExpectationError(this.timeoutMessage(label, w, timeoutMs)));
+        } catch (err) {
+          // The message could not be rendered (e.g. a circular partial): still settle, never leave it pending.
+          reject(err);
+        }
       }, timeoutMs);
       this.waiters.push(w);
     });
