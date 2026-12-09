@@ -6,6 +6,84 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-08
+
+### Added
+
+- `RepeaterNode.seedStats(seed)` and `RepeaterOptions.stats`: start a repeater's GET_STATUS counters from given
+  values without pushing the traffic through the world
+  ([#58](https://github.com/andyshinn/meshcore-mock-radio/issues/58)), e.g.
+  `hill.seedStats({ directDups: 70_000, errFlags: 0x100 })` to show what a client displays when fw-1.19 saturates
+  the dup counters at 65535 (fw-1.18 wraps them to 4464). The router counters (`rawRecv`, `rawSent`, `sentFlood`,
+  `sentDirect`, `recvFlood`, `recvDirect`, `recvErrors`, `floodDups`, `directDups`) add to the live counts, so later
+  traffic keeps counting, and `errFlags` is OR-ed into `state.errFlags`. They also show in the `stats-packets` /
+  `stats-core` CLI replies, and `clear stats` and `reboot()` zero them like the RAM counters they are. Counters are
+  uint32 like firmware's: a sum wraps at 2^32 (fw-1.19 clamps the wrapped dup count), and `stats-packets` prints the
+  wrapped value. Unknown keys and values outside 0..0xFFFFFFFF (0..0xFFFF for `errFlags`) throw; an invalid
+  `stats` option throws before the node is added to the world. Exports the `RepeaterStatsSeed` type.
+- **A `sensors` hook for the board's SensorManager settings**
+  ([#21](https://github.com/andyshinn/meshcore-mock-radio/issues/21)). `SensorSettings` is
+  `{ get(): { name, value }[]; set(name, value): boolean }`: GET_CUSTOM_VARS (and a repeater's `sensor list` /
+  `sensor get`) report `get()`, SET_CUSTOM_VAR (and `sensor set`) call `set()`, `false` → ERR ILLEGAL_ARG / "can't
+  find custom var". Pass it as `world.radio({ sensors })` / `world.repeater({ sensors })` or replace it later with
+  `radio.sensors = …` / `repeater.sensors = …`. `customVars` (radio) and `sensorSettings` (repeater) stay as the
+  shorthand that builds the default hook (`sensorSettingsFromRecord`: every key readable and writable); passing
+  both a map and `sensors` throws. `gpsSensorSettings({ detected?, active?, intervalSec? })` models a GPS board's
+  EnvironmentSensorManager: only `gps` is listed, as `"1"` / `"0"` whatever was written, and `gps_interval` is
+  write-only (`atoi`, 0 → 1), so GET_CUSTOM_VARS no longer has to report it to make it settable.
+- `SensorNode.onCli(key, reply)`, `sensor.on('cli', key, fn)` and the `cli` sensor option: the repeater's CLI
+  overrides on a sensor, with the same semantics (longest whole-word key, a string, `null` for no reply,
+  `{ reply, delay }` for a late reply on top of the sensor's 1 s CLI reply delay, a function that may return a promise,
+  `ctx.runDefault()`), so a sensor command that never answers or answers late can be scripted. Also
+  `sensor.cliAsync()`, `sensor.pendingReplies` and `sensor.cli(text, { senderTimestamp })`. `cliHandler` is
+  deprecated; it still runs after the overrides, before the built-in commands
+  ([#23](https://github.com/andyshinn/meshcore-mock-radio/issues/23)).
+
+### Changed
+
+- **Dependabot replaces Renovate** (whose app was never installed). It opens weekly update PRs, with
+  `@andyshinn/meshcore-ts` always in its own PR so a session change that breaks against the mock shows up in CI, and
+  raises the 0.x caret range when a new minor lands ([#24](https://github.com/andyshinn/meshcore-mock-radio/issues/24)).
+- **CI also tests on Node 26** (the current LTS), alongside Node 22 and 24. Lint, typecheck, tests, build and the
+  pack smoke test all pass on Node 26 with no changes; `engines.node` stays `>=22`.
+- `radio.state.customVars` (a `Map`) is replaced by `radio.state.sensors` (a `SensorSettings`), and the repeater's
+  `state.sensorSettings` `Map` by `state.sensors`; read them with `.get()` and write with `.set(name, value)`
+  ([#21](https://github.com/andyshinn/meshcore-mock-radio/issues/21)).
+
+### Fixed
+
+- Sensors answer the CommonCLI command set (`ver`, `board`, `get/set name`, `get/set owner.info`, the radio prefs,
+  `advert`, `clock`, `stats-*`, …) with the repeater's reply strings, as `SensorMesh::handleCommand` falls through to
+  `_cli.handleCommand`; they used to reply `mock: not implemented` and record a warning. The sensor runs the repeater's
+  CLI table over its own NodePrefs (sensor defaults: `repeat` off, no flood adverts, `direct.txdelay` 0.2), with
+  `setperm`, serial `get acl` and `io` first, and the sensor's callbacks (`neighbors` → "not supported",
+  `neighbor.remove` / `clear stats` do nothing). `set name`, `set lat` / `set lon` and `set advert.loc` change the
+  sensor's adverts. The `region …` commands and `reboot` / `clkreboot` still answer `mock: not implemented` (the
+  sensor models one default region and no reboot). `SensorNode.state` holds the prefs; `password`, `guestPassword`,
+  `roPassword`, `battMv` and `errFlags` are views over it
+  ([#23](https://github.com/andyshinn/meshcore-mock-radio/issues/23)).
+- Companion `FACTORY_RESET` no longer replies OK. Firmware disables the serial interface before it formats and
+  writes the OK (`companion_radio-MyMesh.cpp:1966-1972`), so a BLE or WiFi client never receives it; the mock logged
+  an OK and could flush it over TCP or WebSocket before closing. Now the connection just drops and the radio reboots
+  with factory defaults ([#22](https://github.com/andyshinn/meshcore-mock-radio/issues/22)).
+- A second `world.radio({ name })` without an `id` threw `World: duplicate node id "radio"`. The world's first radio
+  still defaults to id `'radio'`; a later radio now defaults like the other node kinds, to the slug of its name
+  (`'peer'`), else `radio-<n>`. Ids stay unique across all node kinds, so a default that is already taken still
+  throws; pass `id`. A radio whose `channels` fail to resolve now throws before it is added to the world, so the
+  id is not left taken ([#20](https://github.com/andyshinn/meshcore-mock-radio/issues/20)).
+- Partials (`toHaveReceivedCommand`, `toHavePushed`, `toHaveResponded`, `toHaveSentOnAir`, `toHaveHeard`,
+  `expectCommand`, `waitForPush` / `waitForFrame`, `faults.replyTo`) accept a predicate for any field or array
+  element in the types too, e.g. `{ command: (c) => c.endsWith('|get tz.offset') }`; before, it matched at runtime
+  but failed to typecheck. On a union frame (the STATS variants) a partial now spans every variant's fields, each
+  typed as the union across variants (`undefined` where a variant lacks it), so `{ statsType: (t) => … }` infers
+  and `{ lastSnr: (s) => … }` gets `number | undefined`, as at runtime. Vitest / Jest asymmetric matchers
+  (`expect.stringMatching(…)`, `expect.any(…)`, anything with `asymmetricMatch`) now match at any depth, including
+  the whole partial; they used to be compared with `Object.is` and never matched.
+  Failure messages print them as `[StringMatching /…/]` instead of `{"sample":{},"inverse":false}`
+  ([#59](https://github.com/andyshinn/meshcore-mock-radio/issues/59)).
+
+## [0.2.0] - 2026-12-07
+
 ### Added
 
 - **MeshCore firmware v1.19.0 support: the `fw-1.19` profile.** It is checked against the `companion-v1.19.0` sources
@@ -42,17 +120,6 @@ All notable changes to this project are documented here. The format follows
   - The simulated remote `CompanionNode` follows the same 1.19 rules (ACK return-path retry, UTF-8 drop, empty
     slots skipped). On `fw-1.17` it now also ignores CLI_COMMAND texts and answers a flooded CLI_DATA with a
     reciprocal PATH, as the companion radio already did.
-- `RepeaterNode.seedStats(seed)` and `RepeaterOptions.stats`: start a repeater's GET_STATUS counters from given
-  values without pushing the traffic through the world
-  ([#58](https://github.com/andyshinn/meshcore-mock-radio/issues/58)), e.g.
-  `hill.seedStats({ directDups: 70_000, errFlags: 0x100 })` to show what a client displays when fw-1.19 saturates
-  the dup counters at 65535 (fw-1.18 wraps them to 4464). The router counters (`rawRecv`, `rawSent`, `sentFlood`,
-  `sentDirect`, `recvFlood`, `recvDirect`, `recvErrors`, `floodDups`, `directDups`) add to the live counts, so later
-  traffic keeps counting, and `errFlags` is OR-ed into `state.errFlags`. They also show in the `stats-packets` /
-  `stats-core` CLI replies, and `clear stats` and `reboot()` zero them like the RAM counters they are. Counters are
-  uint32 like firmware's: a sum wraps at 2^32 (fw-1.19 clamps the wrapped dup count), and `stats-packets` prints the
-  wrapped value. Unknown keys and values outside 0..0xFFFFFFFF (0..0xFFFF for `errFlags`) throw; an invalid
-  `stats` option throws before the node is added to the world. Exports the `RepeaterStatsSeed` type.
 - `faults.replyTo(command, { delay } | { drop: true }, where?)` on every transport's `faults`: delay or drop the
   response frame(s) to the next matching command from that connection, without touching pushes, other commands or
   other connections ([#25](https://github.com/andyshinn/meshcore-mock-radio/issues/25)). `where` is a partial or a
@@ -149,32 +216,9 @@ All notable changes to this project are documented here. The format follows
   link that dropped reject rather than reach the new one. Throws when already connected
   ([#26](https://github.com/andyshinn/meshcore-mock-radio/issues/26)).
 - `radio.frameLog.since(mark?)`: the entries after a mark (the latest one by default), e.g. to check their order.
-- **A `sensors` hook for the board's SensorManager settings**
-  ([#21](https://github.com/andyshinn/meshcore-mock-radio/issues/21)). `SensorSettings` is
-  `{ get(): { name, value }[]; set(name, value): boolean }`: GET_CUSTOM_VARS (and a repeater's `sensor list` /
-  `sensor get`) report `get()`, SET_CUSTOM_VAR (and `sensor set`) call `set()`, `false` → ERR ILLEGAL_ARG / "can't
-  find custom var". Pass it as `world.radio({ sensors })` / `world.repeater({ sensors })` or replace it later with
-  `radio.sensors = …` / `repeater.sensors = …`. `customVars` (radio) and `sensorSettings` (repeater) stay as the
-  shorthand that builds the default hook (`sensorSettingsFromRecord`: every key readable and writable); passing
-  both a map and `sensors` throws. `gpsSensorSettings({ detected?, active?, intervalSec? })` models a GPS board's
-  EnvironmentSensorManager: only `gps` is listed, as `"1"` / `"0"` whatever was written, and `gps_interval` is
-  write-only (`atoi`, 0 → 1), so GET_CUSTOM_VARS no longer has to report it to make it settable.
-
-- `SensorNode.onCli(key, reply)`, `sensor.on('cli', key, fn)` and the `cli` sensor option: the repeater's CLI
-  overrides on a sensor, with the same semantics (longest whole-word key, a string, `null` for no reply,
-  `{ reply, delay }` for a late reply on top of the sensor's 1 s CLI reply delay, a function that may return a promise,
-  `ctx.runDefault()`), so a sensor command that never answers or answers late can be scripted. Also
-  `sensor.cliAsync()`, `sensor.pendingReplies` and `sensor.cli(text, { senderTimestamp })`. `cliHandler` is
-  deprecated; it still runs after the overrides, before the built-in commands
-  ([#23](https://github.com/andyshinn/meshcore-mock-radio/issues/23)).
 
 ### Changed
 
-- **Dependabot replaces Renovate** (whose app was never installed). It opens weekly update PRs, with
-  `@andyshinn/meshcore-ts` always in its own PR so a session change that breaks against the mock shows up in CI, and
-  raises the 0.x caret range when a new minor lands ([#24](https://github.com/andyshinn/meshcore-mock-radio/issues/24)).
-- **CI also tests on Node 26** (the current LTS), alongside Node 22 and 24. Lint, typecheck, tests, build and the
-  pack smoke test all pass on Node 26 with no changes; `engines.node` stays `>=22`.
 - **The MeshCore firmware sources are no longer checked in** (the v1.18.0 copy in `docs/firmware/` and the v1.19.0
   copy in `docs/firmware/v1.19.0/`). `pnpm firmware:fetch` downloads them at the pinned commits and verifies them
   against `docs/firmware/SHA256SUMS`, so every `fw:` / `fw-1.19:` cite still resolves; tests read derived fixtures
@@ -194,9 +238,6 @@ All notable changes to this project are documented here. The format follows
   `SensorSubscription.minDeltas` is the fixed 14-byte `min_deltas` buffer with a separate `minDeltasLen`: a shorter
   re-subscribe overwrites only its own bytes, and UNSUBSCRIBE clears just the length. Before,
   subscriptions were stored but never pushed.
-- `radio.state.customVars` (a `Map`) is replaced by `radio.state.sensors` (a `SensorSettings`), and the repeater's
-  `state.sensorSettings` `Map` by `state.sensors`; read them with `.get()` and write with `.set(name, value)`
-  ([#21](https://github.com/andyshinn/meshcore-mock-radio/issues/21)).
 - The remote `CompanionNode`'s peer search uses the profile's `maxSearchResults` (8 on fw-1.17) instead of 24.
 - **`clock: 'vitest'` fixtures start fake time at a fixed instant**
   ([#30](https://github.com/andyshinn/meshcore-mock-radio/issues/30)). When the fixture installs fake timers it
@@ -211,16 +252,6 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
-- Sensors answer the CommonCLI command set (`ver`, `board`, `get/set name`, `get/set owner.info`, the radio prefs,
-  `advert`, `clock`, `stats-*`, …) with the repeater's reply strings, as `SensorMesh::handleCommand` falls through to
-  `_cli.handleCommand`; they used to reply `mock: not implemented` and record a warning. The sensor runs the repeater's
-  CLI table over its own NodePrefs (sensor defaults: `repeat` off, no flood adverts, `direct.txdelay` 0.2), with
-  `setperm`, serial `get acl` and `io` first, and the sensor's callbacks (`neighbors` → "not supported",
-  `neighbor.remove` / `clear stats` do nothing). `set name`, `set lat` / `set lon` and `set advert.loc` change the
-  sensor's adverts. The `region …` commands and `reboot` / `clkreboot` still answer `mock: not implemented` (the
-  sensor models one default region and no reboot). `SensorNode.state` holds the prefs; `password`, `guestPassword`,
-  `roPassword`, `battMv` and `errFlags` are views over it
-  ([#23](https://github.com/andyshinn/meshcore-mock-radio/issues/23)).
 - With `clock: 'vitest'`, the failure transcript header showed the real time at teardown above frames stamped in
   fake time: `onTestFailed` runs after the fixture has restored real timers. The fixture now stamps the header with
   the world time when the test and its `afterEach` hooks ended. If the test's own `afterEach` already restored real
@@ -233,25 +264,6 @@ All notable changes to this project are documented here. The format follows
   constructor. The copy is also taken when `send` / `handleFrame` is called, not later: a `Buffer`'s `slice()` is a
   view, so changing the client's buffer after `send` used to change what the radio read
   ([#38](https://github.com/andyshinn/meshcore-mock-radio/issues/38)).
-- Companion `FACTORY_RESET` no longer replies OK. Firmware disables the serial interface before it formats and
-  writes the OK (`companion_radio-MyMesh.cpp:1966-1972`), so a BLE or WiFi client never receives it; the mock logged
-  an OK and could flush it over TCP or WebSocket before closing. Now the connection just drops and the radio reboots
-  with factory defaults ([#22](https://github.com/andyshinn/meshcore-mock-radio/issues/22)).
-- A second `world.radio({ name })` without an `id` threw `World: duplicate node id "radio"`. The world's first radio
-  still defaults to id `'radio'`; a later radio now defaults like the other node kinds, to the slug of its name
-  (`'peer'`), else `radio-<n>`. Ids stay unique across all node kinds, so a default that is already taken still
-  throws; pass `id`. A radio whose `channels` fail to resolve now throws before it is added to the world, so the
-  id is not left taken ([#20](https://github.com/andyshinn/meshcore-mock-radio/issues/20)).
-- Partials (`toHaveReceivedCommand`, `toHavePushed`, `toHaveResponded`, `toHaveSentOnAir`, `toHaveHeard`,
-  `expectCommand`, `waitForPush` / `waitForFrame`, `faults.replyTo`) accept a predicate for any field or array
-  element in the types too, e.g. `{ command: (c) => c.endsWith('|get tz.offset') }`; before, it matched at runtime
-  but failed to typecheck. On a union frame (the STATS variants) a partial now spans every variant's fields, each
-  typed as the union across variants (`undefined` where a variant lacks it), so `{ statsType: (t) => … }` infers
-  and `{ lastSnr: (s) => … }` gets `number | undefined`, as at runtime. Vitest / Jest asymmetric matchers
-  (`expect.stringMatching(…)`, `expect.any(…)`, anything with `asymmetricMatch`) now match at any depth, including
-  the whole partial; they used to be compared with `Object.is` and never matched.
-  Failure messages print them as `[StringMatching /…/]` instead of `{"sample":{},"inverse":false}`
-  ([#59](https://github.com/andyshinn/meshcore-mock-radio/issues/59)).
 
 ## [0.1.2] - 2026-11-29
 
@@ -437,7 +449,9 @@ First release. MeshCore firmware v1.18.0 is the reference (vendored under docs/f
 
 - CI on Node 22 and 24: lint, typecheck, test, build, pack smoke test and publish dry run; npm publishing from GitHub Releases with provenance.
 
-[Unreleased]: https://github.com/andyshinn/meshcore-mock-radio/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/andyshinn/meshcore-mock-radio/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/andyshinn/meshcore-mock-radio/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/andyshinn/meshcore-mock-radio/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/andyshinn/meshcore-mock-radio/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/andyshinn/meshcore-mock-radio/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/andyshinn/meshcore-mock-radio/releases/tag/v0.1.0
