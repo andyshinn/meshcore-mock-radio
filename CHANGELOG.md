@@ -190,6 +190,11 @@ All notable changes to this project are documented here. The format follows
   writes the OK (`companion_radio-MyMesh.cpp:1966-1972`), so a BLE or WiFi client never receives it; the mock logged
   an OK and could flush it over TCP or WebSocket before closing. Now the connection just drops and the radio reboots
   with factory defaults ([#22](https://github.com/andyshinn/meshcore-mock-radio/issues/22)).
+- A second `world.radio({ name })` without an `id` threw `World: duplicate node id "radio"`. The world's first radio
+  still defaults to id `'radio'`; a later radio now defaults like the other node kinds, to the slug of its name
+  (`'peer'`), else `radio-<n>`. Ids stay unique across all node kinds, so a default that is already taken still
+  throws; pass `id`. A radio whose `channels` fail to resolve now throws before it is added to the world, so the
+  id is not left taken ([#20](https://github.com/andyshinn/meshcore-mock-radio/issues/20)).
 
 ## [0.1.2] - 2026-11-29
 

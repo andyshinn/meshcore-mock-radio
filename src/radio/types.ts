@@ -76,7 +76,7 @@ export interface BatteryInfo {
 }
 
 export interface RadioOptions extends NodeOptions {
-  /** Default id `'radio'`. */
+  /** Default `'radio'` for the world's first radio; later radios default like other nodes (name slug, else `radio-<n>`). */
   id?: string;
   /** Initial channel table from index 0. Default `['Public']` (fw: companion_radio-MyMesh.cpp:1002). */
   channels?: ChannelInput[];
