@@ -170,6 +170,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **CI also tests on Node 26** (the current LTS), alongside Node 22 and 24. Lint, typecheck, tests, build and the
+  pack smoke test all pass on Node 26 with no changes; `engines.node` stays `>=22`.
 - **The MeshCore firmware sources are no longer checked in** (the v1.18.0 copy in `docs/firmware/` and the v1.19.0
   copy in `docs/firmware/v1.19.0/`). `pnpm firmware:fetch` downloads them at the pinned commits and verifies them
   against `docs/firmware/SHA256SUMS`, so every `fw:` / `fw-1.19:` cite still resolves; tests read derived fixtures

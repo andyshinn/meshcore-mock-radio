@@ -375,7 +375,7 @@ published version.
 
    Use a plain `vX.Y.Z` tag. The workflow has no npm dist-tag handling for prereleases.
 3. **CI does the rest** (the `release` run of [ci.yml](.github/workflows/ci.yml)):
-   - `test` runs the full check suite on Node 22 and 24.
+   - `test` runs the full check suite on Node 22, 24 and 26.
    - `publish` sets `package.json` to the tag's version, builds via `prepublishOnly`, and runs
      `pnpm publish --provenance`.
    - `bump-dev-version` pushes `chore: bump to X.Y.(Z+1)-dev.0` to `main`.
