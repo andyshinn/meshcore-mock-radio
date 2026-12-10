@@ -7,7 +7,7 @@
 import { parseDuration } from '../clock/duration.js';
 import type { Clock, TimerHandle } from '../clock/types.js';
 import type { Command } from '../codec/index.js';
-import { canonicalCmdName } from '../constants/companion.js';
+import { canonicalCmdName, RESP, type RespName } from '../constants/companion.js';
 import { matchesPartial } from '../testing/expect.js';
 import type { FaultSettings, Faults, OnDropped, ReplyFault } from './types.js';
 
@@ -28,16 +28,47 @@ const armedReplies = new WeakMap<Faults, ArmedReply[]>();
 /** A connection's `Faults` → its listener's (listener `replyTo` applies to any of its connections). */
 const parentFaults = new WeakMap<Faults, Faults>();
 
+const FAULT_SHAPE =
+  'faults.replyTo: fault must be { delay: Duration }, { drop: true } or { duplicate: true }, with optional frames';
+
+/** Validate and copy `replyTo`'s `frames`: a non-empty array of response frame names. */
+function checkFrames(frames: unknown): readonly RespName[] | undefined {
+  if (frames === undefined) return undefined;
+  if (!Array.isArray(frames) || frames.length === 0) {
+    throw new TypeError('faults.replyTo: frames must be a non-empty array of response frame names');
+  }
+  const names = new Set<RespName>();
+  for (const f of frames as unknown[]) {
+    if (typeof f !== 'string' || !Object.hasOwn(RESP, f)) {
+      throw new TypeError(`faults.replyTo: ${JSON.stringify(f)} is not a response frame`);
+    }
+    names.add(f as RespName); // the value validated is the value stored (each element is read once)
+  }
+  return [...names];
+}
+
 /** Validate and copy a `replyTo` fault (an invalid duration throws now rather than when the reply is written). */
 function checkReplyFault(fault: ReplyFault): ReplyFault {
-  if (fault !== null && typeof fault === 'object') {
-    if ('drop' in fault && fault.drop === true) return { drop: true };
-    if ('delay' in fault) {
-      parseDuration(fault.delay);
-      return { delay: fault.delay };
-    }
-  }
-  throw new TypeError('faults.replyTo: fault must be { delay: Duration } or { drop: true }');
+  if (fault === null || typeof fault !== 'object') throw new TypeError(FAULT_SHAPE);
+  let base: ReplyFault;
+  if ('drop' in fault && fault.drop === true) base = { drop: true };
+  else if ('duplicate' in fault && fault.duplicate === true) base = { duplicate: true };
+  else if ('delay' in fault) {
+    parseDuration(fault.delay);
+    base = { delay: fault.delay };
+  } else throw new TypeError(FAULT_SHAPE);
+  const frames = checkFrames(fault.frames);
+  return frames === undefined ? base : { ...base, frames };
+}
+
+/** A copy of a `replyTo` fault (and its `frames`) for a frame log entry. */
+export function snapshotFault(fault: ReplyFault): ReplyFault {
+  return fault.frames === undefined ? { ...fault } : { ...fault, frames: [...fault.frames] };
+}
+
+/** True when a `replyTo` fault applies to a response frame of `type` (no `frames` = every response frame). */
+export function replyFaultCovers(fault: ReplyFault, type: string): boolean {
+  return fault.frames === undefined || (fault.frames as readonly string[]).includes(type);
 }
 
 /**
@@ -113,6 +144,7 @@ export function takeReplyFault(faults: Faults, command: Command): ReplyFault | u
 export function frameDelayMs(faults: Faults, fault: ReplyFault | undefined): number | undefined {
   if (fault === undefined) return delayMs(faults);
   if ('drop' in fault) return undefined;
+  if (!('delay' in fault)) return delayMs(faults); // duplicate: the radio writes the copy itself, no extra delay
   let extra = 0;
   try {
     extra = Math.max(0, parseDuration(fault.delay));

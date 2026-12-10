@@ -511,7 +511,8 @@ still being split-written, and the cut bytes are themselves split by `splitWrite
 queued behind it are never written and call `onDropped()`. N ≥ the framed length writes the whole frame, which is
 then not dropped.
 
-`faults.replyTo(command, { delay } | { drop: true }, where?)` (issue #25) faults the response frames of one command:
+`faults.replyTo(command, { delay } | { drop: true } | { duplicate: true }, where?)` (issue #25) faults the response
+frames of one command:
 when the radio starts handling a decoded command it calls the optional `ClientConnection.takeReplyFault(command)`,
 which removes and returns the first armed fault whose command (aliases resolved) and `where` (`Matcher`, as
 `expectCommand`) match — the connection's own first, then its listener's. Until that command is handled, every
@@ -520,6 +521,17 @@ frame log entry carries `fault`; a dropped reply's connection is also in `droppe
 transport drops it (without consuming `dropNext`) or adds the `delay` to the connection's own, through the same
 ordered delivery queue. One-shot; `reset()` disarms; `replyTo` returns a disarm function. A throwing `where` is a
 radio warning, the reply is not faulted, and that fault is disarmed (it warns once).
+
+`fault.frames` (issue #75, optional, a non-empty list of `RESP` names, validated when armed) limits it to response
+frames whose type is listed: the radio still takes the fault when the command starts, but passes it to `write` (and
+logs `fault`) only for those frames; the others go out as usual. A reply with none of them is not faulted, and the
+fault is still used up.
+
+`{ duplicate: true }` (issue #75) is applied by the radio, not the transport: a covered response frame is written and
+logged as usual (no `fault`), then written again, plainly (`write(frame, undefined, onDropped)`), to the faulted
+connection only, with a second frame log entry for that connection that carries `fault` and is formatted
+`(duplicated by fault)`. Each copy is a separate frame on the link, so `dropNext`, `delay`, `splitWrites` and `cutNext`
+see two frames. Transports never receive a `duplicate` fault in `write`.
 
 ### 4.6 WebSocket (M3)
 

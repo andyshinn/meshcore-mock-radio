@@ -44,6 +44,7 @@ import type { PathHashSize } from '../packet/path.js';
 import { currentBytes } from '../packet/text.js';
 import { Expectations } from '../testing/expect.js';
 import { FrameLog } from '../testing/frameLog.js';
+import { replyFaultCovers, snapshotFault } from '../transports/faults.js';
 import { connectInProcess, type InProcessTransport } from '../transports/inProcess.js';
 import { listenTcp } from '../transports/tcp.js';
 import type {
@@ -786,9 +787,43 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
     const open = targets.filter((c) => c.open);
     const kind = isPushCode(bytes[0] ?? 0) ? 'push' : 'response';
     const rf =
-      kind === 'response' && this.replyFault !== undefined && open.includes(this.replyFault.conn)
+      kind === 'response' &&
+      this.replyFault !== undefined &&
+      open.includes(this.replyFault.conn) &&
+      replyFaultCovers(this.replyFault.fault, type)
         ? this.replyFault
         : undefined;
+    const base = { kind, type, frame: decoded, bytes } as const;
+    if (rf !== undefined && 'duplicate' in rf.fault) {
+      // The frame goes out as usual, then an injected copy to the faulted connection only, with its own log entry.
+      // Both are written, then both logged, before either entry's 'frame' event runs (a log listener runs
+      // synchronously and may edit its entry, close the connection or send more frames, which must log after both),
+      // and the copy's entry gets its own bytes and decoded frame.
+      const copy: typeof base = {
+        kind,
+        type,
+        frame: decoded === undefined ? undefined : structuredClone(decoded),
+        bytes: new Uint8Array(bytes),
+      };
+      const logOriginal = this.send(base, open, undefined);
+      const logCopy = this.send(copy, [rf.conn], undefined);
+      const entries = [logOriginal(undefined), logCopy(rf.fault)];
+      for (const e of entries) this.frameLog.emit('frame', e);
+    } else {
+      this.frameLog.emit('frame', this.send(base, open, rf)(rf?.fault));
+    }
+  }
+
+  /**
+   * Write one frame to `conns` (the `rf` connection's copy with its fault). Returns the function that records it in
+   * the log, marked with `logFault` (snapshotted), without emitting its 'frame' event (the caller does); a drop
+   * reported before or after recording lands in the entry. See `writeFrame`.
+   */
+  private send(
+    base: Pick<FrameLogEntry, 'kind' | 'type' | 'frame' | 'bytes'>,
+    conns: readonly ClientConnection[],
+    rf: { conn: ClientConnection; fault: ReplyFault } | undefined,
+  ): (logFault: ReplyFault | undefined) => FrameLogEntry {
     const dropped: string[] = [];
     const cut: { conn: string; bytes: number }[] = [];
     let entry: FrameLogEntry | undefined;
@@ -801,18 +836,21 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
       (entry?.cut ?? cut).push({ conn: id, bytes: cutAfter });
     };
     // Transports never deliver or re-enter the radio inside `write`, so logging after it keeps the log in order.
-    for (const c of open) c.write(bytes, c === rf?.conn ? rf.fault : undefined, onDropped(c.id));
-    entry = this.frameLog.append({
-      dir: 'out',
-      kind,
-      type,
-      frame: decoded,
-      bytes,
-      conns: open.map((c) => c.id),
-      ...(rf !== undefined ? { fault: rf.fault } : {}),
-      ...(dropped.length > 0 ? { dropped } : {}),
-      ...(cut.length > 0 ? { cut } : {}),
-    });
+    for (const c of conns) c.write(base.bytes, c === rf?.conn ? rf.fault : undefined, onDropped(c.id));
+    return (logFault) => {
+      entry = this.frameLog.record({
+        dir: 'out',
+        ...base,
+        conns: conns.map((c) => c.id),
+        // a snapshot, so a log listener that edits the entry cannot change how the rest of the reply is faulted
+        ...(logFault !== undefined ? { fault: snapshotFault(logFault) } : {}),
+        ...(dropped.length > 0 ? { dropped } : {}),
+        ...(cut.length > 0 ? { cut } : {}),
+      });
+      // `entry` is set before its 'frame' event runs, so a drop reported then (a listener closed the connection)
+      // lands in it directly
+      return entry;
+    };
   }
 
   /** Take the connection's armed `faults.replyTo` fault matching `command`, if any; a throwing `where` warns. */

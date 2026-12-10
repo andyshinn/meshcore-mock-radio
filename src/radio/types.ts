@@ -237,7 +237,8 @@ export interface FrameLogEntry {
   error?: string;
   /**
    * 'out' responses only: the `faults.replyTo` fault applied to this frame (delivered late, or dropped; a dropped
-   * frame's connection is also in `dropped`).
+   * frame's connection is also in `dropped`). For a `duplicate`, the original entry has none and the injected copy,
+   * logged right after it for the faulted connection only, carries it.
    */
   fault?: ReplyFault;
   /**

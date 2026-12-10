@@ -183,7 +183,8 @@ export class InProcessTransport implements Transport {
       onDropped?.();
       return;
     }
-    this.delivery.push(frame.slice(), delay, onDropped);
+    // a plain copy even for a Buffer (whose `slice()` is a view sharing the logged bytes)
+    this.delivery.push(new Uint8Array(frame), delay, onDropped);
   }
 
   private shutdown(conn: ClientConnection, reason: string): void {
