@@ -28,7 +28,8 @@ const armedReplies = new WeakMap<Faults, ArmedReply[]>();
 /** A connection's `Faults` → its listener's (listener `replyTo` applies to any of its connections). */
 const parentFaults = new WeakMap<Faults, Faults>();
 
-const FAULT_SHAPE = 'faults.replyTo: fault must be { delay: Duration } or { drop: true }, with optional frames';
+const FAULT_SHAPE =
+  'faults.replyTo: fault must be { delay: Duration }, { drop: true } or { duplicate: true }, with optional frames';
 
 /** Validate and copy `replyTo`'s `frames`: a non-empty array of response frame names. */
 function checkFrames(frames: unknown): readonly RespName[] | undefined {
@@ -51,6 +52,7 @@ function checkReplyFault(fault: ReplyFault): ReplyFault {
   if (fault === null || typeof fault !== 'object') throw new TypeError(FAULT_SHAPE);
   let base: ReplyFault;
   if ('drop' in fault && fault.drop === true) base = { drop: true };
+  else if ('duplicate' in fault && fault.duplicate === true) base = { duplicate: true };
   else if ('delay' in fault) {
     parseDuration(fault.delay);
     base = { delay: fault.delay };
@@ -142,6 +144,7 @@ export function takeReplyFault(faults: Faults, command: Command): ReplyFault | u
 export function frameDelayMs(faults: Faults, fault: ReplyFault | undefined): number | undefined {
   if (fault === undefined) return delayMs(faults);
   if ('drop' in fault) return undefined;
+  if (!('delay' in fault)) return delayMs(faults); // duplicate: the radio writes the copy itself, no extra delay
   let extra = 0;
   try {
     extra = Math.max(0, parseDuration(fault.delay));

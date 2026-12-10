@@ -38,6 +38,12 @@ All notable changes to this project are documented here. The format follows
   contacts and `END_OF_CONTACTS` still arrive, without counting frames for `dropNext`. It works with `delay` too, and
   covers every frame of a listed type in that reply. An empty list or a name that is not a response frame throws a
   `TypeError` when armed. `ReplyFault` gains the optional `frames` field.
+- `faults.replyTo(command, { duplicate: true }, where?)` sends each response frame of that reply twice
+  ([#75](https://github.com/andyshinn/meshcore-mock-radio/issues/75)); with `frames` only the listed ones, e.g.
+  `{ duplicate: true, frames: ['END_OF_CONTACTS'] }` for a repeated end-of-list. The copy goes to the faulted
+  connection only, right after the original (same delay, order kept), and is its own frame on the link (it can be
+  taken by `dropNext` / `cutNext` like any frame). It has its own `radio.frames` entry with `fault` and is marked
+  `(duplicated by fault)` in transcripts; the original entry is unmarked. `ReplyFault` gains `{ duplicate: true }`.
 
 ## [0.3.0] - 2026-12-08
 

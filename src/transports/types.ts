@@ -71,11 +71,12 @@ export interface FaultSettings {
 
 /**
  * What `faults.replyTo` does to the response frames of one command: `delay` holds each back that much longer than
- * the connection's own `delay` (radio→client order is kept, so later frames wait behind it); `drop` discards them.
+ * the connection's own `delay` (radio→client order is kept, so later frames wait behind it); `drop` discards them;
+ * `duplicate` sends each one twice (the radio writes a second copy right after it, logged as its own entry).
  * `frames` limits it to response frames of those types (e.g. `['CONTACTS_START']` drops only the start frame of a
  * GET_CONTACTS reply, the contacts and END_OF_CONTACTS still arrive); without it every response frame is faulted.
  */
-export type ReplyFault = ({ delay: Duration } | { drop: true }) & { frames?: readonly RespName[] };
+export type ReplyFault = ({ delay: Duration } | { drop: true } | { duplicate: true }) & { frames?: readonly RespName[] };
 
 /** Live, mutable fault controls. Counters decrement as they fire. */
 export interface Faults {
@@ -126,7 +127,8 @@ export interface ClientConnection {
   /**
    * Radio → client: one complete, already-encoded companion frame (code byte + body). The transport applies
    * faults and framing ('>' + len16 LE + frame for TCP). Never throws; never synchronously re-enters the radio.
-   * `fault`: a `faults.replyTo` fault the radio applies to this response frame (from `takeReplyFault`).
+   * `fault`: a `faults.replyTo` fault the radio applies to this response frame (from `takeReplyFault`). The radio
+   * handles a `duplicate` itself (two plain writes) and never passes one here.
    * `onDropped` is called (at most once) when the frame will never reach the client: synchronously when a fault
    * drops it (`dropNext`, a `replyTo` drop), later when a disconnect discards it while it waits for delivery
    * (`delay`, a `replyTo` delay) or a `cutNext` cut discards it. A frame `cutNext` cuts calls it with `cutAfter`, the
