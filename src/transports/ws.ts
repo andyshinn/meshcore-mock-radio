@@ -220,7 +220,8 @@ class WsConnection implements WsConnectionInfo {
       this.delivery.push(framed, delay, onDropped);
     } else {
       if (frame.length > MAX_FRAME_SIZE) return;
-      this.delivery.push(frame.slice(), delay, onDropped);
+      // a plain copy even for a Buffer (whose `slice()` is a view sharing the logged bytes)
+      this.delivery.push(new Uint8Array(frame), delay, onDropped);
     }
   }
 

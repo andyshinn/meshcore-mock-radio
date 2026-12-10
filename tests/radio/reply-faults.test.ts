@@ -349,8 +349,25 @@ describe('faults.replyTo (#25)', () => {
     });
     a.t.faults.replyTo('GET_DEVICE_TIME', { duplicate: true });
     await a.send(time);
-    expect(a.frames.at(-1)).toEqual({ type: 'CURR_TIME', epochSecs: 123 });
+    // both delivered replies keep their bytes, even though the original's log entry was cleared
+    expect(a.frames.slice(-2)).toEqual([
+      { type: 'CURR_TIME', epochSecs: 123 },
+      { type: 'CURR_TIME', epochSecs: 123 },
+    ]);
     expect(radio.frames.filter((e) => e.dir === 'out').at(-1)?.frame).toEqual({ type: 'CURR_TIME', epochSecs: 123 });
+  });
+
+  it("duplicate: both entries are logged before the original's frame event runs", async () => {
+    const { radio, a } = rig();
+    const seen: (string | undefined)[][] = [];
+    radio.on('frame', (e) => {
+      if (e.dir === 'out' && e.type === 'CURR_TIME' && e.fault === undefined) {
+        seen.push(radio.frames.slice(-2).map((f) => (f.fault === undefined ? f.type : `${f.type}+dup`)));
+      }
+    });
+    a.t.faults.replyTo('GET_DEVICE_TIME', { duplicate: true });
+    await a.send(time);
+    expect(seen).toEqual([['CURR_TIME', 'CURR_TIME+dup']]);
   });
 
   it('duplicate only copies to the faulted connection', async () => {

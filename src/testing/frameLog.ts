@@ -72,9 +72,19 @@ export class FrameLog extends EventEmitter<FrameLogEvents> {
 
   /** Append, assign `seq` (1-based) and `at` (`clock.now()`), emit `'frame'`. Returns the stored entry. */
   append(input: FrameLogInput): FrameLogEntry {
+    const entry = this.record(input);
+    this.emit('frame', entry);
+    return entry;
+  }
+
+  /**
+   * Like {@link append} but without emitting `'frame'`: the caller emits it, e.g. after recording several entries
+   * that went out together so a listener sees them all in wire order. Internal to the radio.
+   * @internal
+   */
+  record(input: FrameLogInput): FrameLogEntry {
     const entry: FrameLogEntry = { seq: this.lastSeq + 1, at: this.clock.now(), ...input };
     this.entries.push(entry);
-    this.emit('frame', entry);
     return entry;
   }
 
