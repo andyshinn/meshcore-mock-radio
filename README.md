@@ -334,6 +334,15 @@ Scenario files are validated against `@andyshinn/meshcore-mock-radio/scenario.sc
 
 A late CLI reply can be scripted too. Use the `cli: { node: hill, command: ver, reply: '> v1', delay: 45s }` step, a `{ reply, delay }` entry in a repeater's `cli:` map, `s.cli(hill, 'ver', { reply: '> v1', delay: '45s' })` in the builder, or `cli hill "ver" "> v1" delay 45s` on `serve`'s stdin.
 
+To check text the way fw-1.19 does before sending it, use `isValidUtf8TextAndPadding(bytes)`. A fw-1.19 node drops an inbound DM or CLI text that fails it, without an ACK. Pass the text bytes, optionally followed by a NUL and padding.
+
+```ts
+import { isValidUtf8TextAndPadding } from '@andyshinn/meshcore-mock-radio';
+
+isValidUtf8TextAndPadding(new TextEncoder().encode('hi\tthere')); // true
+isValidUtf8TextAndPadding(new TextEncoder().encode('bell\u0007')); // false: control character
+```
+
 ### Entry points
 
 | Import | What |
