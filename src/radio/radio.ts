@@ -795,24 +795,33 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
         : undefined;
     const base = { kind, type, frame: decoded, bytes } as const;
     if (rf !== undefined && 'duplicate' in rf.fault) {
-      // the frame goes out as usual, then an injected copy to the faulted connection only (its own log entry)
-      this.sendAndLog(base, open, undefined);
-      this.sendAndLog(base, [rf.conn], undefined, rf.fault);
+      // The frame goes out as usual, then an injected copy to the faulted connection only, with its own log entry.
+      // Both are written before either is logged (a log listener runs synchronously and may edit its entry or close
+      // the connection), and the copy's entry gets its own bytes and decoded frame.
+      const copy: typeof base = {
+        kind,
+        type,
+        frame: decoded === undefined ? undefined : structuredClone(decoded),
+        bytes: bytes.slice(),
+      };
+      const logOriginal = this.send(base, open, undefined);
+      const logCopy = this.send(copy, [rf.conn], undefined);
+      logOriginal(undefined);
+      logCopy(rf.fault);
     } else {
-      this.sendAndLog(base, open, rf);
+      this.send(base, open, rf)(rf?.fault);
     }
   }
 
   /**
-   * Write one frame to `conns` (the `rf` connection's copy with its fault) and log it. `logFault` marks the entry
-   * when the fault is not passed to the transport (a `duplicate` copy). See `writeFrame`.
+   * Write one frame to `conns` (the `rf` connection's copy with its fault). Returns the function that logs it, marked
+   * with `logFault` (snapshotted); a drop reported before or after logging lands in the entry. See `writeFrame`.
    */
-  private sendAndLog(
+  private send(
     base: Pick<FrameLogEntry, 'kind' | 'type' | 'frame' | 'bytes'>,
     conns: readonly ClientConnection[],
     rf: { conn: ClientConnection; fault: ReplyFault } | undefined,
-    logFault: ReplyFault | undefined = rf?.fault,
-  ): void {
+  ): (logFault: ReplyFault | undefined) => void {
     const dropped: string[] = [];
     const cut: { conn: string; bytes: number }[] = [];
     let entry: FrameLogEntry | undefined;
@@ -826,15 +835,20 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
     };
     // Transports never deliver or re-enter the radio inside `write`, so logging after it keeps the log in order.
     for (const c of conns) c.write(base.bytes, c === rf?.conn ? rf.fault : undefined, onDropped(c.id));
-    entry = this.frameLog.append({
-      dir: 'out',
-      ...base,
-      conns: conns.map((c) => c.id),
-      // a snapshot, so a log listener that edits the entry cannot change how the rest of the reply is faulted
-      ...(logFault !== undefined ? { fault: snapshotFault(logFault) } : {}),
-      ...(dropped.length > 0 ? { dropped } : {}),
-      ...(cut.length > 0 ? { cut } : {}),
-    });
+    return (logFault) => {
+      entry = this.frameLog.append({
+        dir: 'out',
+        ...base,
+        conns: conns.map((c) => c.id),
+        // a snapshot, so a log listener that edits the entry cannot change how the rest of the reply is faulted
+        ...(logFault !== undefined ? { fault: snapshotFault(logFault) } : {}),
+        ...(dropped.length > 0 ? { dropped } : {}),
+        ...(cut.length > 0 ? { cut } : {}),
+      });
+      // a drop reported while the entry's own 'frame' event ran (a listener closed the connection) still lands in it
+      if (dropped.length > 0) entry.dropped ??= dropped;
+      if (cut.length > 0) entry.cut ??= cut;
+    };
   }
 
   /** Take the connection's armed `faults.replyTo` fault matching `command`, if any; a throwing `where` warns. */

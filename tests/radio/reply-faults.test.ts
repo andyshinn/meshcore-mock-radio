@@ -312,6 +312,34 @@ describe('faults.replyTo (#25)', () => {
     ]);
   });
 
+  it('duplicate: a log listener on the original cannot change the copy, and a disconnect marks the copy dropped', async () => {
+    const { radio, a } = rig();
+    const sub = radio.on('frame', (e) => {
+      if (e.dir === 'out' && e.type === 'CURR_TIME' && e.fault === undefined) e.bytes.fill(0, 1);
+    });
+    a.t.faults.replyTo('GET_DEVICE_TIME', { duplicate: true });
+    await a.send(time);
+    expect(a.frames).toHaveLength(2);
+    expect(a.frames[1]).toEqual(a.frames[0]);
+    const [orig, copy] = radio.frames.filter((e) => e.dir === 'out');
+    expect(copy?.bytes).not.toBe(orig?.bytes);
+    expect(copy?.frame).not.toBe(orig?.frame);
+    sub();
+
+    a.frames.length = 0;
+    radio.on('frame', (e) => {
+      if (e.dir === 'out' && e.fault === undefined) a.t.faults.disconnect();
+    });
+    a.t.faults.replyTo('GET_DEVICE_TIME', { duplicate: true });
+    await a.send(time);
+    expect(a.frames).toEqual([]);
+    const outs = radio.frames.filter((e) => e.dir === 'out').slice(2);
+    expect(outs.map((e) => [e.dropped, e.fault])).toEqual([
+      [[a.t.connection.id], undefined],
+      [[a.t.connection.id], { duplicate: true }],
+    ]);
+  });
+
   it('duplicate only copies to the faulted connection', async () => {
     const { world, radio, a } = rig();
     const b = client(world, radio);
