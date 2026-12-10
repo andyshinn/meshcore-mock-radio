@@ -802,7 +802,7 @@ export class MockRadio extends BaseNode<RadioEvents, ContactEntry, ChannelEntry>
         kind,
         type,
         frame: decoded === undefined ? undefined : structuredClone(decoded),
-        bytes: bytes.slice(),
+        bytes: new Uint8Array(bytes),
       };
       const logOriginal = this.send(base, open, undefined);
       const logCopy = this.send(copy, [rf.conn], undefined);

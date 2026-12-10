@@ -4,7 +4,7 @@
  * connections are untouched, radio→client order is kept, and the frame log records what was faulted.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { type Command, decodeFrame, encodeCommand, type Frame } from '../../src/codec/index.js';
+import { type Command, decodeFrame, encodeCommand, encodeFrame, type Frame } from '../../src/codec/index.js';
 import { TXT_TYPE } from '../../src/constants/packet.js';
 import type { MockRadio } from '../../src/radio/radio.js';
 import { formatFrameLogEntry } from '../../src/testing/frameLog.js';
@@ -338,6 +338,19 @@ describe('faults.replyTo (#25)', () => {
       [[a.t.connection.id], undefined],
       [[a.t.connection.id], { duplicate: true }],
     ]);
+  });
+
+  it('duplicate: the copy of a raw Buffer reply has its own bytes', async () => {
+    const { radio, a } = rig();
+    const raw = Buffer.from(encodeFrame({ type: 'CURR_TIME', epochSecs: 123 }, { ...CODEC, fwVerCode: 10 }));
+    radio.handlers = { ...radio.handlers, GET_DEVICE_TIME: (_cmd, ctx) => ctx.reply(raw) };
+    radio.on('frame', (e) => {
+      if (e.dir === 'out' && e.fault === undefined) e.bytes.fill(0, 1);
+    });
+    a.t.faults.replyTo('GET_DEVICE_TIME', { duplicate: true });
+    await a.send(time);
+    expect(a.frames.at(-1)).toEqual({ type: 'CURR_TIME', epochSecs: 123 });
+    expect(radio.frames.filter((e) => e.dir === 'out').at(-1)?.frame).toEqual({ type: 'CURR_TIME', epochSecs: 123 });
   });
 
   it('duplicate only copies to the faulted connection', async () => {
