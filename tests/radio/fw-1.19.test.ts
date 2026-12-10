@@ -604,7 +604,7 @@ describe('companion CLI fw-1.19 commands', () => {
     });
   });
 
-  it('build-flag gated: buzzer (PIN_BUZZER) and ui.* (DISPLAY_CLASS) are not in the mock build', () => {
+  it('build-flag gated: buzzer (PIN_BUZZER, off by default) and ui.* (DISPLAY_CLASS) are not in the mock build', () => {
     const h = v119();
     for (const c of ['get buzzer', 'set buzzer off', 'get ui.show_clock', 'set ui.show_clock 1', 'get ui.gps_action']) {
       expect(cli(h, c).handled, c).toBe(false);

@@ -63,6 +63,7 @@ interface Schema {
   maxItems?: number;
   minimum?: number;
   maximum?: number;
+  exclusiveMinimum?: number;
   minLength?: number;
   pattern?: string;
   minProperties?: number;
@@ -177,6 +178,8 @@ function check(value: unknown, schemaIn: Schema, path: string, out: ValidationIs
   if (typeof value === 'number') {
     if (s.minimum !== undefined && value < s.minimum) out.push({ path, message: `must be >= ${s.minimum} (got ${value})` });
     if (s.maximum !== undefined && value > s.maximum) out.push({ path, message: `must be <= ${s.maximum} (got ${value})` });
+    if (s.exclusiveMinimum !== undefined && !(value > s.exclusiveMinimum))
+      out.push({ path, message: `must be > ${s.exclusiveMinimum} (got ${value})` });
   }
   if (Array.isArray(value)) checkArray(value, s, path, out);
   if (isObject(value)) checkObject(value, s, path, out);

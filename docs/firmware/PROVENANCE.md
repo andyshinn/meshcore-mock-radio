@@ -111,6 +111,7 @@ Local name = upstream path with the leading `src/` or `examples/` dropped and `/
 | `helpers-ReplyEchoGuard.h` | `src/helpers/ReplyEchoGuard.h` (new in 1.19) |
 | `helpers-RoutingPolicy.h` | `src/helpers/RoutingPolicy.h` |
 | `helpers-UTF8Helpers.h` | `src/helpers/UTF8Helpers.h` |
+| `helpers-sensors-LocationProvider.h` | `src/helpers/sensors/LocationProvider.h` |
 | `docs-cli_commands.md` | `docs/cli_commands.md` |
 | `docs-companion_cli.md` | `docs/companion_cli.md` (new in 1.19) |
 

@@ -185,6 +185,7 @@ describe('fw-1.18 (companion-v1.18.0)', () => {
       cliTzOffsetFloat: false, // fw: companion_radio-MyMesh.cpp:2194-2208
       cliBleName: false,
       cliAdcMultiplier: false,
+      cliBuzzer: false,
       cliGpsCommands: false,
       cliNumericRadioArgs: false, // upstream companion-v1.18.0 src/helpers/CommonRadioPrefs.cpp:72, :90
       cliSignedTxPower: false, // fw: companion_radio-NodePrefs.h:105
@@ -294,6 +295,7 @@ describe('fw-1.17 (upstream companion-v1.17.1 / repeater-v1.17.1)', () => {
       cliTzOffsetFloat: false,
       cliBleName: false,
       cliAdcMultiplier: false,
+      cliBuzzer: false,
       cliGpsCommands: false,
       cliNumericRadioArgs: false,
       cliSignedTxPower: false,

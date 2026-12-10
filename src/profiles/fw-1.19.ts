@@ -30,6 +30,7 @@ export const FW_1_19_FEATURES: CompanionFeatures = Object.freeze({
   cliTzOffsetFloat: true, // fw-1.19: companion_radio-MyMesh.cpp:2258-2273
   cliBleName: true, // fw-1.19: companion_radio-MyMesh.cpp:2144-2167
   cliAdcMultiplier: true, // fw-1.19: companion_radio-MyMesh.cpp:2231-2256
+  cliBuzzer: true, // fw-1.19: companion_radio-MyMesh.cpp:2121-2136 (PIN_BUZZER builds)
   cliGpsCommands: true, // fw-1.19: companion_radio-MyMesh.cpp:2085-2088, helpers-CommonGpsPrefs.cpp:81-319
   cliNumericRadioArgs: true, // fw-1.19: helpers-CommonRadioPrefs.cpp:88, :106
   cliSignedTxPower: true, // fw-1.19: helpers-CommonRadioPrefs.cpp:153-155, helpers-CompanionNodePrefs.h:145
@@ -38,16 +39,13 @@ export const FW_1_19_FEATURES: CompanionFeatures = Object.freeze({
 
 /*
  * Companion changes in 1.19 that are not modelled (no observable effect through the mock):
- * - `begin()` clamps `adc_multiplier` to 0..10 and resets it to 0 when the board refuses it
- *   (fw-1.19: companion_radio-MyMesh.cpp:983-984): prefs are never loaded from flash in the mock and the mock board
- *   refuses every multiplier, so it is always 0.
  * - `sendGroupMessage` refuses a negative `text_len` (fw-1.19: helpers-BaseChatMesh.cpp:531-534): its only caller,
  *   SEND_CHANNEL_TXT_MSG, now guards `len >= 7` (`channelTxtLengthGuard`).
  * - `_serial` null checks in `onContactOverwrite` / `onContactsFull` (fw-1.19: companion_radio-MyMesh.cpp:345, :353):
  *   the mock always has its serial interface.
- * - `get/set buzzer` (PIN_BUZZER, fw-1.19: companion_radio-MyMesh.cpp:2121-2136) and `get/set ui.*` (DISPLAY_CLASS,
- *   fw-1.19: :2274-2387): build-flag gated like the ENABLE_WIFI_INTERFACE commands; the mock models a build without
- *   a buzzer or display, so they answer "Unknown command" as on such a build.
+ * - `get/set ui.*` (DISPLAY_CLASS, fw-1.19: companion_radio-MyMesh.cpp:2274-2387): build-flag gated like the
+ *   ENABLE_WIFI_INTERFACE commands; the mock models a build without a display, so they answer "Unknown command".
+ *   (PIN_BUZZER `get/set buzzer` is a board option instead: `RadioOptions.board.buzzer`.)
  * - `gps guard` / `gps fence` / `gps ref` (GPS_GUARD build flag, fw-1.19: helpers-CommonGpsPrefs.cpp:261-307).
  * - The BLE advertising name (`ble.name`, fw-1.19: companion_radio-main.cpp:213-219) and the ESP mDNS service
  *   (fw-1.19: companion_radio-main.cpp:279-307): no BLE or Wi-Fi transport in the mock; `ble.name` is CLI state only.

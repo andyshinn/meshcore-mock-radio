@@ -11,6 +11,7 @@ import { OUT_PATH_UNKNOWN, PUB_KEY_SIZE } from '../constants/packet.js';
 import type { ResolvedChannel } from '../mesh/types.js';
 import { bytesEqual, hasPrefix } from '../util/bytes.js';
 import { type SensorSettings, sensorSettingsFromRecord } from '../world/sensorSettings.js';
+import type { MockGps } from './gps.js';
 import type {
   AdvertPathEntry,
   BatteryInfo,
@@ -18,6 +19,7 @@ import type {
   ContactEntry,
   ExpectedAck,
   PendingRequests,
+  RadioBoardOptions,
   RadioLimits,
   RadioPrefs,
   RadioProfile,
@@ -53,6 +55,26 @@ export interface RadioStateInit {
   sensors?: SensorSettings;
   /** Shorthand for `sensors: sensorSettingsFromRecord(customVars)`; ignored when `sensors` is given. */
   customVars?: Readonly<Record<string, string>>;
+  /** Board build options; see `RadioOptions.board`. Default no buzzer, no adjustable ADC. */
+  board?: RadioBoardOptions;
+  /** The board's GPS (LocationProvider); see `RadioOptions.gps`. Default none. */
+  gps?: MockGps;
+}
+
+/** The resolved board options (`radio.board`): mutable mid-test. */
+export interface RadioBoard {
+  /** PIN_BUZZER build (`get/set buzzer`). */
+  buzzer: boolean;
+  /** Default battery ADC multiplier of an adjustable board; undefined = not adjustable. */
+  adcMultiplier: number | undefined;
+}
+
+/** Resolve and check `RadioOptions.board`. */
+export function resolveRadioBoard(opts: RadioBoardOptions = {}): RadioBoard {
+  const m = opts.adcMultiplier;
+  if (m !== undefined && !(Number.isFinite(m) && m > 0))
+    throw new RangeError(`board.adcMultiplier must be a finite number > 0, got ${m}`);
+  return { buzzer: opts.buzzer ?? false, adcMultiplier: m };
 }
 
 /**
@@ -163,6 +185,10 @@ export class RadioState {
   sendUnscoped = false;
   /** The board's SensorManager settings (GET/SET_CUSTOM_VAR); `radio.sensors`. */
   sensors: SensorSettings;
+  /** Board build options (`radio.board`). */
+  board: RadioBoard;
+  /** The board's GPS (`radio.gps`); undefined = none. */
+  gps: MockGps | undefined;
   /** SIGN_START/DATA/FINISH buffer (fw: companion_radio-MyMesh.cpp:1781-1812); null = no session. */
   signData: Uint8Array | null = null;
   /** STATS core err_flags. */
@@ -193,6 +219,8 @@ export class RadioState {
     this.channels = Array.from({ length: this.limits.maxGroupChannels }, (_, i) => emptyChannel(i));
     for (const [i, ch] of (init.channels ?? []).entries()) this.setChannel(i, ch);
     this.sensors = init.sensors ?? sensorSettingsFromRecord(init.customVars);
+    this.board = resolveRadioBoard(init.board);
+    this.gps = init.gps;
     this.expectedAcks = Array.from({ length: COMPANION_LIMITS.EXPECTED_ACK_TABLE_SIZE }, () => ({
       ack: 0,
       msgSent: 0,

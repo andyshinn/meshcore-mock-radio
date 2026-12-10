@@ -54,6 +54,7 @@ export const FW_1_17_FEATURES: CompanionFeatures = Object.freeze({
   cliTzOffsetFloat: false,
   cliBleName: false,
   cliAdcMultiplier: false,
+  cliBuzzer: false,
   cliGpsCommands: false,
   cliNumericRadioArgs: false,
   cliSignedTxPower: false,

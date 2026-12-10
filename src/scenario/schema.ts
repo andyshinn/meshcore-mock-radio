@@ -10,7 +10,7 @@
  * The built-in validator (./validate.ts) interprets this object directly, so it only uses the keywords that
  * interpreter understands: `$ref` (local), `type`, `enum`, `const`, `properties`, `required`,
  * `additionalProperties`, `items` (schema or tuple) + `additionalItems`, `minItems`, `maxItems`, `minimum`,
- * `maximum`, `minLength`, `pattern`, `minProperties`, `maxProperties`, `oneOf` (branches must be disjoint: by JSON
+ * `maximum`, `exclusiveMinimum` (draft-07 number form), `minLength`, `pattern`, `minProperties`, `maxProperties`, `oneOf` (branches must be disjoint: by JSON
  * type, by a `const` property, or by a required key) and the annotations `title` / `description`.
  */
 import { RADIO_PROFILES } from '../profiles/index.js';
@@ -260,6 +260,54 @@ export const SCENARIO_SCHEMA = {
           ],
         },
         customVars: { type: 'object', additionalProperties: { type: 'string' } },
+        board: ref('radioBoard'),
+        gps: {
+          description: 'A GPS on the board (`true` = no fix yet), driven by the fw-1.19 companion CLI `gps …` commands.',
+          oneOf: [{ type: 'boolean' }, ref('radioGps')],
+        },
+      },
+    },
+    radioBoard: {
+      description: 'Companion board build options (fw-1.19 companion CLI).',
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        buzzer: { type: 'boolean', description: 'PIN_BUZZER build: `get/set buzzer`.' },
+        adcMultiplier: {
+          type: 'number',
+          exclusiveMinimum: 0,
+          description: 'Default multiplier (> 0) of an adjustable battery ADC: `get/set adc.multiplier`.',
+        },
+      },
+    },
+    radioGps: {
+      description: 'Initial GPS readings and gps prefs (`MockGpsOptions`).',
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        fix: { type: 'boolean' },
+        sats: { type: 'integer', minimum: -2147483648, maximum: 2147483647 },
+        lat: { type: 'number' },
+        lon: { type: 'number' },
+        ageSec: { type: 'number', minimum: 0 },
+        active: { type: 'boolean' },
+        hwEnabled: { type: 'boolean' },
+        acquisitionSec: { type: 'integer', minimum: 0, maximum: 4294967295 },
+        firstFixTimeout: { type: 'integer', minimum: 0, maximum: 4294967295 },
+        once: { type: 'boolean' },
+        fixStats: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            lastTtffMs: { type: 'integer', minimum: 0, maximum: 4294967295 },
+            maxTtffMs: { type: 'integer', minimum: 0, maximum: 4294967295 },
+            consecutiveFixes: { type: 'integer', minimum: 0, maximum: 4294967295 },
+            consecutiveMisses: { type: 'integer', minimum: 0, maximum: 4294967295 },
+          },
+        },
+        diagnostics: { type: 'string' },
+        enabled: { type: 'boolean' },
+        period: { type: 'integer', minimum: 0, maximum: 4294967295 },
       },
     },
 

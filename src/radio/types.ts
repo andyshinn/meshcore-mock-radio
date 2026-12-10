@@ -13,6 +13,7 @@ import type { ClientConnection, ReplyFault } from '../transports/types.js';
 import type { SensorSettings } from '../world/sensorSettings.js';
 import type { BaseNodeEvents, NodeOptions, NodeRef } from '../world/types.js';
 import type { RadioContext, RadioCoreContext } from './context.js';
+import type { MockGpsOptions } from './gps.js';
 
 // ---------------------------------------------------------------------------------------------
 // Profile (DESIGN §10) — moved to src/profiles/types.ts in M3; re-exported here for compatibility.
@@ -97,6 +98,33 @@ export interface RadioOptions extends NodeOptions {
    * mutable later as `radio.sensors`.
    */
   sensors?: SensorSettings;
+  /**
+   * Board build options the fw-1.19 companion CLI depends on (`radio.board`, mutable later). Default: a board with no
+   * buzzer and no adjustable battery ADC.
+   */
+  board?: RadioBoardOptions;
+  /**
+   * A GPS on the board (`sensors.getLocationProvider()`), driven by the fw-1.19 companion CLI's `gps …` commands:
+   * `true` for one with no fix, or its initial readings. Change it mid-test through `radio.gps` (or replace it with
+   * `radio.setGps()`). Default none: `gps …` answers "Error, gps provider not found".
+   */
+  gps?: boolean | MockGpsOptions;
+}
+
+/** The companion board's build options (`RadioOptions.board`, `radio.board`). */
+export interface RadioBoardOptions {
+  /**
+   * A PIN_BUZZER build: the companion CLI has `get buzzer` / `set buzzer on|off` (fw-1.19:
+   * companion_radio-MyMesh.cpp:2121-2136), stored as the `buzzer_quiet` pref. Default false ("Unknown command").
+   */
+  buzzer?: boolean;
+  /**
+   * A board with an adjustable battery ADC multiplier, and its default multiplier (> 0): `set adc.multiplier <v>`
+   * stores the value (0 = back to this default) and `get adc.multiplier` reports the multiplier in use
+   * (fw-1.19: companion_radio-MyMesh.cpp:2231-2256). Default none: `board.setAdcMultiplier` refuses every value and
+   * both commands answer "Error: unsupported" (fw-1.19: MeshCore.h:49-50).
+   */
+  adcMultiplier?: number;
 }
 
 // ---------------------------------------------------------------------------------------------
