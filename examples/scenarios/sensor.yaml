@@ -23,7 +23,7 @@ nodes:
       - { channel: 2, type: RELATIVE_HUMIDITY, value: 64 }
       - { channel: 3, type: BAROMETRIC_PRESSURE, value: 1013.2 }
       - { channel: 4, type: GPS, value: { lat: 51.5072, lon: -0.1276, alt: 35 } }
-  - { id: bob, type: companion, name: Bob, autoReply: { text: 'Greenhouse is fine' } }
+  - { id: bob, type: companion, name: Bob, autoReply: { text: "Greenhouse is fine" } }
 links:
   - [radio, temp]
   - [temp, bob, { snr: 3.25, rssi: -104, jitter: 0.5 }]
