@@ -33,9 +33,9 @@ nodes:
       - { channel: 2, type: TEMPERATURE, value: 21.5 }
     rebootDelay: 5s
     cli:
-      get bootloader.ver: '> 0.9.1'
+      get bootloader.ver: "> 0.9.1"
       # answers 45 s late: after a typical client timeout, test that it does not resolve the next command
-      ping: { reply: '> pong', delay: 45s }
+      ping: { reply: "> pong", delay: 45s }
   - { id: ridge, type: repeater, name: Ridge }
 links:
   - [radio, hill, { snr: 9.5, rssi: -72 }]
@@ -45,7 +45,7 @@ steps:
   - advert: { from: hill, flood: false }
   - advert: { from: ridge }
   - wait: 2s
-  - cli: { node: hill, command: neighbors, reply: '-none-' }
+  - cli: { node: hill, command: neighbors, reply: "-none-" }
   - log: hill reboots (offline 3s, zero-hop advert 16s after it is back)
   - reboot: { node: hill, delay: 3s }
   - wait: 20s
