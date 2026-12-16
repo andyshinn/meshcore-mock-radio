@@ -180,8 +180,8 @@ importers:
         version: 2.9.1
     devDependencies:
       '@andyshinn/meshcore-ts':
-        specifier: ^0.11.0
-        version: 0.11.0
+        specifier: ^0.12.0
+        version: 0.12.0
       '@biomejs/biome':
         specifier: 2.6.10
         version: 2.6.10
@@ -221,8 +221,8 @@ importers:
 
 packages:
 
-  '@andyshinn/meshcore-ts@0.11.0':
-    resolution: {integrity: sha512-W6cDbAqRRqoP0c34qOrPBKFIOSSgsQCZIwq1hjE7WEkz4HgdDjkQXC/DdIeSuQLbyjVf88Rfu7YF0cs3+d9U+w==}
+  '@andyshinn/meshcore-ts@0.12.0':
+    resolution: {integrity: sha512-B1bQgZF8r25rWiMrz46iBPgbyxq9tqN9IjSOGXbkDublOS95Sw5a4k7gLyjgmSGxDKZPuR3s402xJVOqzFehUA==}
     engines: {node: '>=22'}
 
   '@babel/helper-string-parser@7.29.15':
@@ -1232,7 +1232,7 @@ packages:
 
 snapshots:
 
-  '@andyshinn/meshcore-ts@0.11.0': {}
+  '@andyshinn/meshcore-ts@0.12.0': {}
 
   '@babel/helper-string-parser@7.29.15': {}
 
